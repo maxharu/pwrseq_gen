@@ -13,6 +13,7 @@ from core.cond_ir import AnyGroup, Const, Group, Level, TakeRef
 from core.config_models import ConditionConfig, PowerRail, SliceGroup
 from core.take_expr import Take
 from core.vector_lower import (
+    elem_label,
     elem_name,
     materialize_take,
     materialize_tree,
@@ -41,6 +42,18 @@ def _levels(tree) -> list[str]:
 def test_elem_name_flat():
     assert elem_name("OUT", 2) == "OUT[2]"
     assert elem_name("OUT", 0) == "OUT[0]"
+
+
+# ---- elem_label（反扁平顯示：1D 單括號、2D row-major 雙括號）----
+def test_elem_label_1d_single_bracket():
+    assert elem_label("OUT", 2, ["NR"], {"NR": 4}) == "OUT[2]"
+
+
+def test_elem_label_2d_unflatten_row_col():
+    # NC=2：flat 3 → row=1, col=1
+    assert elem_label("BUS", 3, ["NR", "NC"], {"NR": 2, "NC": 2}) == "BUS[1][1]"
+    assert elem_label("BUS", 0, ["NR", "NC"], {"NR": 2, "NC": 2}) == "BUS[0][0]"
+    assert elem_label("BUS", 2, ["NR", "NC"], {"NR": 2, "NC": 2}) == "BUS[1][0]"
 
 
 # ---- 1D take 材質化 ----

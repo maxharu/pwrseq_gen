@@ -139,6 +139,17 @@ def unflatten(bit_index: int, dim_params: list[str], params) -> tuple[int, int |
     return (bit_index, None)
 
 
+def elem_label(base: str, bit_index: int, dim_params: list[str], params) -> str:
+    """向量元素的反扁平顯示名：1D → base[i]、2D → base[row][col]（row-major、0-based）。
+
+    純量後端（schemdraw／drawio）共用的顯示格式器，讓括號式標籤只有一份邏輯、不漂移。
+    """
+    gv_row, gv_col = unflatten(bit_index, dim_params, params)
+    if gv_col is None:
+        return f"{base}[{gv_row}]"
+    return f"{base}[{gv_row}][{gv_col}]"
+
+
 def tree_for_rail(rail, kind: str, name_to_rail: dict, params):
     """任一 rail 的 kind 條件的具體 CondTree（純量後端共用的降階入口，單一來源）。
 

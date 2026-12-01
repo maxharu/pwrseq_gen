@@ -12,7 +12,7 @@ from core.cond_ir import CondVisitor
 from core.config_models import PowerRail, PowerSeqConfig
 from core.constants import DEP_HIGH, DEP_LOW
 from core.naming import internal_sig, safe_name
-from core.vector_lower import tree_for_rail, unflatten
+from core.vector_lower import elem_label, tree_for_rail
 from timing.timing_sim import (
     SimResult,
     expand_binary_wave,
@@ -53,9 +53,7 @@ def _display_name(rail: PowerRail, prefix: str, params) -> str:
     """Lane 顯示名：維度向量元素 → prefix+base+[row]([col])（0-based，2D 反扁平成 row-major）；
     其餘沿用 port 名（prefix+safe_name）。路由鍵仍用 _port_name，故不影響箭頭索引。"""
     if rail.group_base is not None and rail.dim_params:
-        gv_row, gv_col = unflatten(rail.bit_index, rail.dim_params, params)
-        idx = f"[{gv_row}]" if gv_col is None else f"[{gv_row}][{gv_col}]"
-        return prefix + rail.group_base + idx
+        return prefix + elem_label(rail.group_base, rail.bit_index, rail.dim_params, params)
     return _port_name(rail.name, prefix)
 
 
