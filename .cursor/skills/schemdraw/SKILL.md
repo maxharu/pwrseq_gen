@@ -32,6 +32,7 @@ Same simulation + lane building as the shared timing export helpers; **extended 
 | `src/timing/schemdraw_export.py` | Doc generation, render, export API |
 | `src/timing/timing_export.py` | Shared: `_build_export_lanes`, `_collect_condition_edge_pending`, `TimingExportOptions` |
 | `src/timing/timing_sim.py` | `simulate()`, scenario, step indices for edges |
+| `src/core/vector_lower.py` | `tree_for_rail()`: 維度 vector head slice/take_ref 降階成逐元素 CondTree（sim＋edge 單源） |
 | `src/gui.py` | `PreviewPanel` (Schemdraw mode), `TimingNodeSelectDialog`, export menu |
 | `tests/test_schemdraw_export.py` | Extended edges, dual labels, PDF/PNG render |
 
@@ -42,8 +43,9 @@ PowerSeqConfig + TimingScenario
   → simulate()
   → _build_export_lanes(include_rails?)
   → _collect_condition_edge_pending(edge_kinds?)
-      # core.cond_ir.resolve_condition → _EdgeItems → _leaf_deps_for_edge
-      # (recurses through referenced Hi/Lo conditions, accumulating per-term inv)
+      # core.vector_lower.tree_for_rail → _EdgeItems → _leaf_deps_for_edge
+      # (dim-vector head slice/take_ref materialized to per-element CondTree
+      #  before _EdgeItems; recurses through referenced Hi/Lo conds, per-term inv)
   → build_schemdraw_extended_edges()   # [dsi:dep_step]-~>[osi:out_step]
   → generate_schemdraw_doc()           # WaveJSON dict, no node fields
   → _TimingDiagramDualLabels.from_json()

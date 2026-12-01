@@ -129,3 +129,24 @@ def resolve_elem_condition(head, kind: str, name_to_rail: dict, params,
     src = _branch_source(head, gv_row, gv_col)
     tree = resolve_condition(src, kind, name_to_rail)
     return materialize_tree(tree, params, gv_row, gv_col)
+
+
+def unflatten(bit_index: int, dim_params: list[str], params) -> tuple[int, int | None]:
+    """扁平 bit 索引 → (gv_row, gv_col)：2D 為 row-major（gv_row=i//M、gv_col=i%M）。"""
+    if len(dim_params) >= 2:
+        m = eval_width(dim_params[1], params)
+        return (bit_index // m, bit_index % m)
+    return (bit_index, None)
+
+
+def tree_for_rail(rail, kind: str, name_to_rail: dict, params):
+    """任一 rail 的 kind 條件的具體 CondTree（純量後端共用的降階入口，單一來源）。
+
+    維度向量元素 base[i]：以 head（bit0）的符號條件在 (gv_row,gv_col) 材質化（含 slice/take）；
+    其餘 rail：resolve_condition 後 materialize_tree（無 take 時恆等，與既有行為 byte 相同）。
+    """
+    if getattr(rail, "group_base", None) is not None and getattr(rail, "dim_params", None):
+        head = name_to_rail.get(f"{rail.group_base}[0]", rail)
+        gv_row, gv_col = unflatten(rail.bit_index, rail.dim_params, params)
+        return resolve_elem_condition(head, kind, name_to_rail, params, gv_row, gv_col)
+    return materialize_tree(resolve_condition(rail, kind, name_to_rail), params, None, None)

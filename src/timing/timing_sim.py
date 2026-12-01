@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.cond_ir import CONDITION_KINDS, CondVisitor, resolve_condition, resolve_item
+from core.cond_ir import CONDITION_KINDS, CondVisitor, resolve_item
 from core.config_models import (
     DEFAULT_PULSE,
     PowerRail,
@@ -16,9 +16,8 @@ from core.config_models import (
 from core.constants import DEP_HIGH, DEP_LOW
 from core.group_logic import eval_intra_op
 from core.naming import internal_sig
-from core.param_expr import eval_width
 from core.timing_models import InputWaveSpec, TimingScenario
-from core.vector_lower import materialize_tree, resolve_elem_condition
+from core.vector_lower import tree_for_rail
 
 
 @dataclass
@@ -555,35 +554,15 @@ def default_scenario_for_config(config: PowerSeqConfig) -> TimingScenario:
     return build_timing_scenario(config)
 
 
-def _unflatten(bit_index: int, dim_params: list[str], params) -> tuple[int, int | None]:
-    """扁平 bit 索引 → (gv_row, gv_col)：2D 為 row-major（gv_row=i//M、gv_col=i%M）。"""
-    if len(dim_params) >= 2:
-        m = eval_width(dim_params[1], params)
-        return (bit_index // m, bit_index % m)
-    return (bit_index, None)
-
-
 def _materialized_trees(config: PowerSeqConfig, outputs: list[PowerRail],
                         name_to_rail: dict[str, PowerRail]) -> dict[tuple[str, str], object]:
-    """每個 output×kind 的具體條件樹（階段F 降階）。
-
-    維度向量元素 base[i]：用 head（bit0）的符號條件在 (gv_row,gv_col) 材質化（含 slice/take）；
-    其餘 rail：resolve_condition 後 materialize_tree（無 take 時為恆等，與既有行為 byte 相同）。
-    """
+    """每個 output×kind 的具體條件樹（階段F 降階，單一來源 core.vector_lower）。"""
     params = config.parameters
-    trees: dict[tuple[str, str], object] = {}
-    for rail in outputs:
-        if rail.group_base is not None and rail.dim_params:
-            head = name_to_rail.get(f"{rail.group_base}[0]", rail)
-            gv_row, gv_col = _unflatten(rail.bit_index, rail.dim_params, params)
-            for kind in CONDITION_KINDS:
-                trees[(rail.name, kind)] = resolve_elem_condition(
-                    head, kind, name_to_rail, params, gv_row, gv_col)
-        else:
-            for kind in CONDITION_KINDS:
-                trees[(rail.name, kind)] = materialize_tree(
-                    resolve_condition(rail, kind, name_to_rail), params, None, None)
-    return trees
+    return {
+        (rail.name, kind): tree_for_rail(rail, kind, name_to_rail, params)
+        for rail in outputs
+        for kind in CONDITION_KINDS
+    }
 
 
 def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:

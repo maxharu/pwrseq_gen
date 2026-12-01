@@ -556,7 +556,8 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   把 head 展開成 `[(述詞, 解析後條件), …, (None, else)]`，`render_row_predicate` 產 `gv_row==k` 的 `||` 連接；
   語意仍單源於 `resolve_condition`。Verilog（[src/codegen/verilog_generator.py](src/codegen/verilog_generator.py)）：
   維度 vector 條件由 `_emit_dim_vector_cond` 在多群組時展成 generate-for 內 `if/else if/else`，單群組沿用原本單行 assign。
-  其餘四後端（C／sim／drawio／timing_export）以 `assert_backend_no_slices` 佔位報 `NotImplementedError`（無切片不觸發）。
+  其餘後端（C／drawio）以 `assert_backend_no_slices` 佔位報 `NotImplementedError`（無切片不觸發）；
+  sim／timing_export 已改走階段F 材質化（見下方「Schemdraw／sim 材質化」）。
   validator `check_slice_reachability` 對 `k >= 最大 NUM_ROW` 的不可達 row 出警告（不阻擋匯出）。GUI
   （[src/gui/widgets.py](src/gui/widgets.py)）：維度輸出的條件頁改「per-row 群組下拉 + 群組選擇器切換編輯器」
   （取代逐 bit 勾選），群組選項＝現有群組 + else + 「新增…」，空群組自動移除、else 恆最後唯一。
@@ -567,7 +568,17 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `for(gv_col)` 內（§4.3(2)），col 述詞原位插入、形狀 `assign vv_kind[gv_row*NUM_COL + gv_col]`。
   validator：`check_slice_reachability` 的 col 軸比 `NUM_COL`（dim_params[1]）；新增 `validate()` 守門
   「axis=col 但非 2D → 報錯」。GUI：Bit 選擇器上方新增「切片軸」下拉（2D 給 row/col、1D 只有 row），
-  分組標籤隨軸切換，**切軸清空目前分組、新軸從全 else 重來**（else 扁平條件保留）。其餘後端仍以
+  分組標籤隨軸切換，**切軸清空目前分組、新軸從全 else 重來**（else 扁平條件保留）。C／drawio 後端仍以
   `assert_backend_no_slices` 擋 col slice（訊息更新為 row/col）。`tests/test_slice_col.py`、`tests/test_slice_gui.py`。
+- **Schemdraw／sim 材質化（已完成，階段F 模擬器）**：新增共用核心
+  [src/core/vector_lower.py](src/core/vector_lower.py)，在模擬前把每個維度 vector head 的 symbolic 條件
+  （含 slice 群組與 `take_ref`）**降階**成逐元素的具體 CondTree（Level／Group，無 TakeRef）；元素幾何沿用
+  take 模型的 row-major 扁平索引（`row*NUM_COL+col`），單源於既有 N-rail 展開。`timing_sim` 改用降階後的
+  tree map 取代 inline `resolve_condition`，純量 `_SimCond` 求值器不變；`timing_export` 的條件箭頭同樣經
+  材質化（`_EdgeItems.take_ref` 保留為安全防線、材質化後不會觸發）。使用者看得到全部元素 lane，index 以現有
+  Nodes… 勾選對話框篩選／指定。golden：`tests/golden/demo_vector_dim_sim.json`、
+  `demo_vector_dim_schemdraw.json`。`tests/test_vector_lower.py`、`tests/test_sim_vector.py`。
+  （2D `OUT[row][col]` 美化標籤暫緩：lane 名同時當邊路由鍵與 safe_name，待後續處理。）
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
-  §3.6.2 自由運算式逃生口；階段F 把 C／sim／drawio／excel 的 `take_ref`／slice 佔位換成具體材質化（`take_cells`）。
+  §3.6.2 自由運算式逃生口；把 C／drawio／excel 的 `take_ref`／slice 佔位換成具體材質化（可重用
+  `core/vector_lower.py`）。
