@@ -64,7 +64,7 @@ class TestVerilogVectorCollapse:
         # 逐 bit 索引 assign（每 bit 三行），取代整條 bus 的單一 assign
         assert "    assign vout_hi[0] = (iEN);" in lines
         assert "    assign vout_hi[1] = (iEN);" in lines
-        assert "    assign vout_lo[0] = 1'b0;  // No Lo condition (F-DEP-06)" in lines
+        assert "    assign vout_lo[0] = 1'b0;  // No Lo condition" in lines
         assert "    assign vout_force[1] = 1'b0;  // No Force condition" in lines
         # 舊的整條 bus assign 消失（condition wire 宣告行是 "vout_hi," 不含 " = "）
         assert "assign vout_hi = " not in out

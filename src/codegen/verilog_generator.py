@@ -141,7 +141,7 @@ def _get_input_signal(dep_name: str, name_to_rail: dict[str, PowerRail]) -> str:
 # 完全沒有該 kind 的 group 時，assign 行尾註明預設值的由來
 _NO_CONDITION_NOTES = {
     "hi": "// No Hi condition",
-    "lo": "// No Lo condition (F-DEP-06)",
+    "lo": "// No Lo condition",
     "force": "// No Force condition",
 }
 
@@ -214,16 +214,17 @@ def _emit_dim_vector_cond(lines: list[str], head: PowerRail, s: str,
     dims = head.dim_params
     p1 = dims[0]
     two_d = len(dims) >= 2
-    lines.append("    generate")
-    lines.append(f"    for ({GV_ROW}=0; {GV_ROW}<{p1}; {GV_ROW}={GV_ROW}+1) begin : g_{s}")
+    # generate / for / 對應 end / endgenerate 一律頂格，縮排從 for 的內容才開始。
+    lines.append("generate")
+    lines.append(f"for ({GV_ROW}=0; {GV_ROW}<{p1}; {GV_ROW}={GV_ROW}+1) begin : g_{s}")
     if two_d:
         p2 = dims[1]
         lines.append(
-            f"        for ({GV_COL}=0; {GV_COL}<{p2}; {GV_COL}={GV_COL}+1) begin : g_{s}_c")
-        indent = "            "
+            f"    for ({GV_COL}=0; {GV_COL}<{p2}; {GV_COL}={GV_COL}+1) begin : g_{s}_c")
+        indent = "        "
         lhs_idx = f"{GV_ROW}*{p2} + {GV_COL}"
     else:
-        indent = "        "
+        indent = "    "
         lhs_idx = GV_ROW
     # row slice：每個 kind 取分支清單（不切片→單一 else 分支）。slices 跨 kind 共用，
     # 故各 kind 的述詞與順序一致，可逐分支 zip 成一個 if/else-if/else 包三條 assign。
@@ -254,9 +255,9 @@ def _emit_dim_vector_cond(lines: list[str], head: PowerRail, s: str,
                 lines.append(f"{indent}    assign {s}_{kind}[{lhs_idx}] = {expr};{note}")
         lines.append(f"{indent}end")
     if two_d:
-        lines.append("        end")
-    lines.append("    end")
-    lines.append("    endgenerate")
+        lines.append("    end")
+    lines.append("end")
+    lines.append("endgenerate")
     lines.append("")
 
 

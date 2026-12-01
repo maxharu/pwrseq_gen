@@ -230,6 +230,16 @@ class TestVerilogGenerateFor:
         assert "genvar gv_col;" in out
         assert "for (gv_row=0; gv_row<NUM_CPU; gv_row=gv_row+1)" in out
 
+    def test_generate_block_flush_left(self):
+        # generate / 外層 for / 對應 end / endgenerate 一律頂格，縮排從 for 的內容才開始
+        lines = self._verilog().splitlines()
+        assert "generate" in lines
+        assert "endgenerate" in lines
+        assert "for (gv_row=0; gv_row<NUM_CPU; gv_row=gv_row+1) begin : g_sig2" in lines
+        assert "end" in lines  # 外層 for 的對應 end 頂格
+        # 2D 訊號 SIG4 的內層 col for 縮一層（內容才開始縮排）
+        assert "    for (gv_col=0; gv_col<NUM_CPU_MEM; gv_col=gv_col+1) begin : g_sig4_c" in lines
+
     def test_sig2_take_rhs_correct(self):
         out = self._verilog()
         assert "assign sig2_hi[gv_row] =" in out
