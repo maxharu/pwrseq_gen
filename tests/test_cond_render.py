@@ -61,10 +61,10 @@ EXPECTED_VERILOG_ASSIGNS = [
     "assign mixed_lo = (base_lo) | !1'b0 | (iIN_RAW);",
     "assign mixed_force = (base_force | in_deb_deb);",
     "assign legacy_hi = ((~base_lo) & iIN_RAW);",
-    "assign legacy_lo = 1'b0;  // No Lo condition (F-DEP-06)",
+    "assign legacy_lo = 1'b0;  // No Lo condition",
     "assign legacy_force = 1'b0;  // No Force condition",
     "assign bare_hi = 1'b1;  // No Hi condition",
-    "assign bare_lo = 1'b0;  // No Lo condition (F-DEP-06)",
+    "assign bare_lo = 1'b0;  // No Lo condition",
     "assign bare_force = 1'b0;  // No Force condition",
 ]
 
