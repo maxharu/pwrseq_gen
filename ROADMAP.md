@@ -578,7 +578,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   材質化（`_EdgeItems.take_ref` 保留為安全防線、材質化後不會觸發）。使用者看得到全部元素 lane，index 以現有
   Nodes… 勾選對話框篩選／指定。golden：`tests/golden/demo_vector_dim_sim.json`、
   `demo_vector_dim_schemdraw.json`。`tests/test_vector_lower.py`、`tests/test_sim_vector.py`。
-  （2D `OUT[row][col]` 美化標籤暫緩：lane 名同時當邊路由鍵與 safe_name，待後續處理。）
+  **向量元素顯示名**：`_build_export_lanes` 的 lane `name` 用 `_display_name`，維度向量元素顯示成
+  `oBASE[row][col]`（2D 反扁平、row-major、0-based）／`oBASE[i]`（1D），保留 `i`／`o` 方向前綴；
+  `lanes_by_port` 的 key 與箭頭路由仍用 `_port_name`（safe 名），故顯示與路由解耦、箭頭索引不變。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口；把 C／drawio／excel 的 `take_ref`／slice 佔位換成具體材質化（可重用
   `core/vector_lower.py`）。

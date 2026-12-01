@@ -21,6 +21,7 @@ Same simulation + lane building as the shared timing export helpers; **extended 
 | Large diagrams | Node pool exhausts (`z` collisions → wrong arrows) | No node letters; sim step indices |
 | Output | `.json` for wavedrom.com | `.svg` / `.png` / `.pdf` |
 | Signal names | Left only (Schemdraw default) | Left + right (`_TimingDiagramDualLabels`) |
+| Vector element names | flat `oBASE_i` (safe) | `_display_name`: `oBASE[row][col]` (2D 反扁平) / `oBASE[i]` (1D)，保留 `i`/`o` 前綴 |
 
 **Do not** build Schemdraw edges via node-letter remap. Always use
 `build_schemdraw_extended_edges()` from `_collect_condition_edge_pending()`.
@@ -63,6 +64,10 @@ PowerSeqConfig + TimingScenario
 - Curve style: `-~>` (Schemdraw C-curve); do not use `<->` (renders bidirectional straight line)
 
 Regression: `schemdraw_edges_forward_in_time(doc)` must be `[]` (no backward-in-time edges).
+
+**顯示名 vs 路由鍵**：`_build_export_lanes` 把 `lane["name"]` 設成**顯示名**（`_display_name`，向量元素為
+`oBASE[row][col]`），但 `lanes_by_port` 的 key 用 `_port_name`（safe 名）。箭頭由 `name_to_idx` 以顯示名
+對回**索引**，而路由查找（out/dep lane）走 safe port 名，兩者解耦；改顯示名不會動到箭頭索引。
 
 ## Render rules
 

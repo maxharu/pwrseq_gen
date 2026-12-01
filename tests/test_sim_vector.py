@@ -17,6 +17,10 @@ from core.config_models import (
 )
 from core.constants import DEP_HIGH, DEP_LOW
 from core.naming import internal_sig
+from timing.schemdraw_export import (
+    generate_schemdraw_doc,
+    schemdraw_edges_forward_in_time,
+)
 from timing.timing_sim import default_scenario_for_config, simulate
 
 
@@ -43,6 +47,50 @@ def test_slice_makes_elements_differ():
     assert max(res.output_values[internal_sig("OUT[0]")]) == 1
     assert max(res.output_values[internal_sig("OUT[1]")]) == 0
     assert max(res.output_values[internal_sig("OUT[2]")]) == 0
+
+
+def _vec_1d_config():
+    head = PowerRail("OUT[0]", "output", group_base="OUT", bit_index=0,
+                     dim_params=["NR"], width_expr="NR",
+                     depends_on_hi_groups=[[DEP_HIGH]])
+    rails = [head,
+             PowerRail("OUT[1]", "output", group_base="OUT", bit_index=1,
+                       dim_params=["NR"], width_expr="NR")]
+    return PowerSeqConfig(module_name="M", rails=rails,
+                          parameters=[Parameter("NR", 2)], dimensions=["NR"])
+
+
+def _vec_2d_config():
+    head = PowerRail("OUT[0]", "output", group_base="OUT", bit_index=0,
+                     dim_params=["NR", "NC"], width_expr="NR*NC",
+                     depends_on_hi_groups=[[DEP_HIGH]])
+    rails = [head]
+    for i in (1, 2, 3):
+        rails.append(PowerRail(f"OUT[{i}]", "output", group_base="OUT", bit_index=i,
+                               dim_params=["NR", "NC"], width_expr="NR*NC"))
+    return PowerSeqConfig(module_name="M", rails=rails,
+                          parameters=[Parameter("NR", 2), Parameter("NC", 2)],
+                          dimensions=["NR", "NC"])
+
+
+def test_schemdraw_display_name_1d_single_bracket():
+    """1D 向量元素顯示名：保留 o 前綴、0-based 單中括號 oOUT[i]。"""
+    doc = generate_schemdraw_doc(_vec_1d_config())
+    names = [s["name"] for s in doc["signal"]]
+    assert "oOUT[0]" in names
+    assert "oOUT[1]" in names
+    assert schemdraw_edges_forward_in_time(doc) == []
+
+
+def test_schemdraw_display_name_2d_unflattens_row_col():
+    """2D 向量元素顯示名：反扁平成 oOUT[row][col]（row-major、0-based）。"""
+    doc = generate_schemdraw_doc(_vec_2d_config())
+    names = [s["name"] for s in doc["signal"]]
+    assert "oOUT[0][0]" in names
+    assert "oOUT[0][1]" in names
+    assert "oOUT[1][0]" in names
+    assert "oOUT[1][1]" in names
+    assert schemdraw_edges_forward_in_time(doc) == []
 
 
 def test_take_same_indexes_each_element():

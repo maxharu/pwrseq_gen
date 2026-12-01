@@ -12,7 +12,7 @@ from core.cond_ir import CondVisitor
 from core.config_models import PowerRail, PowerSeqConfig
 from core.constants import DEP_HIGH, DEP_LOW
 from core.naming import internal_sig, safe_name
-from core.vector_lower import tree_for_rail
+from core.vector_lower import tree_for_rail, unflatten
 from timing.timing_sim import (
     SimResult,
     expand_binary_wave,
@@ -46,6 +46,16 @@ def _port_name(name: str, prefix: str) -> str:
 
 def _port_for_rail(rail: PowerRail) -> str:
     prefix = "i" if rail.seq_type == "input" else "o"
+    return _port_name(rail.name, prefix)
+
+
+def _display_name(rail: PowerRail, prefix: str, params) -> str:
+    """Lane 顯示名：維度向量元素 → prefix+base+[row]([col])（0-based，2D 反扁平成 row-major）；
+    其餘沿用 port 名（prefix+safe_name）。路由鍵仍用 _port_name，故不影響箭頭索引。"""
+    if rail.group_base is not None and rail.dim_params:
+        gv_row, gv_col = unflatten(rail.bit_index, rail.dim_params, params)
+        idx = f"[{gv_row}]" if gv_col is None else f"[{gv_row}][{gv_col}]"
+        return prefix + rail.group_base + idx
     return _port_name(rail.name, prefix)
 
 
@@ -214,26 +224,27 @@ def _build_export_lanes(
     lanes_by_port: dict[str, dict] = {}
     signals: list[dict] = []
     steps = result.steps
+    params = config.parameters
     for r in config.rails:
         if include_rails is not None and r.name not in include_rails:
             continue
         if r.seq_type == "input":
             lane = _lane_dict(
-                _port_name(r.name, "i"),
+                _display_name(r, "i", params),
                 result.raw_inputs.get(r.name, []),
                 steps,
             )
             signals.append(lane)
-            lanes_by_port[lane["name"]] = lane
+            lanes_by_port[_port_name(r.name, "i")] = lane
         elif r.has_pseqcell:
             sig = internal_sig(r.name)
             lane = _lane_dict(
-                _port_name(r.name, "o"),
+                _display_name(r, "o", params),
                 result.output_values.get(sig, []),
                 steps,
             )
             signals.append(lane)
-            lanes_by_port[lane["name"]] = lane
+            lanes_by_port[_port_name(r.name, "o")] = lane
     if not signals:
         signals = [{"name": "_empty", "wave": "0"}]
     return signals, lanes_by_port
