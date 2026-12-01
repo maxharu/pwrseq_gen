@@ -8,10 +8,11 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from core.cond_ir import CondVisitor, resolve_condition
+from core.cond_ir import CondVisitor
 from core.config_models import PowerRail, PowerSeqConfig
 from core.constants import DEP_HIGH, DEP_LOW
 from core.naming import internal_sig, safe_name
+from core.vector_lower import tree_for_rail, unflatten
 from timing.timing_sim import (
     SimResult,
     expand_binary_wave,
@@ -45,6 +46,16 @@ def _port_name(name: str, prefix: str) -> str:
 
 def _port_for_rail(rail: PowerRail) -> str:
     prefix = "i" if rail.seq_type == "input" else "o"
+    return _port_name(rail.name, prefix)
+
+
+def _display_name(rail: PowerRail, prefix: str, params) -> str:
+    """Lane 顯示名：維度向量元素 → prefix+base+[row]([col])（0-based，2D 反扁平成 row-major）；
+    其餘沿用 port 名（prefix+safe_name）。路由鍵仍用 _port_name，故不影響箭頭索引。"""
+    if rail.group_base is not None and rail.dim_params:
+        gv_row, gv_col = unflatten(rail.bit_index, rail.dim_params, params)
+        idx = f"[{gv_row}]" if gv_col is None else f"[{gv_row}][{gv_col}]"
+        return prefix + rail.group_base + idx
     return _port_name(rail.name, prefix)
 
 
@@ -122,10 +133,14 @@ class _EdgeItems(CondVisitor):
 
 
 def _condition_items(
-    rail: PowerRail, kind: str, name_to_rail: dict[str, PowerRail]
+    rail: PowerRail, kind: str, name_to_rail: dict[str, PowerRail], params=None
 ) -> list[_EdgeItem]:
-    """Deduplicated by name, first occurrence wins (its inv/use is the one used)."""
-    items = resolve_condition(rail, kind, name_to_rail).accept(_EdgeItems())
+    """Deduplicated by name, first occurrence wins (its inv/use is the one used).
+
+    走 tree_for_rail（階段F 降階，單一來源）：維度向量元素的 take 會先材質化成
+    具體 Level/Cond，箭頭才指得到具體元素 lane；無維度時與 resolve_condition 等價。
+    """
+    items = tree_for_rail(rail, kind, name_to_rail, params).accept(_EdgeItems())
     seen: set[str] = set()
     unique: list[_EdgeItem] = []
     for item in items:
@@ -140,6 +155,7 @@ def _leaf_deps_for_edge(
     item: _EdgeItem,
     name_to_rail: dict[str, PowerRail],
     chain: frozenset[str] = frozenset(),
+    params=None,
 ) -> list[tuple[str, bool]]:
     """Leaf deps with inv relative to making this condition term true.
 
@@ -162,9 +178,9 @@ def _leaf_deps_for_edge(
 
     leaves: list[tuple[str, bool]] = []
     seen: set[str] = set()
-    for sub in _condition_items(rail, item.cond_kind, name_to_rail):
+    for sub in _condition_items(rail, item.cond_kind, name_to_rail, params):
         for leaf, path_inv in _leaf_deps_for_edge(
-            sub, name_to_rail, chain | {item.name}
+            sub, name_to_rail, chain | {item.name}, params
         ):
             effective = sub.inv ^ path_inv
             if leaf not in seen:
@@ -208,26 +224,27 @@ def _build_export_lanes(
     lanes_by_port: dict[str, dict] = {}
     signals: list[dict] = []
     steps = result.steps
+    params = config.parameters
     for r in config.rails:
         if include_rails is not None and r.name not in include_rails:
             continue
         if r.seq_type == "input":
             lane = _lane_dict(
-                _port_name(r.name, "i"),
+                _display_name(r, "i", params),
                 result.raw_inputs.get(r.name, []),
                 steps,
             )
             signals.append(lane)
-            lanes_by_port[lane["name"]] = lane
+            lanes_by_port[_port_name(r.name, "i")] = lane
         elif r.has_pseqcell:
             sig = internal_sig(r.name)
             lane = _lane_dict(
-                _port_name(r.name, "o"),
+                _display_name(r, "o", params),
                 result.output_values.get(sig, []),
                 steps,
             )
             signals.append(lane)
-            lanes_by_port[lane["name"]] = lane
+            lanes_by_port[_port_name(r.name, "o")] = lane
     if not signals:
         signals = [{"name": "_empty", "wave": "0"}]
     return signals, lanes_by_port
@@ -247,6 +264,7 @@ def _collect_condition_edge_pending(
     kinds = edge_kinds if edge_kinds is not None else TIMING_EDGE_BOTH
     pending: list[ConditionEdgePending] = []
     name_to_rail = {r.name: r for r in config.rails}
+    params = config.parameters
 
     for rail in config.rails:
         if not rail.has_pseqcell:
@@ -265,8 +283,8 @@ def _collect_condition_edge_pending(
         for kind, _out_rising, out_step in specs:
             if out_step is None:
                 continue
-            for item in _condition_items(rail, kind, name_to_rail):
-                for leaf, path_inv in _leaf_deps_for_edge(item, name_to_rail):
+            for item in _condition_items(rail, kind, name_to_rail, params):
+                for leaf, path_inv in _leaf_deps_for_edge(item, name_to_rail, params=params):
                     dep_rail = name_to_rail.get(leaf)
                     if not dep_rail:
                         continue

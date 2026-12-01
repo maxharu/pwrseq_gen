@@ -21,7 +21,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from codegen.c_generator import generate_c
 from codegen.verilog_generator import generate_verilog
-from core.config_models import PowerSeqConfig
+from core.config_models import (
+    ConditionConfig,
+    Parameter,
+    PowerRail,
+    PowerSeqConfig,
+    SliceGroup,
+)
+from core.constants import DEP_HIGH, DEP_LOW
 from drawio import generate_drawio
 from timing.schemdraw_export import generate_schemdraw_doc
 from timing.timing_scenario_io import resolve_scenario
@@ -68,6 +75,38 @@ def _vector_config() -> PowerSeqConfig:
             },
         ],
     })
+
+
+def _vector_dim_config() -> PowerSeqConfig:
+    """階段F 降階的黃金來源：2×2 維度向量 + row slice + 2D All-col OR take。
+
+    BUS(2×2)：row0 Hi=HIGH、else LOW → BUS[0]/BUS[1] 高、BUS[2]/BUS[3] 低（鎖 slice 值差異）。
+    OUT(2×2)：row0 slice Hi=HIGH（常數，無箭頭）；else Hi=|BUS[0 列]（絕對 row0 + All-col OR）
+    = OR(BUS[0],BUS[1]) → 高，由上升的 BUS[0]/BUS[1] 驅動（鎖 take 的 row-major 幾何＋材質化後的條件箭頭）。
+    """
+    def _vec(base: str, n: int, head_kwargs: dict) -> list[PowerRail]:
+        rails = [PowerRail(f"{base}[0]", "output", group_base=base, bit_index=0,
+                           width_expr="NR*NC", dim_params=["NR", "NC"], **head_kwargs)]
+        rails += [PowerRail(f"{base}[{i}]", "output", group_base=base, bit_index=i,
+                            width_expr="NR*NC", dim_params=["NR", "NC"]) for i in range(1, n)]
+        return rails
+
+    bus = _vec("BUS", 4, dict(
+        depends_on_hi_groups=[[DEP_LOW]],
+        slices=[SliceGroup(rows=[0], axis="row",
+                           cond=ConditionConfig(depends_on_hi_groups=[[DEP_HIGH]]))],
+    ))
+    out = _vec("OUT", 4, dict(
+        depends_on_hi_groups=[["BUS[0]"]],
+        depends_on_hi_use_groups=[["level"]],
+        depends_on_hi_take_groups=[[{"row": {"kind": "specific", "index": "0"},
+                                     "col": {"kind": "all", "op": "or"}}]],
+        slices=[SliceGroup(rows=[0], axis="row",
+                           cond=ConditionConfig(depends_on_hi_groups=[[DEP_HIGH]]))],
+    ))
+    return PowerSeqConfig(
+        module_name="PWRSEQ_VEC_DIM", rails=bus + out,
+        parameters=[Parameter("NR", 2), Parameter("NC", 2)], dimensions=["NR", "NC"])
 
 
 def _as_json(obj) -> str:
@@ -133,6 +172,25 @@ def test_simulation_golden():
         "output_force_cond": result.output_force_cond,
         "output_states": result.output_states,
     }))
+
+
+def test_simulation_vector_dim_golden():
+    """階段F：維度向量 + slice + take 的逐元素模擬鎖定。"""
+    cfg = _vector_dim_config()
+    result = simulate(cfg, resolve_scenario(cfg))
+    _check_golden("demo_vector_dim_sim.json", _as_json({
+        "steps": result.steps,
+        "output_values": result.output_values,
+        "output_hi_cond": result.output_hi_cond,
+        "output_states": result.output_states,
+    }))
+
+
+def test_schemdraw_vector_dim_golden():
+    """階段F：維度向量元素 lane + 材質化後的條件箭頭鎖定。"""
+    cfg = _vector_dim_config()
+    _check_golden("demo_vector_dim_schemdraw.json",
+                  _as_json(generate_schemdraw_doc(cfg, resolve_scenario(cfg))))
 
 
 @pytest.mark.skipif(not HAS_EXCEL_TEMPLATE, reason="Excel template missing")

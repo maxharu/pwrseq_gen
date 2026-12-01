@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.cond_ir import CondVisitor, assert_backend_no_slices, resolve_condition, resolve_item
+from core.cond_ir import CONDITION_KINDS, CondVisitor, resolve_item
 from core.config_models import (
     DEFAULT_PULSE,
     PowerRail,
@@ -17,6 +17,7 @@ from core.constants import DEP_HIGH, DEP_LOW
 from core.group_logic import eval_intra_op
 from core.naming import internal_sig
 from core.timing_models import InputWaveSpec, TimingScenario
+from core.vector_lower import tree_for_rail
 
 
 @dataclass
@@ -553,15 +554,26 @@ def default_scenario_for_config(config: PowerSeqConfig) -> TimingScenario:
     return build_timing_scenario(config)
 
 
+def _materialized_trees(config: PowerSeqConfig, outputs: list[PowerRail],
+                        name_to_rail: dict[str, PowerRail]) -> dict[tuple[str, str], object]:
+    """每個 output×kind 的具體條件樹（階段F 降階，單一來源 core.vector_lower）。"""
+    params = config.parameters
+    return {
+        (rail.name, kind): tree_for_rail(rail, kind, name_to_rail, params)
+        for rail in outputs
+        for kind in CONDITION_KINDS
+    }
+
+
 def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
     """執行離散 pulse 模擬，回傳各軌跡。"""
-    assert_backend_no_slices(config.rails, "timing sim")
     steps = max(10, scenario.steps)
     pulses = list(config.pulses or [DEFAULT_PULSE])
 
     name_to_rail = {r.name: r for r in config.rails}
     inputs = [r for r in config.rails if r.seq_type == "input"]
     outputs = [r for r in config.rails if r.has_pseqcell]
+    tree_of = _materialized_trees(config, outputs, name_to_rail)
 
     pulse_active = [_pulses_active_at_step(t, pulses) for t in range(steps)]
 
@@ -637,9 +649,9 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
             for rail in output_order:
                 sig = internal_sig(rail.name)
                 evaluator = _SimCond(name_to_rail, raw_t, hi_t, lo_t, force_t, cur_val)
-                new_hi = resolve_condition(rail, "hi", name_to_rail).accept(evaluator)
-                new_lo = resolve_condition(rail, "lo", name_to_rail).accept(evaluator)
-                new_force = resolve_condition(rail, "force", name_to_rail).accept(evaluator)
+                new_hi = tree_of[(rail.name, "hi")].accept(evaluator)
+                new_lo = tree_of[(rail.name, "lo")].accept(evaluator)
+                new_force = tree_of[(rail.name, "force")].accept(evaluator)
                 if (
                     hi_t.get(sig) != new_hi
                     or lo_t.get(sig) != new_lo
