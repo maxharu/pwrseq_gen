@@ -42,15 +42,15 @@ ci.bat
 
 ## 5. Commit 與 push
 
-- `main`（`origin/main`）是唯一長期分支，但**不得直接 push `main`**。從最新 `main` 只開**一條** feature 分支、**一個** PR。做完一個功能再做下一個時，commit 並 push 到這條分支，更新同一個 PR，不要再開第二個。
-  - 已有開放中的 PR：本次修改推上該分支即可，不要 `gh pr create`。
-  - 還沒有 PR、這批變更也還沒進任何 PR：開這一個 PR。
-  - **另一個 PR 只有使用者明確要求才開**（例如上一個已合併後說「再開一個」，或要求把變更拆開審查）。使用者沒說，就不要開。
+- `main`（`origin/main`）是唯一長期分支，但**不得直接 push `main`**。
+  - 合併進 `main` 之後的新修改，都在**同一條新的 feature 分支**上進行（從最新 `main` 開）。這條分支累積所有後續修改，每個修改各自 commit 並 push 到該分支，不要每個修改都開新分支。
+  - **不主動開 PR**。使用者說「要合併」時，才為該分支開一個 PR（`gh pr create`，標題用 Conventional Commits、描述用繁體中文摘要改了什麼/為什麼/哪支測試證明）。
+  - 若該分支已有開放中的 PR，新 commit 推上去即可更新，不要另開。
+  - 該分支合併進 `main` 後，下一批修改再從新的 `main` 開新分支。
   - 分支命名沿用 Conventional 類型前綴，例：`feat/slice-col`、`fix/drawio-routing`、`docs/readme-slice`。
-  - 要開 PR 時才用 `gh pr create`（標題用 Conventional Commits、描述用繁體中文摘要改了什麼/為什麼/哪支測試證明）。
   - **合併由使用者在 GitHub 上執行**；agent 不自行 merge、不直接 push `main`。
 - Commit 訊息沿用 Conventional Commits + 繁體中文描述，例：`refactor(gui): 條件編輯器與節點清單的編輯邏輯抽成 core 純資料模型`、`fix(drawio): ...`、`test: ...`、`docs: ...`、`ci: ...`。
-- `git_push.bat` 會 `git add .` → commit → `git push origin main`（直推 main），**與本流程衝突，暫勿使用**；改走上面那條 feature 分支（同一個 PR）。
+- `git_push.bat` 會 `git add .` → commit → `git push origin main`（直推 main），**與本流程衝突，暫勿使用**；改走上面的 feature 分支流程。
 - push / 開 PR 前自己先跑 `ci.bat` 全綠（腳本與 GitHub Actions 不會替你跑本地）。
 - 不要把 `output/` 、`doc/` 、客戶專有檔案（`.gitignore` 末段列的 X15 檔）加入版控。
 - 使用者只說「本地 commit」時，不必做完整文件稽核，也不必開分支/PR。
