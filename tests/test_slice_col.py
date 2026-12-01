@@ -6,7 +6,7 @@
   - resolve_sliced_condition 依 axis 選 genvar：col → "gv_col==k"。
   - Verilog 以內層 for(gv_col) 內 if/else-if/else 展開 col 述詞（§4.3(2)）。
   - col 可達性比 NUM_COL（第二維）；axis=col 但非 2D → validate() 報錯。
-  - 其餘後端遇 col slices → NotImplementedError 佔位（與 row 相同）。
+  - C／Draw.io 後端遇 col slices → NotImplementedError 佔位；模擬器已支援（階段F 降階）。
 """
 import os
 import sys
@@ -172,11 +172,14 @@ class TestColBackendSliceGuards:
         with pytest.raises(NotImplementedError):
             generate_c(_sliced_2d_config())
 
-    def test_timing_sim_raises_on_col_slices(self):
+    def test_timing_sim_supports_col_slices(self):
+        # 階段F：模擬器已支援 col slice（降階材質化成逐元素），不再丟 NotImplementedError。
+        from core.naming import internal_sig
         from timing.timing_sim import default_scenario_for_config, simulate
         cfg = _sliced_2d_config()
-        with pytest.raises(NotImplementedError):
-            simulate(cfg, default_scenario_for_config(cfg))
+        res = simulate(cfg, default_scenario_for_config(cfg))
+        assert internal_sig("VV[0]") in res.output_values
+        assert internal_sig("VV[4]") in res.output_values
 
     def test_drawio_raises_on_col_slices(self):
         from drawio import generate_drawio

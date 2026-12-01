@@ -5,7 +5,7 @@
   - 不切片時序列化位元不變（golden 不動）；舊檔缺 slices 鍵 → 不切片。
   - resolve_sliced_condition 回 [(pred, tree)...,(None, else_tree)]；不切片回單一 (None, tree)。
   - Verilog 以 generate-for 內 if/else-if/else 展開 row 述詞。
-  - 其餘後端遇 slices → NotImplementedError 佔位。
+  - C／Draw.io 後端遇 slices → NotImplementedError 佔位；模擬器已支援（階段F 降階）。
 """
 import os
 import sys
@@ -181,11 +181,14 @@ class TestBackendSliceGuards:
         with pytest.raises(NotImplementedError):
             generate_c(_sliced_1d_config())
 
-    def test_timing_sim_raises_on_slices(self):
+    def test_timing_sim_supports_slices(self):
+        # 階段F：模擬器已支援 slice（降階材質化成逐元素），不再丟 NotImplementedError。
+        from core.naming import internal_sig
         from timing.timing_sim import default_scenario_for_config, simulate
         cfg = _sliced_1d_config()
-        with pytest.raises(NotImplementedError):
-            simulate(cfg, default_scenario_for_config(cfg))
+        res = simulate(cfg, default_scenario_for_config(cfg))
+        assert internal_sig("FOO[0]") in res.output_values
+        assert internal_sig("FOO[1]") in res.output_values
 
     def test_drawio_raises_on_slices(self):
         from drawio import generate_drawio
