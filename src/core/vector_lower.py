@@ -95,18 +95,55 @@ def materialize_take(ref: TakeRef, params, gv_row: int | None, gv_col: int | Non
     raise ValueError(f"ref_ndim 僅支援 1/2: {ref.ref_ndim}")
 
 
-def materialize_tree(tree, params, gv_row: int | None, gv_col: int | None):
-    """遞迴重建 CondTree，把每個 TakeRef 葉換成具體材質化結果；其餘節點原樣保留。"""
+def take_reduction(ref: TakeRef, params, gv_row: int | None, gv_col: int | None):
+    """`use=level` 的 ALL 取法 → 匯流排歸約描述 `(base, row, lo, hi, op)`；否則 None。
+
+    供純量後端（Draw.io）用 `|base[hi:lo]` 記法取代攤開的 N 葉：
+    - row=None → 1D 或 2D 雙 All 的扁平整條 `[hi:lo]`（hi=N-1）。
+    - row=int  → 2D row 固定（Same/Specific）+ col All，`[row][hi:lo]`（hi=col 維度-1）。
+    回 None 的情形（交回 `materialize_take` 攤開）：use≠level、單一元素（Same/Specific）、
+    跨步歸約（All row + 逐 col）、或 2D 雙 All 兩軸 op 不一致。
+    """
+    if ref.use != "level":
+        return None
+    if ref.ref_ndim == 1:
+        if ref.row.kind != ALL:
+            return None
+        n = _size(ref.row_size, params)
+        return (ref.base, None, ref.row.lo, n - 1, ref.row.op)
+    if ref.ref_ndim == 2:
+        row, col = ref.row, ref.col
+        if row.kind == ALL and col.kind == ALL:
+            if row.op != col.op:
+                return None
+            n = _size(ref.row_size, params) * _size(ref.col_size, params)
+            return (ref.base, None, 0, n - 1, row.op)
+        if row.kind == ALL or col.kind != ALL:
+            return None  # 跨步歸約 / 單一元素
+        m = _size(ref.col_size, params)
+        base_r = gv_row if row.kind == SAME else _eval_index(row.index, gv_row, gv_col)
+        return (ref.base, base_r, col.lo, m - 1, col.op)
+    return None
+
+
+def materialize_tree(tree, params, gv_row: int | None, gv_col: int | None, take_handler=None):
+    """遞迴重建 CondTree，把每個 TakeRef 葉換成具體材質化結果；其餘節點原樣保留。
+
+    take_handler：可選的 TakeRef 降階器（簽名 `(ref, params, gv_row, gv_col)`）。預設 None →
+    用 `materialize_take` 攤成具體 Level/Cond/Group。純量後端可傳入自訂器（如 Draw.io 的歸約記法）。
+    """
     if isinstance(tree, TakeRef):
+        if take_handler is not None:
+            return take_handler(tree, params, gv_row, gv_col)
         return materialize_take(tree, params, gv_row, gv_col)
     if isinstance(tree, Group):
-        return Group(tree.op, tuple(materialize_tree(i, params, gv_row, gv_col)
+        return Group(tree.op, tuple(materialize_tree(i, params, gv_row, gv_col, take_handler)
                                     for i in tree.items), tree.inv)
     if isinstance(tree, AnyGroup):
-        return AnyGroup(tuple(materialize_tree(g, params, gv_row, gv_col)
+        return AnyGroup(tuple(materialize_tree(g, params, gv_row, gv_col, take_handler)
                               for g in tree.groups))
     if isinstance(tree, Not):
-        return Not(materialize_tree(tree.operand, params, gv_row, gv_col))
+        return Not(materialize_tree(tree.operand, params, gv_row, gv_col, take_handler))
     return tree
 
 
@@ -120,15 +157,15 @@ def _branch_source(head, gv_row: int, gv_col: int | None):
 
 
 def resolve_elem_condition(head, kind: str, name_to_rail: dict, params,
-                           gv_row: int, gv_col: int | None):
+                           gv_row: int, gv_col: int | None, take_handler=None):
     """維度向量 head 的 kind 條件在元素 (gv_row, gv_col) 的具體 CondTree。
 
     先依 slice 命中分支（否則 else），走 resolve_condition（語意單一來源），
-    再把結果樹內的 TakeRef 以此元素的 genvar 材質化。
+    再把結果樹內的 TakeRef 以此元素的 genvar 材質化（take_handler 可改寫降階方式）。
     """
     src = _branch_source(head, gv_row, gv_col)
     tree = resolve_condition(src, kind, name_to_rail)
-    return materialize_tree(tree, params, gv_row, gv_col)
+    return materialize_tree(tree, params, gv_row, gv_col, take_handler)
 
 
 def unflatten(bit_index: int, dim_params: list[str], params) -> tuple[int, int | None]:
@@ -139,14 +176,28 @@ def unflatten(bit_index: int, dim_params: list[str], params) -> tuple[int, int |
     return (bit_index, None)
 
 
-def tree_for_rail(rail, kind: str, name_to_rail: dict, params):
+def elem_label(base: str, bit_index: int, dim_params: list[str], params) -> str:
+    """向量元素的反扁平顯示名：1D → base[i]、2D → base[row][col]（row-major、0-based）。
+
+    純量後端（schemdraw／drawio）共用的顯示格式器，讓括號式標籤只有一份邏輯、不漂移。
+    """
+    gv_row, gv_col = unflatten(bit_index, dim_params, params)
+    if gv_col is None:
+        return f"{base}[{gv_row}]"
+    return f"{base}[{gv_row}][{gv_col}]"
+
+
+def tree_for_rail(rail, kind: str, name_to_rail: dict, params, take_handler=None):
     """任一 rail 的 kind 條件的具體 CondTree（純量後端共用的降階入口，單一來源）。
 
     維度向量元素 base[i]：以 head（bit0）的符號條件在 (gv_row,gv_col) 材質化（含 slice/take）；
     其餘 rail：resolve_condition 後 materialize_tree（無 take 時恆等，與既有行為 byte 相同）。
+    take_handler：可選的 TakeRef 降階器（見 materialize_tree）；None → 預設攤開。
     """
     if getattr(rail, "group_base", None) is not None and getattr(rail, "dim_params", None):
         head = name_to_rail.get(f"{rail.group_base}[0]", rail)
         gv_row, gv_col = unflatten(rail.bit_index, rail.dim_params, params)
-        return resolve_elem_condition(head, kind, name_to_rail, params, gv_row, gv_col)
-    return materialize_tree(resolve_condition(rail, kind, name_to_rail), params, None, None)
+        return resolve_elem_condition(head, kind, name_to_rail, params, gv_row, gv_col,
+                                      take_handler)
+    return materialize_tree(resolve_condition(rail, kind, name_to_rail), params,
+                            None, None, take_handler)

@@ -73,6 +73,31 @@ def _vec_2d_config():
                           dimensions=["NR", "NC"])
 
 
+def _vec_reduce_config(op: str):
+    """1D OUT(NR)：OUT.hi = <op>-reduce(BUS 整條, use=level)，鎖 Draw.io 歸約記法 |/&BUS[N-1:0]。"""
+    bus_head = PowerRail("BUS[0]", "output", group_base="BUS", bit_index=0,
+                         dim_params=["NR"], width_expr="NR", depends_on_hi_groups=[[DEP_HIGH]])
+    bus = [bus_head] + [PowerRail(f"BUS[{i}]", "output", group_base="BUS", bit_index=i,
+                                  dim_params=["NR"], width_expr="NR") for i in (1, 2, 3)]
+    out_head = PowerRail(
+        "OUT[0]", "output", group_base="OUT", bit_index=0,
+        dim_params=["NR"], width_expr="NR",
+        depends_on_hi_groups=[["BUS[0]"]],
+        depends_on_hi_use_groups=[["level"]],
+        depends_on_hi_take_groups=[[{"row": {"kind": "all", "op": op, "lo": 0}}]],
+    )
+    out = [out_head] + [PowerRail(f"OUT[{i}]", "output", group_base="OUT", bit_index=i,
+                                  dim_params=["NR"], width_expr="NR") for i in (1, 2, 3)]
+    return PowerSeqConfig(module_name="M", rails=bus + out,
+                          parameters=[Parameter("NR", 4)], dimensions=["NR"])
+
+
+def test_drawio_1d_all_reduction_bus_notation():
+    """Draw.io：1D 整條 OR 歸約以單一標籤 |BUS[3:0] 呈現（整合煙霧；& 的轉義細節於 reduce_ref 單元測試鎖）。"""
+    from drawio import generate_drawio
+    assert "|BUS[3:0]" in generate_drawio(_vec_reduce_config("or"))
+
+
 def test_schemdraw_display_name_1d_single_bracket():
     """1D 向量元素顯示名：保留 o 前綴、0-based 單中括號 oOUT[i]。"""
     doc = generate_schemdraw_doc(_vec_1d_config())

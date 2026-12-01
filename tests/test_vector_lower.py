@@ -12,11 +12,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from core.cond_ir import AnyGroup, Const, Group, Level, TakeRef
 from core.config_models import ConditionConfig, PowerRail, SliceGroup
 from core.take_expr import Take
+from core.take_expr import Take as _Take
 from core.vector_lower import (
+    elem_label,
     elem_name,
     materialize_take,
     materialize_tree,
     resolve_elem_condition,
+    take_reduction,
 )
 
 
@@ -41,6 +44,61 @@ def _levels(tree) -> list[str]:
 def test_elem_name_flat():
     assert elem_name("OUT", 2) == "OUT[2]"
     assert elem_name("OUT", 0) == "OUT[0]"
+
+
+# ---- take_reduction（ALL 歸約 → 匯流排範圍描述；供 Draw.io 歸約記法）----
+def _tref(**kw):
+    return TakeRef(**kw)
+
+
+def test_take_reduction_1d_all_whole_and_lo():
+    # 1D ALL lo=0 → 整條 [N-1:0]；lo=2 → [N-1:2]
+    r0 = _tref(base="BUS", use="level", ref_ndim=1,
+               row=_Take(kind="all", op="or", lo=0), row_size="N")
+    assert take_reduction(r0, {"N": 4}, 0, None) == ("BUS", None, 0, 3, "or")
+    r2 = _tref(base="BUS", use="level", ref_ndim=1,
+               row=_Take(kind="all", op="and", lo=2), row_size="N")
+    assert take_reduction(r2, {"N": 4}, 0, None) == ("BUS", None, 2, 3, "and")
+
+
+def test_take_reduction_2d_row_fixed_col_all():
+    # row specific "0" + col ALL → (base, row=0, lo=col.lo, hi=M-1, op)
+    r = _tref(base="BUS", use="level", ref_ndim=2,
+              row=_Take(kind="specific", index="0"),
+              col=_Take(kind="all", op="or", lo=0),
+              row_size="NR", col_size="NC")
+    assert take_reduction(r, {"NR": 2, "NC": 2}, 1, 0) == ("BUS", 0, 0, 1, "or")
+
+
+def test_take_reduction_2d_both_all_flat_whole():
+    r = _tref(base="BUS", use="level", ref_ndim=2,
+              row=_Take(kind="all", op="or", lo=0),
+              col=_Take(kind="all", op="or", lo=0),
+              row_size="NR", col_size="NC")
+    assert take_reduction(r, {"NR": 2, "NC": 2}, 0, 0) == ("BUS", None, 0, 3, "or")
+
+
+def test_take_reduction_none_for_non_level_or_single_elem():
+    # use=hi → None（維持攤開）
+    r_hi = _tref(base="BUS", use="hi", ref_ndim=1,
+                 row=_Take(kind="all", op="or", lo=0), row_size="N")
+    assert take_reduction(r_hi, {"N": 4}, 0, None) is None
+    # 單一元素（Same）→ None
+    r_same = _tref(base="BUS", use="level", ref_ndim=1,
+                   row=_Take(kind="same"), row_size="N")
+    assert take_reduction(r_same, {"N": 4}, 1, None) is None
+
+
+# ---- elem_label（反扁平顯示：1D 單括號、2D row-major 雙括號）----
+def test_elem_label_1d_single_bracket():
+    assert elem_label("OUT", 2, ["NR"], {"NR": 4}) == "OUT[2]"
+
+
+def test_elem_label_2d_unflatten_row_col():
+    # NC=2：flat 3 → row=1, col=1
+    assert elem_label("BUS", 3, ["NR", "NC"], {"NR": 2, "NC": 2}) == "BUS[1][1]"
+    assert elem_label("BUS", 0, ["NR", "NC"], {"NR": 2, "NC": 2}) == "BUS[0][0]"
+    assert elem_label("BUS", 2, ["NR", "NC"], {"NR": 2, "NC": 2}) == "BUS[1][0]"
 
 
 # ---- 1D take 材質化 ----

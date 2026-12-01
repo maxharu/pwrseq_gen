@@ -161,7 +161,9 @@ def test_sim_bare_uses_the_empty_condition_defaults():
 # ---- Draw.io ----------------------------------------------------------
 
 def _drawio_groups(rail_name, hl):
-    parsed = _parse_path_group_terms(NAME_TO_RAIL[rail_name], hl, NAME_TO_RAIL, set(NAME_TO_RAIL))
+    parsed = _parse_path_group_terms(
+        NAME_TO_RAIL[rail_name], hl, NAME_TO_RAIL, set(NAME_TO_RAIL), None
+    )
     return [[(t.text, t.is_cond) for t in group.terms] for group in parsed]
 
 

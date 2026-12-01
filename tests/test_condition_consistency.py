@@ -153,7 +153,7 @@ def _disagreements(backend, deps, uses, name_to_rail):
                     ok = item.accept(_CCond(C_VAR)) == _want_c(leaf, inv)
                 elif backend == "drawio":
                     item = resolve_item(dep, inv, use, name_to_rail)
-                    term = item.accept(_DrawioCond(set(name_to_rail)))
+                    term = item.accept(_DrawioCond(set(name_to_rail), name_to_rail, None))
                     ok = (term.text if term else None) == _want_drawio(leaf, inv)
                 else:
                     ok = all(

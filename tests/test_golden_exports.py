@@ -193,6 +193,12 @@ def test_schemdraw_vector_dim_golden():
                   _as_json(generate_schemdraw_doc(cfg, resolve_scenario(cfg))))
 
 
+def test_drawio_vector_dim_golden():
+    """階段F：維度向量 + slice + take 的 Draw.io 逐元素 cell + 反扁平標籤鎖定。"""
+    random.seed(0)
+    _check_golden("demo_vector_dim.drawio.xml", generate_drawio(_vector_dim_config()))
+
+
 @pytest.mark.skipif(not HAS_EXCEL_TEMPLATE, reason="Excel template missing")
 def test_excel_round_trip_golden(tmp_path):
     """.xlsm bytes carry timestamps, so lock the config that survives a save+load."""

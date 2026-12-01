@@ -5,7 +5,7 @@
   - 不切片時序列化位元不變（golden 不動）；舊檔缺 slices 鍵 → 不切片。
   - resolve_sliced_condition 回 [(pred, tree)...,(None, else_tree)]；不切片回單一 (None, tree)。
   - Verilog 以 generate-for 內 if/else-if/else 展開 row 述詞。
-  - C／Draw.io 後端遇 slices → NotImplementedError 佔位；模擬器已支援（階段F 降階）。
+  - C 後端遇 slices → NotImplementedError 佔位；模擬器與 Draw.io 已支援（階段F 降階材質化）。
 """
 import os
 import sys
@@ -190,7 +190,9 @@ class TestBackendSliceGuards:
         assert internal_sig("FOO[0]") in res.output_values
         assert internal_sig("FOO[1]") in res.output_values
 
-    def test_drawio_raises_on_slices(self):
+    def test_drawio_supports_slices(self):
+        # 階段F：Draw.io 已支援 slice（逐元素材質化），每個元素各畫一個 cell box。
         from drawio import generate_drawio
-        with pytest.raises(NotImplementedError):
-            generate_drawio(_sliced_1d_config())
+        xml = generate_drawio(_sliced_1d_config())
+        assert xml.lstrip().startswith("<?xml")
+        assert "FOO[0]" in xml and "FOO[1]" in xml

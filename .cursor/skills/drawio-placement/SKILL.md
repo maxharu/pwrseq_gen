@@ -36,6 +36,8 @@ One **block** per output rail; blocks arranged in a multi-column **grid**. Outpu
 
 **Cross-block deps:** `use=hi` / `use=lo` appear as **purple cond labels** (`{internal_sig}_{hi|lo}`) inside the consumer block; they are **not** wired to other cells on the page.
 
+**維度向量（階段F 材質化）：** `_parse_path_group_terms`／`_exported_hilo_keys` 走 `core.vector_lower.tree_for_rail`（非 `resolve_condition`），每個扁平元素 `BASE[i]` 各自材質化（slice 命中分支、take 攤成具體 Level/Cond），**一律逐元素**各畫一個 block。垂直尺寸用 `_effective_group_sizes`（向量元素取材質化群組項數、其餘沿用原始群組 → 既有 golden byte 不變）。標籤反扁平：box 標題 `_elem_display`、cond/匯出紫標 `_cond_signal_display`（1D `base[i]`／2D `base[row][col]`，共用 `elem_label`；`internal_sig` 續當匯出比對基準、寬度算用顯示字串）。材質化後的巢狀 group 由 `_drawio_normalize` 壓成 2 層。**匯流排歸約記法**：`_drawio_take_handler`（經 `vector_lower` 的 `take_handler`）把 `use=level` 的 ALL take 收成單一 `_ReduceRef`，`_DrawioCond.reduce_ref` 畫成 `|BASE[N-1:lo]`／`&BASE[row][M-1:lo]`（取代攤開的 N 葉＋閘）；`use=hi/lo` 的歸約仍攤開，與其他依賴混用時的 3 層巢狀由 `_DrawioCond` 以 `NotImplementedError` 擋下。
+
 ### Pipeline
 
 ```

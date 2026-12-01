@@ -6,7 +6,7 @@
   - resolve_sliced_condition 依 axis 選 genvar：col → "gv_col==k"。
   - Verilog 以內層 for(gv_col) 內 if/else-if/else 展開 col 述詞（§4.3(2)）。
   - col 可達性比 NUM_COL（第二維）；axis=col 但非 2D → validate() 報錯。
-  - C／Draw.io 後端遇 col slices → NotImplementedError 佔位；模擬器已支援（階段F 降階）。
+  - C 後端遇 col slices → NotImplementedError 佔位；模擬器與 Draw.io 已支援（階段F 降階材質化）。
 """
 import os
 import sys
@@ -181,7 +181,9 @@ class TestColBackendSliceGuards:
         assert internal_sig("VV[0]") in res.output_values
         assert internal_sig("VV[4]") in res.output_values
 
-    def test_drawio_raises_on_col_slices(self):
+    def test_drawio_supports_col_slices(self):
+        # 階段F：Draw.io 已支援 col slice（逐元素材質化、2D 反扁平標籤）。
         from drawio import generate_drawio
-        with pytest.raises(NotImplementedError):
-            generate_drawio(_sliced_2d_config())
+        xml = generate_drawio(_sliced_2d_config())
+        assert xml.lstrip().startswith("<?xml")
+        assert "VV[0][0]" in xml and "VV[1][0]" in xml

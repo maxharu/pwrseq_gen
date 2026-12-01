@@ -15,9 +15,12 @@ from drawio.drawio_cell_export import (
     EXPORT_WIRE_MIN,
     LABEL_STACK_STEP,
     _child_merge_channel,
+    _cond_signal_display,
     _DrawioCond,
+    _elem_display,
     _export_wire_extra_for_name,
     _merge_lane_label_w,
+    _ReduceRef,
     _Term,
 )
 from drawio.drawio_geometry import (
@@ -606,6 +609,31 @@ class TestCellCentricDrawio:
             assert y % GRID == 0, f"cell y={y} not on {GRID}pt grid"
 
 
+def test_reduce_ref_bus_notation():
+    """_ReduceRef → 匯流排歸約記法：| / &、1D [hi:lo]、2D row 固定 [row][hi:lo]。"""
+    v = _DrawioCond(set(), {}, None)
+    assert v.reduce_ref(_ReduceRef("BUS", None, 0, 3, "or")).text == "|BUS[3:0]"
+    assert v.reduce_ref(_ReduceRef("BUS", None, 2, 3, "and")).text == "&BUS[3:2]"
+    assert v.reduce_ref(_ReduceRef("BUS", 1, 0, 3, "or")).text == "|BUS[1][3:0]"
+    assert v.reduce_ref(_ReduceRef("BUS", None, 0, 3, "or")).is_cond is False
+
+
+def test_elem_and_cond_signal_display_unflatten_2d():
+    """2D 向量元素的 box 標題與 hi/lo 條件標籤都反扁平；純量維持原樣。"""
+    n2r = {
+        "B[0]": PowerRail("B[0]", "output", group_base="B", bit_index=0,
+                          dim_params=["NR", "NC"], width_expr="NR*NC"),
+        "B[3]": PowerRail("B[3]", "output", group_base="B", bit_index=3,
+                          dim_params=["NR", "NC"], width_expr="NR*NC"),
+    }
+    params = {"NR": 2, "NC": 2}
+    assert _elem_display("B[3]", n2r, params) == "B[1][1]"
+    assert _cond_signal_display("B[3]", "hi", n2r, params) == "b[1][1]_hi"
+    # 純量：沿用 internal_sig(name)_kind
+    assert _cond_signal_display("SCALAR", "lo", n2r, params) == "scalar_lo"
+    assert _elem_display("SCALAR", n2r, params) == "SCALAR"
+
+
 class TestReferencedCondInversion:
     """引用他人 Hi/Lo 條件時，inv 必須顯示 ~（與 Verilog 一致）。"""
 
@@ -616,7 +644,7 @@ class TestReferencedCondInversion:
 
     @staticmethod
     def _term(dep, inv, use, rails):
-        return resolve_item(dep, inv, use, rails).accept(_DrawioCond(set(rails)))
+        return resolve_item(dep, inv, use, rails).accept(_DrawioCond(set(rails), rails, None))
 
     def test_resolve_term_inverts_referenced_lo_cond(self):
         t = self._term("P12V_AUX_EN_N", True, "lo", self.OUTPUTS)

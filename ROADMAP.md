@@ -556,8 +556,8 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   把 head 展開成 `[(述詞, 解析後條件), …, (None, else)]`，`render_row_predicate` 產 `gv_row==k` 的 `||` 連接；
   語意仍單源於 `resolve_condition`。Verilog（[src/codegen/verilog_generator.py](src/codegen/verilog_generator.py)）：
   維度 vector 條件由 `_emit_dim_vector_cond` 在多群組時展成 generate-for 內 `if/else if/else`，單群組沿用原本單行 assign。
-  其餘後端（C／drawio）以 `assert_backend_no_slices` 佔位報 `NotImplementedError`（無切片不觸發）；
-  sim／timing_export 已改走階段F 材質化（見下方「Schemdraw／sim 材質化」）。
+  其餘後端（C／Excel）以 `assert_backend_no_slices` 佔位報 `NotImplementedError`（無切片不觸發）；
+  sim／timing_export／drawio 已改走階段F 材質化（見下方「Schemdraw／sim 材質化」「Draw.io 材質化」）。
   validator `check_slice_reachability` 對 `k >= 最大 NUM_ROW` 的不可達 row 出警告（不阻擋匯出）。GUI
   （[src/gui/widgets.py](src/gui/widgets.py)）：維度輸出的條件頁改「per-row 群組下拉 + 群組選擇器切換編輯器」
   （取代逐 bit 勾選），群組選項＝現有群組 + else + 「新增…」，空群組自動移除、else 恆最後唯一。
@@ -568,7 +568,7 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `for(gv_col)` 內（§4.3(2)），col 述詞原位插入、形狀 `assign vv_kind[gv_row*NUM_COL + gv_col]`。
   validator：`check_slice_reachability` 的 col 軸比 `NUM_COL`（dim_params[1]）；新增 `validate()` 守門
   「axis=col 但非 2D → 報錯」。GUI：Bit 選擇器上方新增「切片軸」下拉（2D 給 row/col、1D 只有 row），
-  分組標籤隨軸切換，**切軸清空目前分組、新軸從全 else 重來**（else 扁平條件保留）。C／drawio 後端仍以
+  分組標籤隨軸切換，**切軸清空目前分組、新軸從全 else 重來**（else 扁平條件保留）。C 後端仍以
   `assert_backend_no_slices` 擋 col slice（訊息更新為 row/col）。`tests/test_slice_col.py`、`tests/test_slice_gui.py`。
 - **Schemdraw／sim 材質化（已完成，階段F 模擬器）**：新增共用核心
   [src/core/vector_lower.py](src/core/vector_lower.py)，在模擬前把每個維度 vector head 的 symbolic 條件
@@ -581,6 +581,22 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   **向量元素顯示名**：`_build_export_lanes` 的 lane `name` 用 `_display_name`，維度向量元素顯示成
   `oBASE[row][col]`（2D 反扁平、row-major、0-based）／`oBASE[i]`（1D），保留 `i`／`o` 方向前綴；
   `lanes_by_port` 的 key 與箭頭路由仍用 `_port_name`（safe 名），故顯示與路由解耦、箭頭索引不變。
+- **Draw.io 材質化（已完成，階段F）**：`drawio_cell_export` 的 `_DrawioCond`／`_CondSignalKeys`／
+  `_exported_hilo_keys` 改吃 `tree_for_rail` 材質化後的具體 CondTree（兩個 `take_ref` visitor 保留為
+  不可達安全網）；移除 `generate_drawio` 的 `assert_backend_no_slices`。維度向量**一律逐元素**畫 cell：
+  垂直尺寸改用 `_effective_group_sizes`（向量元素取材質化群組項數、其餘沿用原始群組 → 既有 golden byte 不變）。
+  **標籤完整反扁平**：box 標題用 `_elem_display`、hi/lo 條件與匯出紫標用 `_cond_signal_display`，共用
+  `core.vector_lower.elem_label`（1D `base[i]`／2D `base[row][col]`，schemdraw `_display_name` 也改用它）；
+  `internal_sig` 續當匯出比對基準、寬度計算改用顯示字串。材質化後的巢狀 group 由 `_drawio_normalize` 壓成
+  2 層（同 op 併入、單一子 group 提升）。golden：`tests/golden/demo_vector_dim.drawio.xml`
+  （既有 `demo.drawio.xml` byte 不變）。`tests/test_drawio_cell.py`、`tests/test_slice.py`、`tests/test_slice_col.py`。
+  **匯流排歸約記法**：`vector_lower` 加可選 `take_handler`（預設攤成 N 葉，sim／schemdraw 不受影響）＋
+  `take_reduction` 描述器；Draw.io 傳 `_drawio_take_handler`，把 `use=level` 的 **ALL 歸約**（1D／2D row 固定+col All／
+  2D 雙 All）收成單一葉 `_ReduceRef`，`_DrawioCond.reduce_ref` 渲染成 `|BASE[N-1:lo]`／`&BASE[row][M-1:lo]`
+  （`|`=or、`&`=and，整條用顯式界線 `[N-1:0]`，2D 雙 All 攤成扁平整條）。歸約收成單一 term 後，`use=level` 的
+  take 與其他依賴混用已是乾淨 2 層；**剩餘限制**：`use=hi/lo` 的歸約仍攤成閘，與其他依賴混用時可能 3 層，
+  `_DrawioCond` 以明確 `NotImplementedError` 擋下。`tests/test_vector_lower.py`（take_reduction）、
+  `tests/test_drawio_cell.py`（reduce_ref）、`tests/test_sim_vector.py`（1D 整合）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
-  §3.6.2 自由運算式逃生口；把 C／drawio／excel 的 `take_ref`／slice 佔位換成具體材質化（可重用
-  `core/vector_lower.py`）。
+  §3.6.2 自由運算式逃生口；把 C／excel 的 `take_ref`／slice 佔位換成具體材質化（可重用
+  `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴混用的 3 層巢狀閘渲染。

@@ -14,9 +14,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from xml.dom import minidom
 
-from core.cond_ir import AnyGroup, CondVisitor, assert_backend_no_slices, resolve_condition
+from core.cond_ir import AnyGroup, CondVisitor, Group, Not
 from core.config_models import PowerRail, PowerSeqConfig
 from core.naming import internal_sig
+from core.vector_lower import elem_label, materialize_take, take_reduction, tree_for_rail
 from drawio.drawio_export_options import DrawioExportOptions
 from drawio.drawio_geometry import (
     _GATE_STYLE_OR,
@@ -208,6 +209,54 @@ class _GroupPlan:
     terms: list[_Term]
 
 
+@dataclass(frozen=True)
+class _ReduceRef:
+    """Draw.io-local 葉：`use=level` 的 ALL take 歸約，以匯流排範圍記法呈現。
+
+    row=None → 1D／2D 整條 `[hi:lo]`；row=int → 2D row 固定 `[row][hi:lo]`。
+    只有 Draw.io 的 handler 會產生它、只有 `_DrawioCond`／`_CondSignalKeys` 會收到它。
+    """
+    base: str
+    row: int | None
+    lo: int
+    hi: int
+    op: str
+
+    def accept(self, visitor):
+        return visitor.reduce_ref(self)
+
+
+def _drawio_take_handler(ref, params, gv_row, gv_col):
+    """Draw.io 的 TakeRef 降階：ALL 歸約（use=level）→ `_ReduceRef`，其餘回退攤開。"""
+    desc = take_reduction(ref, params, gv_row, gv_col)
+    if desc is None:
+        return materialize_take(ref, params, gv_row, gv_col)
+    base, row, lo, hi, op = desc
+    return _ReduceRef(base, row, lo, hi, op)
+
+
+def _elem_display(name: str, name_to_rail: dict[str, PowerRail], params) -> str:
+    """節點顯示名：維度向量元素 → base[row][col]/base[i]（反扁平）；否則原 name。"""
+    r = name_to_rail.get(name)
+    if r is not None and r.group_base is not None and r.dim_params:
+        return elem_label(r.group_base, r.bit_index, r.dim_params, params)
+    return name
+
+
+def _cond_signal_display(
+    name: str, kind: str, name_to_rail: dict[str, PowerRail], params
+) -> str:
+    """hi/lo 條件訊號顯示字串：向量元素 → bus[row][col]_hi；否則 internal_sig(name)_hi。
+
+    匯出端（被引用 rail 的紫標）與消費端（引用者的輸入標籤）共用此函式，兩側字串一致——
+    Draw.io 的 block 自足、靠標籤文字對應，不靠跨 cell 走線。
+    """
+    r = name_to_rail.get(name)
+    if r is not None and r.group_base is not None and r.dim_params:
+        return f"{elem_label(r.group_base, r.bit_index, r.dim_params, params).lower()}_{kind}"
+    return f"{internal_sig(name)}_{kind}"
+
+
 class _DrawioCond(CondVisitor):
     """把 CondTree 渲染成每個 group 的 `_GroupPlan`。
 
@@ -215,29 +264,44 @@ class _DrawioCond(CondVisitor):
     依賴沒有對應元件、Force 條件則整個不畫。
     """
 
-    def __init__(self, valid: set[str]):
+    def __init__(self, valid: set[str], name_to_rail: dict[str, PowerRail], params):
         self.valid = valid
+        self.name_to_rail = name_to_rail
+        self.params = params
 
     def const(self, value: int) -> _Term | None:
         return None
 
     def level(self, name: str) -> _Term | None:
-        return _Term(name) if name in self.valid else None
+        if name not in self.valid:
+            return None
+        return _Term(_elem_display(name, self.name_to_rail, self.params))
 
     def cond(self, name: str, kind: str) -> _Term | None:
         if kind == "force":
             return None
-        return _Term(f"{internal_sig(name)}_{kind}", is_cond=True)
+        return _Term(
+            _cond_signal_display(name, kind, self.name_to_rail, self.params),
+            is_cond=True,
+        )
 
     def invert(self, operand: _Term | None) -> _Term | None:
         if operand is None:
             return None
+        if not isinstance(operand, _Term):
+            raise NotImplementedError(
+                "Draw.io 僅支援 2 層閘：反相巢狀閘（take 與其他依賴混用）尚未支援"
+            )
         if operand.text.startswith("~"):
             # ¬¬A = A：單項 group 的整組反相會疊在單項 inv 上，不摺掉就會畫出 `~~A`
             return _Term(operand.text[1:], operand.is_cond)
         return _Term(f"~{operand.text}", operand.is_cond)
 
     def group(self, op: str, items: list[_Term | None], inv: bool) -> _GroupPlan:
+        if any(it is not None and not isinstance(it, _Term) for it in items):
+            raise NotImplementedError(
+                "Draw.io 僅支援 2 層閘：take 與其他依賴混用產生的巢狀閘尚未支援"
+            )
         terms = [t for t in items if t is not None]
         if inv and len(terms) == 1:
             # 只剩一項時沒有 merge 閘可以掛反相泡泡，而且 ¬(op(A)) 對 and/or/xor 都等於 ¬A，
@@ -248,8 +312,16 @@ class _DrawioCond(CondVisitor):
     def any_group(self, groups: list[_GroupPlan]) -> list[_GroupPlan]:
         return [g for g in groups if g.terms]
 
+    def reduce_ref(self, node: _ReduceRef) -> _Term:
+        sym = "|" if node.op == "or" else "&"
+        idx = (f"[{node.hi}:{node.lo}]" if node.row is None
+               else f"[{node.row}][{node.hi}:{node.lo}]")
+        return _Term(f"{sym}{node.base}{idx}")
+
     def take_ref(self, node):
-        raise NotImplementedError("dim-vector take 尚未接線（階段F：Draw.io）")
+        raise NotImplementedError(
+            "dim-vector take 已由 vector_lower 材質化，不應抵達 Draw.io visitor（安全網）"
+        )
 
 
 class _CondSignalKeys(CondVisitor):
@@ -272,8 +344,13 @@ class _CondSignalKeys(CondVisitor):
     ) -> list[tuple[str, str]]:
         return [key for item in items for key in item]
 
+    def reduce_ref(self, node: _ReduceRef) -> list[tuple[str, str]]:
+        return []  # 歸約記法只在 use=level，無 hi/lo 條件訊號要匯出
+
     def take_ref(self, node):
-        raise NotImplementedError("dim-vector take 尚未接線（階段F：Draw.io）")
+        raise NotImplementedError(
+            "dim-vector take 已由 vector_lower 材質化，不應抵達 Draw.io visitor（安全網）"
+        )
 
     def any_group(
         self, groups: list[list[tuple[str, str]]]
@@ -284,13 +361,14 @@ class _CondSignalKeys(CondVisitor):
 def _exported_hilo_keys(config: PowerSeqConfig) -> set[tuple[str, str]]:
     """(dep_rail, hi|lo) referenced as cond by any consumer output."""
     name_to_rail = {r.name: r for r in config.rails}
+    params = config.parameters
     collector = _CondSignalKeys()
     keys: set[tuple[str, str]] = set()
     for tgt in config.rails:
         if tgt.seq_type != "output":
             continue
         for hl in ("hi", "lo"):
-            tree = resolve_condition(tgt, hl, name_to_rail)
+            tree = tree_for_rail(tgt, hl, name_to_rail, params, _drawio_take_handler)
             keys.update(tree.accept(collector))
     return keys
 
@@ -311,12 +389,6 @@ def _effective_stack_inputs(n: int) -> int:
     left = (n + 1) // 2
     right = n // 2
     return max(left, right + 1)
-
-
-def _max_effective_stack(groups: list[list[str]]) -> int:
-    if not groups:
-        return 0
-    return max(_effective_stack_inputs(len(g)) for g in groups)
 
 
 def _or_columns(n: int) -> int:
@@ -389,16 +461,46 @@ def _child_merge_channel(right_terms: list[_Term]) -> int:
     return _snap_grid_up(GAP + label_w + GAP)
 
 
+def _drawio_normalize(node):
+    """把材質化後可能出現的巢狀 group 壓成 Draw.io 的 2 層形式（OR-of-ANDs）。
+
+    - 同 op 的子 group 併入父 group（OR∘OR、AND∘AND 皆可攤平）。
+    - 父未反相且只剩單一子 group → 以子取代父（op 對單一運算元是 identity）；
+      take 的 All 歸約（如 col-All OR）材質化成 `Group(or, leaves)`，單獨當依賴時即屬此例。
+    其餘（不同 op 的真巢狀，例如 AND 群組同時含一般依賴與 OR take）維持原樣，
+    交由 `_DrawioCond` 以明確錯誤擋下（Draw.io 閘佈局僅支援 2 層）。
+    """
+    if isinstance(node, AnyGroup):
+        return AnyGroup(tuple(_drawio_normalize(g) for g in node.groups))
+    if isinstance(node, Not):
+        return Not(_drawio_normalize(node.operand))
+    if isinstance(node, Group):
+        items = [_drawio_normalize(i) for i in node.items]
+        flat: list = []
+        for it in items:
+            if isinstance(it, Group) and it.op == node.op and not it.inv:
+                flat.extend(it.items)
+            else:
+                flat.append(it)
+        if len(flat) == 1 and not node.inv and isinstance(flat[0], (Group, AnyGroup)):
+            return flat[0]
+        return Group(node.op, tuple(flat), node.inv)
+    return node
+
+
 def _parse_path_group_terms(
     rail: PowerRail,
     hl: str,
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
+    params,
 ) -> list[_GroupPlan]:
-    tree = resolve_condition(rail, hl, name_to_rail)
+    tree = _drawio_normalize(
+        tree_for_rail(rail, hl, name_to_rail, params, _drawio_take_handler)
+    )
     if not isinstance(tree, AnyGroup):
         return []  # 完全沒有 group（條件退化成常數），沒有閘要畫
-    return tree.accept(_DrawioCond(valid))
+    return tree.accept(_DrawioCond(valid, name_to_rail, params))
 
 
 def _intra_group_gate_width(terms: list[_Term]) -> int:
@@ -416,8 +518,9 @@ def _path_horizontal_gate_width(
     hl: str,
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
+    params,
 ) -> int:
-    parsed = _parse_path_group_terms(rail, hl, name_to_rail, valid)
+    parsed = _parse_path_group_terms(rail, hl, name_to_rail, valid, params)
     if not parsed:
         return 0
     intra = max(_intra_group_gate_width(p.terms) for p in parsed)
@@ -443,10 +546,6 @@ def _group_left_x(
     return child_gx - GAP - LABEL_W
 
 
-def _max_group_inputs(groups: list[list[str]]) -> int:
-    return _max_effective_stack(groups)
-
-
 def _export_wire_extra_for_name(export_name: str) -> int:
     """Horizontal segment gate→Deb must fit the purple export label (40pt grid)."""
     text_w = len(export_name) * EXPORT_CHAR_PT + EXPORT_WIRE_PAD
@@ -457,14 +556,39 @@ def _export_wire_extra_for_name(export_name: str) -> int:
 def _max_export_wire_extra(
     rail: PowerRail,
     exported_hilo: set[tuple[str, str]],
+    name_to_rail: dict[str, PowerRail],
+    params,
 ) -> int:
     extra = 0
     for hl in ("hi", "lo"):
         if (rail.name, hl) not in exported_hilo:
             continue
-        name = f"{internal_sig(rail.name)}_{hl}"
+        name = _cond_signal_display(rail.name, hl, name_to_rail, params)
         extra = max(extra, _export_wire_extra_for_name(name))
     return extra
+
+
+def _effective_group_sizes(
+    rail: PowerRail,
+    hl: str,
+    name_to_rail: dict[str, PowerRail],
+    valid: set[str],
+    params,
+) -> list[int]:
+    """垂直排版用的「有效群組大小」。
+
+    維度向量元素：用材質化後的 `_GroupPlan` 項數（非 head 的原始群組是空的，必須取材質化結果）；
+    其餘 rail：沿用原始 `get_hi/lo_groups()` 的大小（與既有 golden byte 完全一致）。
+    """
+    if rail.group_base is not None and rail.dim_params:
+        parsed = _parse_path_group_terms(rail, hl, name_to_rail, valid, params)
+        return [len(p.terms) for p in parsed]
+    groups = rail.get_hi_groups() if hl == "hi" else rail.get_lo_groups()
+    return [len(g) for g in groups]
+
+
+def _max_stack_from_sizes(sizes: list[int]) -> int:
+    return max((_effective_stack_inputs(s) for s in sizes), default=0)
 
 
 def _block_vertical_layout(
@@ -534,18 +658,17 @@ def _estimate_block_size(
     *,
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
+    params,
 ) -> tuple[int, int]:
-    hi_g = rail.get_hi_groups()
-    lo_g = rail.get_lo_groups()
-    hi_sizes = [len(g) for g in hi_g]
-    lo_sizes = [len(g) for g in lo_g]
-    hi_count = _max_group_inputs(hi_g)
-    lo_count = _max_group_inputs(lo_g)
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
+    hi_count = _max_stack_from_sizes(hi_sizes)
+    lo_count = _max_stack_from_sizes(lo_sizes)
     gate_w = max(
-        _path_horizontal_gate_width(rail, "hi", name_to_rail, valid),
-        _path_horizontal_gate_width(rail, "lo", name_to_rail, valid),
+        _path_horizontal_gate_width(rail, "hi", name_to_rail, valid, params),
+        _path_horizontal_gate_width(rail, "lo", name_to_rail, valid, params),
     )
-    wire_extra = _max_export_wire_extra(rail, exported_hilo)
+    wire_extra = _max_export_wire_extra(rail, exported_hilo, name_to_rail, params)
     _, _, block_h = _block_vertical_layout(
         hi_count,
         lo_count,
@@ -720,20 +843,20 @@ def _wire_path_v2(
     b: _Builder,
     rail: PowerRail,
     hl: str,
-    groups: list[list[str]],
     deb_id: str,
     deb_anchor_y: float,
     cell_x: float,
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
     exported_hilo: set[tuple[str, str]],
+    params,
 ) -> None:
     """Labels (right-aligned) → gates (OR nearest cell, ANDs left) → Deb."""
     stroke = STROKE_HI if hl == "hi" else STROKE_LO
     gate_right = cell_x - GATE_CELL_GAP
 
     parsed_groups: list[_GroupPlan] = _parse_path_group_terms(
-        rail, hl, name_to_rail, valid
+        rail, hl, name_to_rail, valid, params
     )
 
     if not parsed_groups:
@@ -742,7 +865,7 @@ def _wire_path_v2(
     has_export = (rail.name, hl) in exported_hilo
     if has_export:
         gate_right -= _export_wire_extra_for_name(
-            f"{internal_sig(rail.name)}_{hl}"
+            _cond_signal_display(rail.name, hl, name_to_rail, params)
         )
 
     multi_group = len(parsed_groups) >= 2
@@ -775,7 +898,9 @@ def _wire_path_v2(
 
     edge_val = ""
     if has_export:
-        edge_val = _export_edge_label(f"{internal_sig(rail.name)}_{hl}")
+        edge_val = _export_edge_label(
+            _cond_signal_display(rail.name, hl, name_to_rail, params)
+        )
 
     if multi_group:
         _wire_or_fanin(
@@ -868,11 +993,11 @@ def _build_cell_block(
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
     exported_hilo: set[tuple[str, str]],
+    params,
 ) -> None:
-    hi_groups = rail.get_hi_groups()
-    lo_groups = rail.get_lo_groups()
-    hi_sizes = [len(g) for g in hi_groups]
-    hi_count = _max_group_inputs(hi_groups)
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
+    hi_count = _max_stack_from_sizes(hi_sizes)
     cell_x = _snap_grid(ox + bw - BLOCK_PAD - OUT_LABEL_W - GAP - CELL_GROUP_W)
     cell_y = _snap_grid(_cell_y_in_block(oy, hi_count, hi_sizes))
     h_deb_y = cell_y + CELL_H_DEB_Y + CELL_H_DEB_H / 2
@@ -885,7 +1010,7 @@ def _build_cell_block(
     out_id = b.vertex(
         out_x, out_y, OUT_LABEL_W, LABEL_H,
         style=_STYLE_OUTPUT,
-        value=_escape_xml(rail.name),
+        value=_escape_xml(_elem_display(rail.name, name_to_rail, params)),
     )
     eid = b.vid()
     ec = ET.SubElement(
@@ -902,15 +1027,15 @@ def _build_cell_block(
     )
     ET.SubElement(ec, "mxGeometry", {"relative": "1", "as": "geometry"})
 
-    if hi_groups:
+    if hi_sizes:
         _wire_path_v2(
-            b, rail, "hi", hi_groups, h_deb_id, h_deb_y, cell_x,
-            name_to_rail, valid, exported_hilo,
+            b, rail, "hi", h_deb_id, h_deb_y, cell_x,
+            name_to_rail, valid, exported_hilo, params,
         )
-    if lo_groups:
+    if lo_sizes:
         _wire_path_v2(
-            b, rail, "lo", lo_groups, l_deb_id, l_deb_y, cell_x,
-            name_to_rail, valid, exported_hilo,
+            b, rail, "lo", l_deb_id, l_deb_y, cell_x,
+            name_to_rail, valid, exported_hilo, params,
         )
 
 
@@ -930,8 +1055,8 @@ def generate_drawio(
     options: DrawioExportOptions | None = None,
 ) -> str:
     """Generate cell-centric Draw.io XML (single page, multi-column grid)."""
-    assert_backend_no_slices(config.rails, "Draw.io export")
     opts = options or DrawioExportOptions.defaults()
+    params = config.parameters
     name_to_rail = {r.name: r for r in config.rails}
     valid = set(name_to_rail)
     exported_hilo = _exported_hilo_keys(config)
@@ -942,7 +1067,9 @@ def generate_drawio(
     n_rows = math.ceil(n / n_cols) if n else 1
 
     sizes = [
-        _estimate_block_size(r, exported_hilo, name_to_rail=name_to_rail, valid=valid)
+        _estimate_block_size(
+            r, exported_hilo, name_to_rail=name_to_rail, valid=valid, params=params
+        )
         for r in outputs
     ]
     col_widths: list[int] = [0] * n_cols
@@ -1013,6 +1140,7 @@ def generate_drawio(
             name_to_rail,
             valid,
             exported_hilo,
+            params,
         )
 
     rough = ET.tostring(mxfile, encoding="unicode")
