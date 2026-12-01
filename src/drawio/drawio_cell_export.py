@@ -17,7 +17,7 @@ from xml.dom import minidom
 from core.cond_ir import AnyGroup, CondVisitor, Group, Not
 from core.config_models import PowerRail, PowerSeqConfig
 from core.naming import internal_sig
-from core.vector_lower import elem_label, tree_for_rail
+from core.vector_lower import elem_label, materialize_take, take_reduction, tree_for_rail
 from drawio.drawio_export_options import DrawioExportOptions
 from drawio.drawio_geometry import (
     _GATE_STYLE_OR,
@@ -209,6 +209,32 @@ class _GroupPlan:
     terms: list[_Term]
 
 
+@dataclass(frozen=True)
+class _ReduceRef:
+    """Draw.io-local 葉：`use=level` 的 ALL take 歸約，以匯流排範圍記法呈現。
+
+    row=None → 1D／2D 整條 `[hi:lo]`；row=int → 2D row 固定 `[row][hi:lo]`。
+    只有 Draw.io 的 handler 會產生它、只有 `_DrawioCond`／`_CondSignalKeys` 會收到它。
+    """
+    base: str
+    row: int | None
+    lo: int
+    hi: int
+    op: str
+
+    def accept(self, visitor):
+        return visitor.reduce_ref(self)
+
+
+def _drawio_take_handler(ref, params, gv_row, gv_col):
+    """Draw.io 的 TakeRef 降階：ALL 歸約（use=level）→ `_ReduceRef`，其餘回退攤開。"""
+    desc = take_reduction(ref, params, gv_row, gv_col)
+    if desc is None:
+        return materialize_take(ref, params, gv_row, gv_col)
+    base, row, lo, hi, op = desc
+    return _ReduceRef(base, row, lo, hi, op)
+
+
 def _elem_display(name: str, name_to_rail: dict[str, PowerRail], params) -> str:
     """節點顯示名：維度向量元素 → base[row][col]/base[i]（反扁平）；否則原 name。"""
     r = name_to_rail.get(name)
@@ -286,6 +312,12 @@ class _DrawioCond(CondVisitor):
     def any_group(self, groups: list[_GroupPlan]) -> list[_GroupPlan]:
         return [g for g in groups if g.terms]
 
+    def reduce_ref(self, node: _ReduceRef) -> _Term:
+        sym = "|" if node.op == "or" else "&"
+        idx = (f"[{node.hi}:{node.lo}]" if node.row is None
+               else f"[{node.row}][{node.hi}:{node.lo}]")
+        return _Term(f"{sym}{node.base}{idx}")
+
     def take_ref(self, node):
         raise NotImplementedError(
             "dim-vector take 已由 vector_lower 材質化，不應抵達 Draw.io visitor（安全網）"
@@ -312,6 +344,9 @@ class _CondSignalKeys(CondVisitor):
     ) -> list[tuple[str, str]]:
         return [key for item in items for key in item]
 
+    def reduce_ref(self, node: _ReduceRef) -> list[tuple[str, str]]:
+        return []  # 歸約記法只在 use=level，無 hi/lo 條件訊號要匯出
+
     def take_ref(self, node):
         raise NotImplementedError(
             "dim-vector take 已由 vector_lower 材質化，不應抵達 Draw.io visitor（安全網）"
@@ -333,7 +368,7 @@ def _exported_hilo_keys(config: PowerSeqConfig) -> set[tuple[str, str]]:
         if tgt.seq_type != "output":
             continue
         for hl in ("hi", "lo"):
-            tree = tree_for_rail(tgt, hl, name_to_rail, params)
+            tree = tree_for_rail(tgt, hl, name_to_rail, params, _drawio_take_handler)
             keys.update(tree.accept(collector))
     return keys
 
@@ -460,7 +495,9 @@ def _parse_path_group_terms(
     valid: set[str],
     params,
 ) -> list[_GroupPlan]:
-    tree = _drawio_normalize(tree_for_rail(rail, hl, name_to_rail, params))
+    tree = _drawio_normalize(
+        tree_for_rail(rail, hl, name_to_rail, params, _drawio_take_handler)
+    )
     if not isinstance(tree, AnyGroup):
         return []  # 完全沒有 group（條件退化成常數），沒有閘要畫
     return tree.accept(_DrawioCond(valid, name_to_rail, params))

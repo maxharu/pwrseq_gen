@@ -125,7 +125,7 @@ config) return `None` and are filtered out by `group` / `any_group`.
 `_exported_hilo_keys` walks the same tree via `_CondSignalKeys`.
 Locked by `tests/test_condition_consistency.py` and `tests/test_cond_render.py`.
 
-**維度向量（階段F）：** `_parse_path_group_terms`／`_exported_hilo_keys` 改走 `core.vector_lower.tree_for_rail`（材質化，非 `resolve_condition`），所以 `take_ref` 已攤成具體 Level/Cond 葉、visitor 不再遇到 TakeRef。向量元素的標籤反扁平：level 依賴顯示 `base[row][col]`、`use=hi/lo` 的 cond／匯出紫標顯示 `base[row][col]_hi`（`_cond_signal_display`，兩側共用同字串）。比對仍以 `internal_sig(rail.name)` 為基準（block 自足、靠標籤文字對應，不靠跨 cell 走線），寬度計算改用顯示字串。
+**維度向量（階段F）：** `_parse_path_group_terms`／`_exported_hilo_keys` 改走 `core.vector_lower.tree_for_rail`（材質化，非 `resolve_condition`），所以 `take_ref` 已攤成具體 Level/Cond 葉、visitor 不再遇到 TakeRef。向量元素的標籤反扁平：level 依賴顯示 `base[row][col]`、`use=hi/lo` 的 cond／匯出紫標顯示 `base[row][col]_hi`（`_cond_signal_display`，兩側共用同字串）。比對仍以 `internal_sig(rail.name)` 為基準（block 自足、靠標籤文字對應，不靠跨 cell 走線），寬度計算改用顯示字串。**ALL 歸約（use=level）** 不攤成多葉，而以單一匯流排記法標籤呈現：`|BASE[N-1:lo]`（or）／`&BASE[row][M-1:lo]`（and），由 `_ReduceRef`／`_DrawioCond.reduce_ref` 產生（`&` 在 XML value 內轉義為 `&amp;`）。
 
 Purple cond styling: `_cond_html` / `COND_COLOR`.
 

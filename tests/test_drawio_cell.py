@@ -20,6 +20,7 @@ from drawio.drawio_cell_export import (
     _elem_display,
     _export_wire_extra_for_name,
     _merge_lane_label_w,
+    _ReduceRef,
     _Term,
 )
 from drawio.drawio_geometry import (
@@ -606,6 +607,15 @@ class TestCellCentricDrawio:
             y = float(g.get("y", 0))
             assert x % GRID == 0, f"cell x={x} not on {GRID}pt grid"
             assert y % GRID == 0, f"cell y={y} not on {GRID}pt grid"
+
+
+def test_reduce_ref_bus_notation():
+    """_ReduceRef → 匯流排歸約記法：| / &、1D [hi:lo]、2D row 固定 [row][hi:lo]。"""
+    v = _DrawioCond(set(), {}, None)
+    assert v.reduce_ref(_ReduceRef("BUS", None, 0, 3, "or")).text == "|BUS[3:0]"
+    assert v.reduce_ref(_ReduceRef("BUS", None, 2, 3, "and")).text == "&BUS[3:2]"
+    assert v.reduce_ref(_ReduceRef("BUS", 1, 0, 3, "or")).text == "|BUS[1][3:0]"
+    assert v.reduce_ref(_ReduceRef("BUS", None, 0, 3, "or")).is_cond is False
 
 
 def test_elem_and_cond_signal_display_unflatten_2d():

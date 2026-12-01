@@ -588,9 +588,15 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   **標籤完整反扁平**：box 標題用 `_elem_display`、hi/lo 條件與匯出紫標用 `_cond_signal_display`，共用
   `core.vector_lower.elem_label`（1D `base[i]`／2D `base[row][col]`，schemdraw `_display_name` 也改用它）；
   `internal_sig` 續當匯出比對基準、寬度計算改用顯示字串。材質化後的巢狀 group 由 `_drawio_normalize` 壓成
-  2 層（同 op 併入、單一子 group 提升）；**限制**：take 與其他依賴混用產生的「不同 op 真巢狀」Draw.io 2 層
-  閘佈局尚不支援，`_DrawioCond` 以明確 `NotImplementedError` 擋下。golden：`tests/golden/demo_vector_dim.drawio.xml`
+  2 層（同 op 併入、單一子 group 提升）。golden：`tests/golden/demo_vector_dim.drawio.xml`
   （既有 `demo.drawio.xml` byte 不變）。`tests/test_drawio_cell.py`、`tests/test_slice.py`、`tests/test_slice_col.py`。
+  **匯流排歸約記法**：`vector_lower` 加可選 `take_handler`（預設攤成 N 葉，sim／schemdraw 不受影響）＋
+  `take_reduction` 描述器；Draw.io 傳 `_drawio_take_handler`，把 `use=level` 的 **ALL 歸約**（1D／2D row 固定+col All／
+  2D 雙 All）收成單一葉 `_ReduceRef`，`_DrawioCond.reduce_ref` 渲染成 `|BASE[N-1:lo]`／`&BASE[row][M-1:lo]`
+  （`|`=or、`&`=and，整條用顯式界線 `[N-1:0]`，2D 雙 All 攤成扁平整條）。歸約收成單一 term 後，`use=level` 的
+  take 與其他依賴混用已是乾淨 2 層；**剩餘限制**：`use=hi/lo` 的歸約仍攤成閘，與其他依賴混用時可能 3 層，
+  `_DrawioCond` 以明確 `NotImplementedError` 擋下。`tests/test_vector_lower.py`（take_reduction）、
+  `tests/test_drawio_cell.py`（reduce_ref）、`tests/test_sim_vector.py`（1D 整合）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口；把 C／excel 的 `take_ref`／slice 佔位換成具體材質化（可重用
-  `core/vector_lower.py`）；Draw.io「不同 op 真巢狀」閘（take 與其他依賴混用）的 3 層渲染。
+  `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴混用的 3 層巢狀閘渲染。
