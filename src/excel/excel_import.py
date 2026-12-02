@@ -396,6 +396,10 @@ def _parse_nodes(rows: list[tuple], defaults: dict[str, Any]) -> list[PowerRail]
                 break
             continue
         seq_raw = _cell_str(_row_val(row, 2)).lower()
+        if seq_raw == "internal":
+            raise NotImplementedError(
+                f"Excel 範本尚未提供 internal 組合訊號（節點 {name}）；請用 GUI 建立 internal。"
+            )
         seq_type = "input" if seq_raw == "input" else "output"
 
         width_expr = _node_width_expr(row)

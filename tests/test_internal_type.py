@@ -277,3 +277,22 @@ def test_clear_lo_force_keeps_hi():
     assert rail.get_hi_groups() == [["A"]]
     assert rail.get_lo_groups() == []
     assert rail.get_force_groups() == []
+
+
+# ---- 增量 7：守門（C codegen 與 Excel 匯入遇 internal → NotImplementedError） ----
+def test_c_generator_rejects_internal():
+    from codegen.c_generator import generate_c
+    cfg = PowerSeqConfig(rails=[
+        PowerRail("A", seq_type="input"),
+        PowerRail("W", seq_type="internal", depends_on_hi=["A"]),
+        PowerRail("OUT", depends_on_hi=["W"], depends_on_lo=["__LOW__"]),
+    ])
+    with pytest.raises(NotImplementedError):
+        generate_c(cfg)
+
+
+def test_excel_import_rejects_internal():
+    from excel.excel_import import _parse_nodes
+    row = ("SIG", "Internal") + (None,) * 12
+    with pytest.raises(NotImplementedError):
+        _parse_nodes([row], {})

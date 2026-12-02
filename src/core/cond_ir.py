@@ -176,6 +176,17 @@ def assert_backend_no_slices(rails, backend: str) -> None:
             )
 
 
+def assert_backend_no_internal(rails, backend: str) -> None:
+    """internal 組合訊號目前只有 Verilog/Sim/Draw.io 支援；C 等後端遇到就明確拋出。
+
+    不擋是會把 internal 當成一般依賴默默跳過或誤產生，所以寧可 NotImplementedError。"""
+    for r in rails:
+        if getattr(r, "seq_type", None) == "internal":
+            raise NotImplementedError(
+                f"{backend} 尚未支援 internal 組合訊號（節點 {r.group_base or r.name}）。"
+            )
+
+
 def render_row_predicate(rows, gv_row: str = "gv_row") -> str:
     """把枚舉的索引清單渲染成 generate-if 述詞：[0,1] → "gv_row==0 || gv_row==1"。
 
