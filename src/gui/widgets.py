@@ -1656,35 +1656,23 @@ class RailEditorFrame(ctk.CTkFrame):
 
     @staticmethod
     def _apply_output_sections(rail: PowerRail, secs: dict) -> None:
-        hi, lo, fo = secs["hi"], secs["lo"], secs["force"]
-        rail.depends_on = hi.get_flat_deps()
-        rail.depends_on_hi = hi.get_flat_deps()
-        rail.depends_on_lo = lo.get_flat_deps()
-        rail.depends_on_force = fo.get_flat_deps()
-        rail.depends_on_hi_groups = hi.get_groups()
-        rail.depends_on_lo_groups = lo.get_groups()
-        rail.depends_on_force_groups = fo.get_groups()
-        rail.depends_on_hi_inv = hi.get_inv_flat()
-        rail.depends_on_lo_inv = lo.get_inv_flat()
-        rail.depends_on_force_inv = fo.get_inv_flat()
-        rail.depends_on_hi_use = hi.get_use_flat()
-        rail.depends_on_lo_use = lo.get_use_flat()
-        rail.depends_on_force_use = fo.get_use_flat()
-        rail.depends_on_hi_inv_groups = hi.get_inv_groups()
-        rail.depends_on_lo_inv_groups = lo.get_inv_groups()
-        rail.depends_on_force_inv_groups = fo.get_inv_groups()
-        rail.depends_on_hi_use_groups = hi.get_use_groups()
-        rail.depends_on_lo_use_groups = lo.get_use_groups()
-        rail.depends_on_force_use_groups = fo.get_use_groups()
-        rail.depends_on_hi_take_groups = hi.get_take_groups()
-        rail.depends_on_lo_take_groups = lo.get_take_groups()
-        rail.depends_on_force_take_groups = fo.get_take_groups()
-        rail.depends_on_hi_group_inv = hi.get_group_inv()
-        rail.depends_on_lo_group_inv = lo.get_group_inv()
-        rail.depends_on_force_group_inv = fo.get_group_inv()
-        rail.depends_on_hi_intra_op = hi.get_group_intra_op()
-        rail.depends_on_lo_intra_op = lo.get_group_intra_op()
-        rail.depends_on_force_intra_op = fo.get_group_intra_op()
+        # internal 只掛 "hi" 一段；output 掛 hi/lo/force 三段。只收回實際存在的段，
+        # 缺的段不動（internal 的 Lo/Force 由 _apply_physical 的 clear_lo_force 收尾）。
+        for kind in ("hi", "lo", "force"):
+            sec = secs.get(kind)
+            if sec is None:
+                continue
+            setattr(rail, f"depends_on_{kind}", sec.get_flat_deps())
+            setattr(rail, f"depends_on_{kind}_groups", sec.get_groups())
+            setattr(rail, f"depends_on_{kind}_inv", sec.get_inv_flat())
+            setattr(rail, f"depends_on_{kind}_use", sec.get_use_flat())
+            setattr(rail, f"depends_on_{kind}_inv_groups", sec.get_inv_groups())
+            setattr(rail, f"depends_on_{kind}_use_groups", sec.get_use_groups())
+            setattr(rail, f"depends_on_{kind}_take_groups", sec.get_take_groups())
+            setattr(rail, f"depends_on_{kind}_group_inv", sec.get_group_inv())
+            setattr(rail, f"depends_on_{kind}_intra_op", sec.get_group_intra_op())
+        if "hi" in secs:
+            rail.depends_on = secs["hi"].get_flat_deps()
 
     # ---- slice（維度 output 向量，V1 row 軸）----
     def _is_dim_slice_node(self) -> bool:

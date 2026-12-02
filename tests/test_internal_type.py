@@ -231,38 +231,53 @@ def test_drawio_internal_consumer_label_is_purple():
 
 
 # ---- 增量 6：GUI（internal 類型 button、只露 Hi、取用只 level） ----
-def _internal_editor():
-    pytest.importorskip("customtkinter")
-    from gui.app import PowerSeqGUI
-    try:
-        app = PowerSeqGUI()
-    except Exception as e:
-        pytest.skip(f"CustomTkinter/display unavailable: {e}")
-    app.withdraw()
-    app._add_rail()
-    ed = app.collapsible_frames[-1].editor
+def _internal_editor(ctk_root):
+    """直接建 RailEditorFrame（避開 PowerSeqGUI 的 preview after-callback flakiness）。"""
+    from gui.widgets import RailEditorFrame
+    ed = RailEditorFrame(
+        ctk_root,
+        rails=[PowerRail("W", seq_type="output")],
+        get_all_rails=lambda: [
+            PowerRail("IN_A", seq_type="input"),
+            PowerRail("W", seq_type="internal"),
+        ],
+        get_pulses=lambda: [],
+    )
     ed.var_type.set("internal")
     ed._on_type_toggle()
-    return app, ed
+    return ed
 
 
-def test_gui_internal_type_button_present():
-    app, ed = _internal_editor()
+def test_gui_internal_type_button_present(ctk_root):
+    ed = _internal_editor(ctk_root)
     try:
         assert "Internal" in ed._type_seg.cget("values")
     finally:
-        app.destroy()
+        ed.destroy()
 
 
-def test_gui_internal_shows_only_hi_hides_timing_deb():
-    app, ed = _internal_editor()
+def test_gui_internal_get_rails_does_not_crash(ctk_root):
+    # 回歸：internal 只有 Hi 段，apply（get_rails→_collect_active_bit→_apply_output_sections）
+    # 曾因硬存取 secs["lo"] 而 KeyError。
+    ed = _internal_editor(ctk_root)
+    try:
+        rails = ed.get_rails()
+        assert rails and rails[0].seq_type == "internal"
+        assert not rails[0].get_lo_groups()
+        assert not rails[0].get_force_groups()
+    finally:
+        ed.destroy()
+
+
+def test_gui_internal_shows_only_hi_hides_timing_deb(ctk_root):
+    ed = _internal_editor(ctk_root)
     try:
         assert not ed.pseq_timing_wrap.winfo_ismapped()  # 無 cell/Timing
         assert not ed.deb_wrap.winfo_ismapped()          # 無 debounce
         ec = ed._cond_editor
         assert set(ec["sections"].keys()) == {"hi"}       # 只露 Hi
     finally:
-        app.destroy()
+        ed.destroy()
 
 
 def test_clear_lo_force_keeps_hi():
