@@ -227,39 +227,11 @@ def check_missing_deps(config: PowerSeqConfig) -> list[tuple[str, str]]:
     return missing
 
 
-def _has_cycle_dfs(
-    name: str,
-    graph: dict[str, list[str]],
-    visited: set[str],
-    path: set[str],
-) -> bool:
-    """DFS 偵測循環"""
-    visited.add(name)
-    path.add(name)
-    for neighbor in graph.get(name, []):
-        if neighbor not in visited:
-            if _has_cycle_dfs(neighbor, graph, visited, path):
-                return True
-        elif neighbor in path:
-            return True
-    path.remove(name)
-    return False
+def _build_dependency_graph(config: PowerSeqConfig) -> dict[str, list[str]]:
+    """以 (rail, 欄位) 為節點建單一有向圖（節點字串＝`name\\x00col`）。
 
-
-def check_circular_dependency(config: PowerSeqConfig) -> bool:
-    """
-    檢查是否有循環依賴，有則回傳 True（排除 __HIGH__/__LOW__）。
-
-    以 (rail, 欄位) 為節點建單一有向圖；每條依賴依其 use 連到目標欄位：
-    - use="hi"/"lo"/"force"：連到該節點的對應 condition 欄位
-    - use="self"：連到「引用端所在欄位」（與 C 產生器 self→.{kind}.condition 一致）
-    輸入節點 / __HIGH__ / __LOW__ 視為葉節點（無出邊）。
-
-    如此 Hi 與 Lo 等不同狀態欄位天然分屬不同節點：
-    - SIG_3.hi 依賴 SIG_2、SIG_2.lo 依賴 SIG_3 → 不成環（欄位不同）。
-    - EN.hi 引用自己的 EN.lo → 邊 (EN,hi)->(EN,lo)，只要 EN.lo 不回指 EN.hi 就不成環。
-    僅同欄位自我引用（EN.hi -> EN.hi）等真正組合迴圈才會被判定為循環。
-    """
+    每條依賴依其 use 連到目標欄位：use=hi/lo/force 連到對應欄位；use=self 連到引用端欄位。
+    輸入 / __HIGH__ / __LOW__ / 不存在的依賴視為葉節點（無出邊）。"""
     const_deps = {"__HIGH__", "__LOW__"}
     cols = ("hi", "lo", "force")
     rail_by_name = {r.name: r for r in config.rails}
@@ -273,14 +245,10 @@ def check_circular_dependency(config: PowerSeqConfig) -> bool:
         "lo": lambda r: r.get_lo_use,
         "force": lambda r: r.get_force_use,
     }
-
-    def node(name: str, col: str) -> str:
-        return f"{name}\x00{col}"
-
     graph: dict[str, list[str]] = {}
     for r in config.rails:
         for col in cols:
-            src = node(r.name, col)
+            src = _dep_node(r.name, col)
             graph.setdefault(src, [])
             get_use = use_getter[col](r)
             for gi, group in enumerate(groups_getter[col](r)):
@@ -292,14 +260,76 @@ def check_circular_dependency(config: PowerSeqConfig) -> bool:
                         continue  # input / 不存在：葉節點，無出邊
                     use = get_use(gi, ii, dep)
                     tcol = use if use in cols else col  # "self" → 引用端欄位
-                    graph[src].append(node(dep, tcol))
+                    graph[src].append(_dep_node(dep, tcol))
+    return graph
 
-    visited: set[str] = set()
-    for n in graph:
-        if n not in visited:
-            if _has_cycle_dfs(n, graph, visited, set()):
-                return True
-    return False
+
+def _dep_node(name: str, col: str) -> str:
+    return f"{name}\x00{col}"
+
+
+def _split_dep_node(node: str) -> tuple[str, str]:
+    name, col = node.split("\x00", 1)
+    return name, col
+
+
+def find_circular_dependencies(config: PowerSeqConfig) -> list[list[tuple[str, str]]]:
+    """回傳所有相異的循環依賴，每個環是 [(rail 名, 欄位), ...]（依走訪序、去重）。
+
+    用三色 DFS 找 back edge：有向圖有環 ⇔ 存在 back edge，故 `check_circular_dependency`
+    以本函式是否非空判定，與舊版布林偵測等價（不會漏報）。去重以環內節點集合為 key。"""
+    graph = _build_dependency_graph(config)
+    color: dict[str, int] = {}  # 0=white 1=gray 2=black
+    cycles: list[list[tuple[str, str]]] = []
+    seen: set[frozenset] = set()
+
+    def dfs(n: str, stack: list[str]) -> None:
+        color[n] = 1
+        stack.append(n)
+        for nb in graph.get(n, []):
+            if color.get(nb, 0) == 1:  # back edge → stack[index(nb):] 即環
+                cyc = stack[stack.index(nb):]
+                sig = frozenset(cyc)
+                if sig not in seen:
+                    seen.add(sig)
+                    cycles.append([_split_dep_node(x) for x in cyc])
+            elif color.get(nb, 0) == 0:
+                dfs(nb, stack)
+        stack.pop()
+        color[n] = 2
+
+    for start in graph:
+        if color.get(start, 0) == 0:
+            dfs(start, [])
+    return cycles
+
+
+_FIELD_LABEL = {"hi": "Hi", "lo": "Lo", "force": "Force"}
+
+
+def _format_cycle_error(cycle: list[tuple[str, str]]) -> str:
+    """把一個環格式化成可點擊錯誤訊息（第一個 'name' 供 ValidationPanel 跳轉）。
+
+    長度 1（節點自咬）→ 白話說「引用了自己」；否則印完整環路徑 A(Hi) → B(Lo) → A(Hi)。"""
+    if len(cycle) == 1:
+        name, col = cycle[0]
+        return f"'{name}' 的 {_FIELD_LABEL.get(col, col)} 條件直接或間接引用了自己（組合迴圈）"
+    chain = cycle + [cycle[0]]  # 收尾回起點，視覺上成環
+    path = " \u2192 ".join(f"'{n}'({_FIELD_LABEL.get(c, c)})" for n, c in chain)
+    return f"Circular dependency: {path}"
+
+
+def check_circular_dependency(config: PowerSeqConfig) -> bool:
+    """
+    檢查是否有循環依賴，有則回傳 True（排除 __HIGH__/__LOW__）。
+
+    以 (rail, 欄位) 為節點建單一有向圖（見 `_build_dependency_graph`）；Hi 與 Lo 等不同狀態
+    欄位天然分屬不同節點：
+    - SIG_3.hi 依賴 SIG_2、SIG_2.lo 依賴 SIG_3 → 不成環（欄位不同）。
+    - EN.hi 引用自己的 EN.lo → 邊 (EN,hi)->(EN,lo)，只要 EN.lo 不回指 EN.hi 就不成環。
+    僅同欄位自我引用（EN.hi -> EN.hi）等真正組合迴圈才會被判定為循環。
+    """
+    return bool(find_circular_dependencies(config))
 
 
 def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
@@ -343,9 +373,9 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
         for rail, dep in missing:
             errors.append(f"'{rail}' depends on non-existent rail: '{dep}'")
 
-    # Circular dependency
-    if check_circular_dependency(config):
-        errors.append("Circular dependency detected in depends_on")
+    # Circular dependency：帶出成環的節點＋欄位，第一個 'name' 供 GUI 點擊跳轉。
+    for cycle in find_circular_dependencies(config):
+        errors.append(_format_cycle_error(cycle))
 
     # Empty name
     for r in config.rails:

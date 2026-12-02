@@ -10,6 +10,7 @@ from core.validator import (
     check_duplicate_names,
     check_missing_deps,
     check_take_lower_bounds,
+    find_circular_dependencies,
     validate,
 )
 
@@ -123,6 +124,61 @@ class TestCheckCircularDependency:
             PowerRail("SIG_3", depends_on_hi=["SIG_2"], depends_on_lo=["__LOW__"]),
         ])
         assert check_circular_dependency(cfg) is False
+
+
+class TestCircularDependencyMessage:
+    """循環錯誤要帶成環的節點＋欄位，且第一個 'name' 可供 ValidationPanel 點擊跳轉。"""
+
+    def test_find_returns_nodes_with_fields(self):
+        cfg = PowerSeqConfig(rails=[
+            PowerRail("A", depends_on_hi=["B"]),
+            PowerRail("B", depends_on_hi=["A"]),
+        ])
+        cycles = find_circular_dependencies(cfg)
+        assert len(cycles) == 1
+        # 每個節點是 (rail_name, 欄位)
+        assert set(cycles[0]) == {("A", "hi"), ("B", "hi")}
+
+    def test_validate_message_names_rails_and_field(self):
+        cfg = PowerSeqConfig(rails=[
+            PowerRail("A", depends_on_hi=["B"]),
+            PowerRail("B", depends_on_hi=["A"]),
+        ])
+        ok, errs = validate(cfg)
+        assert not ok
+        msg = next(e for e in errs if "A" in e and "B" in e and "→" in e)
+        assert msg.startswith("Circular dependency:")
+        assert "'A'(Hi)" in msg and "'B'(Hi)" in msg
+        # 可點擊：第一個引號名是合法 rail
+        assert msg[msg.index("'") + 1: msg.index("'", msg.index("'") + 1)] in ("A", "B")
+
+    def test_self_loop_special_message(self):
+        cfg = PowerSeqConfig(rails=[PowerRail("EN", depends_on_hi=["EN"])])
+        ok, errs = validate(cfg)
+        assert not ok
+        msg = next(e for e in errs if e.startswith("'EN'"))
+        assert "Hi" in msg and "自己" in msg
+
+    def test_two_independent_cycles_each_reported(self):
+        cfg = PowerSeqConfig(rails=[
+            PowerRail("A", depends_on_hi=["B"]),
+            PowerRail("B", depends_on_hi=["A"]),
+            PowerRail("C", depends_on_hi=["D"]),
+            PowerRail("D", depends_on_hi=["C"]),
+        ])
+        cycles = find_circular_dependencies(cfg)
+        assert len(cycles) == 2
+        ok, errs = validate(cfg)
+        circ = [e for e in errs if "Circular" in e or "自己" in e]
+        assert len(circ) == 2
+
+    def test_old_generic_message_gone(self):
+        cfg = PowerSeqConfig(rails=[
+            PowerRail("A", depends_on_hi=["B"]),
+            PowerRail("B", depends_on_hi=["A"]),
+        ])
+        _, errs = validate(cfg)
+        assert "Circular dependency detected in depends_on" not in errs
 
 
 class TestValidate:
