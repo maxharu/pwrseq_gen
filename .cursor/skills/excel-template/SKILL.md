@@ -58,7 +58,7 @@ Data rows start at **row 4** (`DATA_START_ROW` in `excel_import.py`).
 
 `name`, `type`, `cycle_hi`, `cycle_lo`, `cycle_force`, `init`, `force_val`, `pulse_hi`, `pulse_lo`, `pulse_timing`, `width`
 
-- Dropdowns: `type` (Input/Output), `init`/`force_val` (0/1), pulses from `=PulseList`
+- Dropdowns: `type` (Input/Output — **範本不提供 `internal`**；`_parse_nodes` 讀到 `internal` 直接 `NotImplementedError`), `init`/`force_val` (0/1), pulses from `=PulseList`
 - Input: `cycle_*` → debounce; `init` → DEB INIT; `pulse_timing` → Pulse_Deb
 - Output: `cycle_*` → CYCLE; `force_val`; `pulse_timing` → Pulse_Force
 - `width` (col K, key `width`, label `Width/Bits`): vector width N; blank/1 = scalar.

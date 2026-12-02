@@ -30,7 +30,9 @@ Function map & constants: [reference.md](reference.md).
 
 ## Cell-centric export (only layout) ★
 
-One **block** per output rail; blocks arranged in a multi-column **grid**. Output order = **declaration order** in config (`_declaration_order_outputs`), not topo sort.
+One **block** per output rail; blocks arranged in a multi-column **grid**. Block order = **declaration order** in config (`_declaration_order_blocks` = output + internal rails), not topo sort.
+
+**Internal（組合 wire）gate-only block：** `seq_type == "internal"` 的 rail 由 `_build_internal_block` 畫成「只有 Hi 閘 → 準位形網名標籤」的 block——**無 Power Cell、無 Lo 路徑**。網名用 `_STYLE_OUTPUT` + `_cond_html`（準位形 `_elem_display`、cond 紫色）；消費端引用 internal（`use=level`）由 `_DrawioCond.level` 以**相同字串、相同 cond 紫色**畫出（`is_cond=True`），兩側靠文字對應（不跨 cell 走線）。尺寸走 `_estimate_internal_block_size`（無 cell/Lo），`&internal` 的 ALL 歸約沿用既有匯流排記法（`reduce_ref`）。既有 golden（無 internal）byte 不變。
 
 **Not drawn:** Force conditions (`use=force` terms skipped). **No Q／~Q** ports — only H_Deb, L_Deb, O inside each PSEQCELL group.
 
