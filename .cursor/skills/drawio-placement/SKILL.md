@@ -77,7 +77,7 @@ Emit: **inner + H_Deb + L_Deb + O** only.
 
 **Cell position inside block:**
 
-- `cell_x = snap(ox + bw − BLOCK_PAD − OUT_LABEL_W − GAP − CELL_GROUP_W)` — right-aligned
+- `cell_x = snap(ox + bw − BLOCK_PAD − out_w − GAP − CELL_GROUP_W)` — right-aligned；`out_w = _out_label_w(_elem_display(...))`（放得進 `OUT_LABEL_W` 的短名回傳 100、長名向上對齊格線），避免長名（如 2D `base[row][col]`）在 `whiteSpace=wrap` 下折行。`bw` 與 `out_w` 同步放大 → `cell_x` 不受影響（block 只向右加寬、左側版面不動）
 - `cell_y = snap(_cell_y_in_block(oy, hi_count, hi_group_sizes))` — group 0 Hi anchor aligns with Hi_Deb; extra top space when multi-group stacked (`_stacked_groups_extent`)
 
 **Cell top-left** must land on **40pt grid** (`_snap_grid`, step `GRID`).
@@ -170,7 +170,7 @@ With `ROW_GAP=COL_GAP=BLOCK_MIN_H=0`, floor is still:
 Block width (`_estimate_block_size`):
 
 ```
-w = BLOCK_PAD + LABEL_W + (GAP + gate_w if gate_w>0 else 0) + GATE_CELL_GAP + wire_extra + CELL + GAP + OUT_LABEL_W + BLOCK_PAD
+w = BLOCK_PAD + LABEL_W + (GAP + gate_w if gate_w>0 else 0) + GATE_CELL_GAP + wire_extra + CELL + GAP + _out_label_w(display) + BLOCK_PAD
 gate_w = max(_path_horizontal_gate_width(hi), _path_horizontal_gate_width(lo))
 ```
 
@@ -224,7 +224,7 @@ Stack height uses `_effective_stack_inputs` (not raw input count) for block sizi
 | `BLOCK_MIN_H` | 0 | Minimum block height floor |
 | `LABEL_STACK_STEP` | 20 | Vertical spacing per extra input label |
 | `GROUP_STACK_GAP` | 0 | Extra gap between stacked multi-group bboxes (0 = touch) |
-| `LABEL_W` / `OUT_LABEL_W` | 100 | Default input / output label width |
+| `LABEL_W` / `OUT_LABEL_W` | 100 | 輸入／輸出名標籤**預設**寬；輸出名實寬由 `_out_label_w(display)` 依字長算（短名回傳 100、長名向上對齊格線） |
 | `GATE_CELL_GAP` | `GAP` (40) | Gate column → Cell |
 | `EXPORT_CHAR_PT` / `EXPORT_WIRE_PAD` / `EXPORT_WIRE_MIN` | 8 / 0 / 0 | Purple export-name wire reserve |
 | `AND_TREE_THRESHOLD` | 8 | ≥8 inputs/branches → 2-level cascade |

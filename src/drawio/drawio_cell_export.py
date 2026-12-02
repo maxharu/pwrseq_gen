@@ -82,6 +82,16 @@ def _snap_grid_up(value: float, step: int = GRID) -> int:
     return int(math.ceil(float(value) / step) * step)
 
 
+def _out_label_w(display: str) -> int:
+    """輸出名／網名標籤寬度：依顯示字串長度放大，避免長名（如 2D base[row][col]）
+    在 whiteSpace=wrap 下折成兩行。放得進 OUT_LABEL_W 的短名原樣回傳（既有 golden byte 不變），
+    超過才向上對齊格線。"""
+    text_w = int(math.ceil(len(display) * EXPORT_CHAR_PT + EXPORT_WIRE_PAD))
+    if text_w <= OUT_LABEL_W:
+        return OUT_LABEL_W
+    return _snap_grid_up(text_w)
+
+
 _STYLE_LABEL = (
     "text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;"
     "align=right;verticalAlign=middle;rounded=0;"
@@ -693,7 +703,7 @@ def _estimate_block_size(
         + wire_extra
         + CELL_GROUP_W
         + GAP
-        + OUT_LABEL_W
+        + _out_label_w(_elem_display(rail.name, name_to_rail, params))
         + BLOCK_PAD
     )
     return w, block_h
@@ -1013,7 +1023,9 @@ def _build_cell_block(
     hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
     lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
     hi_count = _max_stack_from_sizes(hi_sizes)
-    cell_x = _snap_grid(ox + bw - BLOCK_PAD - OUT_LABEL_W - GAP - CELL_GROUP_W)
+    out_display = _elem_display(rail.name, name_to_rail, params)
+    out_w = _out_label_w(out_display)
+    cell_x = _snap_grid(ox + bw - BLOCK_PAD - out_w - GAP - CELL_GROUP_W)
     cell_y = _snap_grid(_cell_y_in_block(oy, hi_count, hi_sizes))
     h_deb_y = cell_y + CELL_H_DEB_Y + CELL_H_DEB_H / 2
     l_deb_y = cell_y + CELL_L_DEB_Y + CELL_L_DEB_H / 2
@@ -1023,9 +1035,9 @@ def _build_cell_block(
     out_x = cell_x + CELL_O_X + CELL_O_W + GAP
     out_y = cell_y + CELL_O_Y + CELL_O_H / 2 - LABEL_H / 2
     out_id = b.vertex(
-        out_x, out_y, OUT_LABEL_W, LABEL_H,
+        out_x, out_y, out_w, LABEL_H,
         style=_STYLE_OUTPUT,
-        value=_escape_xml(_elem_display(rail.name, name_to_rail, params)),
+        value=_escape_xml(out_display),
     )
     eid = b.vid()
     ec = ET.SubElement(
@@ -1072,7 +1084,7 @@ def _estimate_internal_block_size(
         + LABEL_W
         + (GAP + gate_w if gate_w > 0 else 0)
         + GATE_CELL_GAP
-        + OUT_LABEL_W
+        + _out_label_w(_elem_display(rail.name, name_to_rail, params))
         + BLOCK_PAD
     )
     return w, block_h
@@ -1099,11 +1111,12 @@ def _build_internal_block(
         + CELL_H_DEB_Y
         + CELL_H_DEB_H / 2
     )
-    net_x = _snap_grid(ox + bw - BLOCK_PAD - OUT_LABEL_W)
-    net_y = net_cy - LABEL_H / 2
     net_text = _elem_display(rail.name, name_to_rail, params)
+    net_w = _out_label_w(net_text)
+    net_x = _snap_grid(ox + bw - BLOCK_PAD - net_w)
+    net_y = net_cy - LABEL_H / 2
     net_id = b.vertex(
-        net_x, net_y, OUT_LABEL_W, LABEL_H,
+        net_x, net_y, net_w, LABEL_H,
         style=_STYLE_OUTPUT,
         value=_cond_html(net_text),
     )
