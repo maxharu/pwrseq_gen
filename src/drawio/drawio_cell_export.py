@@ -275,7 +275,10 @@ class _DrawioCond(CondVisitor):
     def level(self, name: str) -> _Term | None:
         if name not in self.valid:
             return None
-        return _Term(_elem_display(name, self.name_to_rail, self.params))
+        dep = self.name_to_rail.get(name)
+        # internal 以準位形（無後綴）呈現，但用 cond 紫色（與 xxx_hi/lo 同一套樣式）。
+        is_cond = dep is not None and dep.seq_type == "internal"
+        return _Term(_elem_display(name, self.name_to_rail, self.params), is_cond=is_cond)
 
     def cond(self, name: str, kind: str) -> _Term | None:
         if kind == "force":
@@ -660,6 +663,8 @@ def _estimate_block_size(
     valid: set[str],
     params,
 ) -> tuple[int, int]:
+    if rail.seq_type == "internal":
+        return _estimate_internal_block_size(rail, name_to_rail, valid, params)
     hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
     lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
     hi_count = _max_stack_from_sizes(hi_sizes)
@@ -691,6 +696,11 @@ def _estimate_block_size(
 
 def _declaration_order_outputs(config: PowerSeqConfig) -> list[PowerRail]:
     return [r for r in config.rails if r.seq_type == "output"]
+
+
+def _declaration_order_blocks(config: PowerSeqConfig) -> list[PowerRail]:
+    """宣告序的可畫 block：output（Power Cell）與 internal（gate-only）。"""
+    return [r for r in config.rails if r.seq_type in ("output", "internal")]
 
 
 def _label_y_for_input(hl: str, anchor_y: float, index: int) -> float:
@@ -1039,6 +1049,66 @@ def _build_cell_block(
         )
 
 
+def _estimate_internal_block_size(
+    rail: PowerRail,
+    name_to_rail: dict[str, PowerRail],
+    valid: set[str],
+    params,
+) -> tuple[int, int]:
+    """Gate-only block：無 Power Cell、無 Lo；Hi 閘 → 準位形紫色網名標籤。"""
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    hi_count = _max_stack_from_sizes(hi_sizes)
+    gate_w = _path_horizontal_gate_width(rail, "hi", name_to_rail, valid, params)
+    _, _, block_h = _block_vertical_layout(
+        hi_count, 0, hi_group_sizes=hi_sizes, lo_group_sizes=[]
+    )
+    w = (
+        BLOCK_PAD
+        + LABEL_W
+        + (GAP + gate_w if gate_w > 0 else 0)
+        + GATE_CELL_GAP
+        + OUT_LABEL_W
+        + BLOCK_PAD
+    )
+    return w, block_h
+
+
+def _build_internal_block(
+    b: _Builder,
+    rail: PowerRail,
+    ox: float,
+    oy: float,
+    bw: int,
+    bh: int,
+    name_to_rail: dict[str, PowerRail],
+    valid: set[str],
+    exported_hilo: set[tuple[str, str]],
+    params,
+) -> None:
+    """Gate-only block：Hi 閘 → 準位形紫色網名標籤（無 Power Cell、無 Lo 路徑）。"""
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    hi_count = _max_stack_from_sizes(hi_sizes)
+    # 網名的 Y 中心沿用 output block 的 Hi 錨點，確保閘的垂直堆疊一致。
+    net_cy = (
+        _snap_grid(_cell_y_in_block(oy, hi_count, hi_sizes))
+        + CELL_H_DEB_Y
+        + CELL_H_DEB_H / 2
+    )
+    net_x = _snap_grid(ox + bw - BLOCK_PAD - OUT_LABEL_W)
+    net_y = net_cy - LABEL_H / 2
+    net_text = _elem_display(rail.name, name_to_rail, params)
+    net_id = b.vertex(
+        net_x, net_y, OUT_LABEL_W, LABEL_H,
+        style=_STYLE_OUTPUT,
+        value=_cond_html(net_text),
+    )
+    if hi_sizes:
+        _wire_path_v2(
+            b, rail, "hi", net_id, net_cy, net_x,
+            name_to_rail, valid, exported_hilo, params,
+        )
+
+
 def _grid_columns(n: int, options: DrawioExportOptions) -> int:
     if options.grid_columns is not None:
         return max(1, min(6, options.grid_columns))
@@ -1060,7 +1130,7 @@ def generate_drawio(
     name_to_rail = {r.name: r for r in config.rails}
     valid = set(name_to_rail)
     exported_hilo = _exported_hilo_keys(config)
-    outputs = _declaration_order_outputs(config)
+    outputs = _declaration_order_blocks(config)
 
     n = len(outputs)
     n_cols = _grid_columns(n, opts) if n else 1
@@ -1130,7 +1200,10 @@ def generate_drawio(
     for i, rail in enumerate(outputs):
         col, row = i % n_cols, i // n_cols
         bw, bh = sizes[i]
-        _build_cell_block(
+        builder_fn = (
+            _build_internal_block if rail.seq_type == "internal" else _build_cell_block
+        )
+        builder_fn(
             builder,
             rail,
             col_x[col],

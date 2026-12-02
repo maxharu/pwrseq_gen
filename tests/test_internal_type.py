@@ -188,3 +188,41 @@ def test_sim_internal_not_in_lanes():
     assert "iA" in names
     assert "oOUT" in names
     assert not any(n.lower() == "w" for n in names)  # internal 無 lane
+
+
+# ---- 增量 5：Draw.io（gate-only block、準位形紫標） ----
+def test_drawio_internal_block_has_no_cell():
+    import xml.etree.ElementTree as ET
+
+    from drawio import generate_drawio
+    from drawio.drawio_cell_export import _PSEQCELL_STYLE_INNER, COND_COLOR
+    cfg = PowerSeqConfig(rails=[
+        PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+        PowerRail("W", seq_type="internal", depends_on_hi_groups=[["IN_A"]]),
+    ])
+    root = ET.fromstring(generate_drawio(cfg))
+    # internal 不建 Power Cell
+    assert not any(
+        _PSEQCELL_STYLE_INNER in (c.get("style") or "") for c in root.iter("mxCell"))
+    # 輸出網名以準位形（無後綴）＋ cond 紫色呈現
+    net = [c for c in root.iter("mxCell")
+           if COND_COLOR in (c.get("value") or "") and ">W<" in (c.get("value") or "")]
+    assert net, "internal 應畫出紫色準位形網名標籤 W"
+
+
+def test_drawio_internal_consumer_label_is_purple():
+    import xml.etree.ElementTree as ET
+
+    from drawio import generate_drawio
+    from drawio.drawio_cell_export import COND_COLOR
+    cfg = PowerSeqConfig(rails=[
+        PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+        PowerRail("W", seq_type="internal", depends_on_hi_groups=[["IN_A"]]),
+        PowerRail("OUT", seq_type="output",
+                  depends_on_hi_groups=[["W"]], cycle_hi=1, cycle_lo=1),
+    ])
+    root = ET.fromstring(generate_drawio(cfg))
+    # 生產端網名 + 消費端引用標籤，兩者同字串（W）同 cond 紫色
+    purple_w = [c for c in root.iter("mxCell")
+                if COND_COLOR in (c.get("value") or "") and ">W<" in (c.get("value") or "")]
+    assert len(purple_w) >= 2
