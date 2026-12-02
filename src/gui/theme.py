@@ -134,8 +134,9 @@ def _make_hscroll_row(parent, *, bg_color: str = "", row_height: int = 34) -> ct
     return inner
 
 TYPE_THEME = {
-    "output": {"pill_bg": ("#dbeafe", "#1e3a8a"), "pill_fg": ("#1e3a8a", "#dbeafe")},
-    "input":  {"pill_bg": ("#fae8ff", "#581c87"), "pill_fg": ("#581c87", "#fae8ff")},
+    "output":   {"pill_bg": ("#dbeafe", "#1e3a8a"), "pill_fg": ("#1e3a8a", "#dbeafe")},
+    "input":    {"pill_bg": ("#fae8ff", "#581c87"), "pill_fg": ("#581c87", "#fae8ff")},
+    "internal": {"pill_bg": ("#ffedd5", "#7c2d12"), "pill_fg": ("#7c2d12", "#ffedd5")},
 }
 
 USE_LABELS = {"self": "Node", "hi": "Hi Cond", "lo": "Lo Cond", "force": "Force Cond"}

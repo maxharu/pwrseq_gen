@@ -248,6 +248,19 @@ def test_drawio_reduce_ref_internal_is_cond():
     assert v.reduce_ref(_ReduceRef("B", None, 0, 3, "and")).is_cond is False
 
 
+def test_gui_internal_pill_theme_is_orange_distinct_from_output():
+    """GUI 節點 pill：internal 要有專屬橘色主題，不再退回 output 藍色。"""
+    pytest.importorskip("customtkinter")
+    from gui.theme import TYPE_THEME
+    assert "internal" in TYPE_THEME, "internal 應有專屬 pill 主題"
+    assert TYPE_THEME["internal"]["pill_bg"] != TYPE_THEME["output"]["pill_bg"], (
+        "internal pill 背景不該與 output 相同（藍）")
+    # 橘色：淺色底為橘系（R 高、B 低）
+    light_bg = TYPE_THEME["internal"]["pill_bg"][0]
+    r, b = int(light_bg[1:3], 16), int(light_bg[5:7], 16)
+    assert r > b, f"internal pill 淺底應為橘系（R>B），得到 {light_bg}"
+
+
 # ---- 增量 6：GUI（internal 類型 button、只露 Hi、取用只 level） ----
 def _internal_editor(ctk_root):
     """直接建 RailEditorFrame（避開 PowerSeqGUI 的 preview after-callback flakiness）。"""
