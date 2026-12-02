@@ -109,3 +109,40 @@ def test_internal_through_output_different_column_allowed():
     ])
     ok, errors = validate(cfg)
     assert not any("ircular" in e for e in errors)
+
+
+# ---- 增量 3：Verilog（wire + 單一 assign、無 cell/deb、不進埠） ----
+def test_verilog_scalar_internal_wire_assign_no_cell_no_port():
+    from codegen.verilog_generator import generate_verilog
+    cfg = _cfg([
+        {"name": "A", "seq_type": "Input"},
+        {"name": "B", "seq_type": "Input"},
+        {"name": "W", "seq_type": "Internal", "depends_on_hi_groups": [["A", "B"]]},
+        {"name": "OUT", "seq_type": "Output", "depends_on_hi_groups": [["W"]]},
+    ])
+    v = generate_verilog(cfg)
+    assert "wire w;" in v                     # 組合 wire 宣告
+    assert "assign w = (iA & iB);" in v       # 單一 assign（只有 Hi 值）
+    assert "assign out_hi = (w);" in v        # OUT 以準位引用 internal
+    assert "w_hi" not in v                    # 不發 _hi 條件線
+    assert "u_w " not in v                    # 無 PSEQCELL 實例
+    assert "oW" not in v                      # 不是輸出埠
+
+
+def test_verilog_1d_internal_generate_for():
+    from codegen.verilog_generator import generate_verilog
+    cfg = _cfg(
+        [
+            {"name": "A", "seq_type": "Input"},
+            {"name": "W", "seq_type": "Internal", "width_expr": "N",
+             "dim_params": ["N"], "bits": [{"depends_on_hi_groups": [["A"]]}] + [{}, {}]},
+            {"name": "OUT", "seq_type": "Output", "width_expr": "N",
+             "dim_params": ["N"], "bits": [{"depends_on_hi_groups": [["W"]]}] + [{}, {}]},
+        ],
+        parameters=[{"name": "N", "value": 3}],
+        dimensions=["N"],
+    )
+    v = generate_verilog(cfg)
+    assert "genvar gv_row;" in v
+    assert "assign w[gv_row] = (iA);" in v
+    assert "wire [(N)-1:0] w;" in v

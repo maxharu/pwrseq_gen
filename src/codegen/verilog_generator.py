@@ -165,12 +165,13 @@ class _VerilogCond(CondVisitor):
         # 被參照的是某 vector 的一個 bit：收合後是 bus，葉節點要走 bus 索引 `<bus>[i]`
         if dep is not None and dep.group_base is not None:
             idx = f"[{dep.bit_index}]"
-            if dep.seq_type == "output":
+            # output 的 Q 線與 internal 的組合 wire 都走 bus 具名線 <sig>[i]
+            if dep.seq_type in ("output", "internal"):
                 return f"{_group_sig(dep)}{idx}"
             if dep.seq_type == "input" and getattr(dep, "deb_enable", False):
                 return f"{_group_sig(dep)}_deb{idx}"
             return f"{_group_port(dep, 'i')}{idx}"
-        if dep is not None and dep.seq_type == "output":
+        if dep is not None and dep.seq_type in ("output", "internal"):
             return internal_sig(name)
         return _get_input_signal(name, self.name_to_rail)
 
@@ -261,6 +262,74 @@ def _emit_dim_vector_cond(lines: list[str], head: PowerRail, s: str,
     lines.append("")
 
 
+def _emit_internal_vector_value(lines: list[str], head: PowerRail, s: str,
+                                renderer: "_VerilogCond", name_to_rail: dict) -> None:
+    """維度 vector internal 的組合值走 generate-for：單一 `assign s[idx] = <Hi>`（只有 Hi、無 cell）。"""
+    dims = head.dim_params
+    p1 = dims[0]
+    two_d = len(dims) >= 2
+    lines.append("generate")
+    lines.append(f"for ({GV_ROW}=0; {GV_ROW}<{p1}; {GV_ROW}={GV_ROW}+1) begin : g_{s}")
+    if two_d:
+        p2 = dims[1]
+        lines.append(
+            f"    for ({GV_COL}=0; {GV_COL}<{p2}; {GV_COL}={GV_COL}+1) begin : g_{s}_c")
+        indent = "        "
+        lhs_idx = f"{GV_ROW}*{p2} + {GV_COL}"
+    else:
+        indent = "    "
+        lhs_idx = GV_ROW
+    branches = resolve_sliced_condition(head, "hi", name_to_rail)
+    if len(branches) == 1:
+        expr = branches[0][1].accept(renderer)
+        lines.append(f"{indent}assign {s}[{lhs_idx}] = {expr};")
+    else:
+        for bi, (pred, tree) in enumerate(branches):
+            if bi == 0:
+                lines.append(f"{indent}if ({pred}) begin")
+            elif pred is None:
+                lines.append(f"{indent}end else begin")
+            else:
+                lines.append(f"{indent}end else if ({pred}) begin")
+            lines.append(f"{indent}    assign {s}[{lhs_idx}] = {tree.accept(renderer)};")
+        lines.append(f"{indent}end")
+    if two_d:
+        lines.append("    end")
+    lines.append("end")
+    lines.append("endgenerate")
+    lines.append("")
+
+
+def _emit_internal_signals(lines: list[str], internal_heads: list[PowerRail],
+                           seq_dim_row: bool, seq_dim_col: bool,
+                           renderer: "_VerilogCond", name_to_rail: dict,
+                           node_order_rails: list) -> None:
+    """internal 組合訊號的 `assign`（只有 Hi 值、無 cell/deb）。
+
+    genvar 只補宣告 sequenced 尚未宣告的軸（避免重複宣告）。純量直接單一 assign；
+    維度 vector 走 generate-for（含 slice）。"""
+    if not internal_heads:
+        return
+    lines.append("///// Internal Combinational Signals /////////////////////////////////////////////")
+    int_dim = [r for r in internal_heads if r.dim_params]
+    need_row = bool(int_dim) and not seq_dim_row
+    need_col = any(len(r.dim_params) >= 2 for r in int_dim) and not seq_dim_col
+    if need_row:
+        lines.append(f"    genvar {GV_ROW};")
+    if need_col:
+        lines.append(f"    genvar {GV_COL};")
+    if need_row or need_col:
+        lines.append("")
+    for r in internal_heads:
+        s = _group_sig(r)
+        if r.dim_params:
+            _emit_internal_vector_value(lines, r, s, renderer, name_to_rail)
+        else:
+            expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
+            lines.append(f"    assign {s} = {expr};")
+            lines.append("")
+
+
 def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None) -> str:
     """
     產生完整 Verilog 模組。
@@ -276,6 +345,9 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
     inputs_with_deb = [
         r for r in node_order_rails
         if r.seq_type == "input" and getattr(r, "deb_enable", False) and _is_group_head(r)
+    ]
+    internal_heads = [
+        r for r in node_order_rails if r.seq_type == "internal" and _is_group_head(r)
     ]
 
     if output_filename:
@@ -349,8 +421,9 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
         wp = _width_prefix(r)
         if r.seq_type == "input":
             lines.append(f"    input  {wp}{_group_port(r, 'i')},")
-        else:
+        elif r.seq_type == "output":
             lines.append(f"    output {wp}{_group_port(r, 'o')},")
+        # internal：組合 wire，不是埠，略過
     if lines[-1].endswith(","):
         lines[-1] = lines[-1].rstrip(",")
     lines.append(");")
@@ -368,7 +441,8 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
         if not _is_group_head(r):
             continue
         wp = _width_prefix(r)
-        if r.has_pseqcell:
+        if r.has_pseqcell or r.seq_type == "internal":
+            # output 的 cell Q 線、internal 的組合 wire 都是 `wire <sig>;`
             lines.append(f"wire {wp}{_group_sig(r)};")
         elif r.seq_type == "input" and getattr(r, "deb_enable", False):
             lines.append(f"wire {wp}{_group_sig(r)}_deb;")
@@ -438,12 +512,15 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
             lines.append(inst)
         lines.append("")
 
+    renderer = _VerilogCond(name_to_rail)
+    seq_dim_vectors = [r for r in sequenced if r.group_base is not None and r.dim_params]
+    seq_dim_row = bool(seq_dim_vectors)
+    seq_dim_col = any(len(r.dim_params) >= 2 for r in seq_dim_vectors)
     if sequenced:
         # iHi, iLo assignments (F-DEP-08: group 內 &，group 間 |)
         # 群組逐 bit 索引展開（每 bit 渲染自己的條件，condition wire/PSEQCELL 仍是整條 bus）；
         # 非群組維持原樣（單一 assign，無索引）。
-        renderer = _VerilogCond(name_to_rail)
-        dim_vectors = [r for r in sequenced if r.group_base is not None and r.dim_params]
+        dim_vectors = seq_dim_vectors
         if dim_vectors:
             lines.append(f"    genvar {GV_ROW};")
             if any(len(r.dim_params) >= 2 for r in dim_vectors):
@@ -523,6 +600,9 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
             )
             lines.append(inst)
 
+    _emit_internal_signals(lines, internal_heads, seq_dim_row, seq_dim_col,
+                           renderer, name_to_rail, node_order_rails)
+
     lines.append("///// Always Block /////////////////////////////////////////////////////////////")
     lines.append("    // None")
     lines.append("")
@@ -530,7 +610,7 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
     lines.append("///// Continuous Assignment ////////////////////////////////////////////////////")
     out_specs = [
         (_group_port(r, "o"), _group_sig(r))
-        for r in node_order_rails if r.seq_type != "input" and _is_group_head(r)
+        for r in node_order_rails if r.seq_type == "output" and _is_group_head(r)
     ]
     if out_specs:
         w_p = max(len(p) for p, _ in out_specs)
