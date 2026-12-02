@@ -60,6 +60,8 @@ PowerSeqConfig + TimingScenario
 ```
 
 - `lane_index`: index in exported `signal[]` (after `include_rails` filter)
+
+**Internal 組合訊號不出現在圖上**：`_build_export_lanes` 只對 `seq_type == "input"` 或 `has_pseqcell`（即 output）的 rail 產生 lane；`internal` 兩者皆非，自動 fall-through（零程式）。Sim 仍會在每步組合求值 internal 供依賴 output 使用，但 internal 本身無 lane、無波形、無箭頭。
 - `period_index`: **simulation step** where the GPIO transition occurs (same as pending tuple from export)
 - Curve style: `-~>` (Schemdraw C-curve); do not use `<->` (renders bidirectional straight line)
 

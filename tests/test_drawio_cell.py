@@ -8,10 +8,11 @@ import xml.etree.ElementTree as ET
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from core.cond_ir import resolve_item
-from core.config_models import PowerRail, PowerSeqConfig
+from core.config_models import Parameter, PowerRail, PowerSeqConfig
 from drawio import generate_drawio
 from drawio.drawio_cell_export import (
     AND_TREE_THRESHOLD,
+    EXPORT_CHAR_PT,
     EXPORT_WIRE_MIN,
     LABEL_STACK_STEP,
     _child_merge_channel,
@@ -692,3 +693,32 @@ class TestReferencedCondInversion:
         xml = generate_drawio(cfg)
         assert "~p12v_aux_en_n_lo" in xml
         assert ">p12v_aux_en_n_lo<" not in xml
+
+
+def _dim2_output_config(base: str) -> PowerSeqConfig:
+    """2×2 維度向量 output（base[row][col]），Hi 依賴單一 input。"""
+    rails = [PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1)]
+    rails.append(PowerRail(
+        f"{base}[0]", "output", group_base=base, bit_index=0,
+        width_expr="NR*NC", dim_params=["NR", "NC"],
+        depends_on_hi_groups=[["IN_A"]], cycle_hi=1, cycle_lo=1))
+    rails += [PowerRail(f"{base}[{i}]", "output", group_base=base, bit_index=i,
+                        width_expr="NR*NC", dim_params=["NR", "NC"]) for i in range(1, 4)]
+    return PowerSeqConfig(
+        rails=rails, parameters=[Parameter("NR", 2), Parameter("NC", 2)],
+        dimensions=["NR", "NC"])
+
+
+def test_long_2d_output_name_label_fits_one_line():
+    """二維 output 名（base[row][col]）過長時，標籤寬要容得下，whiteSpace=wrap 才不折行。"""
+    base = "LONGSIGNAL"  # LONGSIGNAL[0][0] = 16 chars → 128px > 預設 100
+    display = f"{base}[0][0]"
+    root = ET.fromstring(generate_drawio(_dim2_output_config(base)))
+    labels = [
+        c for c in root.iter("mxCell")
+        if (c.get("value") or "") == display and "align=left" in (c.get("style") or "")
+    ]
+    assert labels, f"找不到輸出名標籤 {display}"
+    w = float(labels[0].find("mxGeometry").get("width"))
+    assert w >= len(display) * EXPORT_CHAR_PT, (
+        f"標籤寬 {w} 容不下 {display}（需 >= {len(display) * EXPORT_CHAR_PT}）→ 會折行")

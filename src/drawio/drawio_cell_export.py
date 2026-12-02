@@ -82,6 +82,16 @@ def _snap_grid_up(value: float, step: int = GRID) -> int:
     return int(math.ceil(float(value) / step) * step)
 
 
+def _out_label_w(display: str) -> int:
+    """輸出名／網名標籤寬度：依顯示字串長度放大，避免長名（如 2D base[row][col]）
+    在 whiteSpace=wrap 下折成兩行。放得進 OUT_LABEL_W 的短名原樣回傳（既有 golden byte 不變），
+    超過才向上對齊格線。"""
+    text_w = int(math.ceil(len(display) * EXPORT_CHAR_PT + EXPORT_WIRE_PAD))
+    if text_w <= OUT_LABEL_W:
+        return OUT_LABEL_W
+    return _snap_grid_up(text_w)
+
+
 _STYLE_LABEL = (
     "text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;"
     "align=right;verticalAlign=middle;rounded=0;"
@@ -275,7 +285,10 @@ class _DrawioCond(CondVisitor):
     def level(self, name: str) -> _Term | None:
         if name not in self.valid:
             return None
-        return _Term(_elem_display(name, self.name_to_rail, self.params))
+        dep = self.name_to_rail.get(name)
+        # internal 以準位形（無後綴）呈現，但用 cond 紫色（與 xxx_hi/lo 同一套樣式）。
+        is_cond = dep is not None and dep.seq_type == "internal"
+        return _Term(_elem_display(name, self.name_to_rail, self.params), is_cond=is_cond)
 
     def cond(self, name: str, kind: str) -> _Term | None:
         if kind == "force":
@@ -316,7 +329,12 @@ class _DrawioCond(CondVisitor):
         sym = "|" if node.op == "or" else "&"
         idx = (f"[{node.hi}:{node.lo}]" if node.row is None
                else f"[{node.row}][{node.hi}:{node.lo}]")
-        return _Term(f"{sym}{node.base}{idx}")
+        # 引用 internal 以 cond 紫色呈現（與 xxx_hi/lo 同一套樣式）。
+        is_cond = any(
+            r.seq_type == "internal" and (r.group_base == node.base or r.name == node.base)
+            for r in self.name_to_rail.values()
+        )
+        return _Term(f"{sym}{node.base}{idx}", is_cond=is_cond)
 
     def take_ref(self, node):
         raise NotImplementedError(
@@ -660,6 +678,8 @@ def _estimate_block_size(
     valid: set[str],
     params,
 ) -> tuple[int, int]:
+    if rail.seq_type == "internal":
+        return _estimate_internal_block_size(rail, name_to_rail, valid, params)
     hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
     lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
     hi_count = _max_stack_from_sizes(hi_sizes)
@@ -683,7 +703,7 @@ def _estimate_block_size(
         + wire_extra
         + CELL_GROUP_W
         + GAP
-        + OUT_LABEL_W
+        + _out_label_w(_elem_display(rail.name, name_to_rail, params))
         + BLOCK_PAD
     )
     return w, block_h
@@ -691,6 +711,11 @@ def _estimate_block_size(
 
 def _declaration_order_outputs(config: PowerSeqConfig) -> list[PowerRail]:
     return [r for r in config.rails if r.seq_type == "output"]
+
+
+def _declaration_order_blocks(config: PowerSeqConfig) -> list[PowerRail]:
+    """宣告序的可畫 block：output（Power Cell）與 internal（gate-only）。"""
+    return [r for r in config.rails if r.seq_type in ("output", "internal")]
 
 
 def _label_y_for_input(hl: str, anchor_y: float, index: int) -> float:
@@ -998,7 +1023,9 @@ def _build_cell_block(
     hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
     lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
     hi_count = _max_stack_from_sizes(hi_sizes)
-    cell_x = _snap_grid(ox + bw - BLOCK_PAD - OUT_LABEL_W - GAP - CELL_GROUP_W)
+    out_display = _elem_display(rail.name, name_to_rail, params)
+    out_w = _out_label_w(out_display)
+    cell_x = _snap_grid(ox + bw - BLOCK_PAD - out_w - GAP - CELL_GROUP_W)
     cell_y = _snap_grid(_cell_y_in_block(oy, hi_count, hi_sizes))
     h_deb_y = cell_y + CELL_H_DEB_Y + CELL_H_DEB_H / 2
     l_deb_y = cell_y + CELL_L_DEB_Y + CELL_L_DEB_H / 2
@@ -1008,9 +1035,9 @@ def _build_cell_block(
     out_x = cell_x + CELL_O_X + CELL_O_W + GAP
     out_y = cell_y + CELL_O_Y + CELL_O_H / 2 - LABEL_H / 2
     out_id = b.vertex(
-        out_x, out_y, OUT_LABEL_W, LABEL_H,
+        out_x, out_y, out_w, LABEL_H,
         style=_STYLE_OUTPUT,
-        value=_escape_xml(_elem_display(rail.name, name_to_rail, params)),
+        value=_escape_xml(out_display),
     )
     eid = b.vid()
     ec = ET.SubElement(
@@ -1039,6 +1066,67 @@ def _build_cell_block(
         )
 
 
+def _estimate_internal_block_size(
+    rail: PowerRail,
+    name_to_rail: dict[str, PowerRail],
+    valid: set[str],
+    params,
+) -> tuple[int, int]:
+    """Gate-only block：無 Power Cell、無 Lo；Hi 閘 → 準位形紫色網名標籤。"""
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    hi_count = _max_stack_from_sizes(hi_sizes)
+    gate_w = _path_horizontal_gate_width(rail, "hi", name_to_rail, valid, params)
+    _, _, block_h = _block_vertical_layout(
+        hi_count, 0, hi_group_sizes=hi_sizes, lo_group_sizes=[]
+    )
+    w = (
+        BLOCK_PAD
+        + LABEL_W
+        + (GAP + gate_w if gate_w > 0 else 0)
+        + GATE_CELL_GAP
+        + _out_label_w(_elem_display(rail.name, name_to_rail, params))
+        + BLOCK_PAD
+    )
+    return w, block_h
+
+
+def _build_internal_block(
+    b: _Builder,
+    rail: PowerRail,
+    ox: float,
+    oy: float,
+    bw: int,
+    bh: int,
+    name_to_rail: dict[str, PowerRail],
+    valid: set[str],
+    exported_hilo: set[tuple[str, str]],
+    params,
+) -> None:
+    """Gate-only block：Hi 閘 → 準位形紫色網名標籤（無 Power Cell、無 Lo 路徑）。"""
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    hi_count = _max_stack_from_sizes(hi_sizes)
+    # 網名的 Y 中心沿用 output block 的 Hi 錨點，確保閘的垂直堆疊一致。
+    net_cy = (
+        _snap_grid(_cell_y_in_block(oy, hi_count, hi_sizes))
+        + CELL_H_DEB_Y
+        + CELL_H_DEB_H / 2
+    )
+    net_text = _elem_display(rail.name, name_to_rail, params)
+    net_w = _out_label_w(net_text)
+    net_x = _snap_grid(ox + bw - BLOCK_PAD - net_w)
+    net_y = net_cy - LABEL_H / 2
+    net_id = b.vertex(
+        net_x, net_y, net_w, LABEL_H,
+        style=_STYLE_OUTPUT,
+        value=_cond_html(net_text),
+    )
+    if hi_sizes:
+        _wire_path_v2(
+            b, rail, "hi", net_id, net_cy, net_x,
+            name_to_rail, valid, exported_hilo, params,
+        )
+
+
 def _grid_columns(n: int, options: DrawioExportOptions) -> int:
     if options.grid_columns is not None:
         return max(1, min(6, options.grid_columns))
@@ -1060,7 +1148,7 @@ def generate_drawio(
     name_to_rail = {r.name: r for r in config.rails}
     valid = set(name_to_rail)
     exported_hilo = _exported_hilo_keys(config)
-    outputs = _declaration_order_outputs(config)
+    outputs = _declaration_order_blocks(config)
 
     n = len(outputs)
     n_cols = _grid_columns(n, opts) if n else 1
@@ -1130,7 +1218,10 @@ def generate_drawio(
     for i, rail in enumerate(outputs):
         col, row = i % n_cols, i // n_cols
         bw, bh = sizes[i]
-        _build_cell_block(
+        builder_fn = (
+            _build_internal_block if rail.seq_type == "internal" else _build_cell_block
+        )
+        builder_fn(
             builder,
             rail,
             col_x[col],

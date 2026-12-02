@@ -6,13 +6,18 @@
 
 ## 功能
 
-- **節點編輯**：Input／Output 節點、Hi／Lo／Force 三段條件、群組內 AND／OR／XOR 運算、debounce 設定；
+- **節點編輯**：Input／Output／Internal 節點、Hi／Lo／Force 三段條件、群組內 AND／OR／XOR 運算、debounce 設定；
   **vector 節點**（一個 base 展開成 N 個 bit、每 bit 條件獨立）與 **parameter**（具名整數常數，vector 寬度可用公式引用）。
   條件相依下拉在選取的相依為 vector 時**收合成一筆 base**（不逐 bit 展開）。**legacy 非維度向量**提供消費模式：
   同索引（`base[i]`，對應目前 bit）、全部（`&`，整組 AND）、任一（`|`，整組 OR）、指定 bit；按新增時於 GUI 層展開成具體
   `base[i]` 相依（儲存格式不變）。**維度向量**（有 `dim_params`）則改用相依列上的 **per-row 取法編輯器**（見下，§6）。
   條件分頁的 bit 以**複選框**呈現（Shift 連選）：勾選多個 bit 時為**即時共編**——編輯錨點 bit 會同步套用到其他勾選 bit，
   並自動替換同索引相依（`V[錨點]→V[目標]`，固定索引與 scalar 不動）。
+- **Internal 組合訊號**：以型別 button 選 Internal 的節點是**純組合 wire**——只有 Hi 條件（無 Lo／Force、無 debounce、無 Power Cell），
+  不進模組埠、嚴格 module 內部。條件具完整表達力（可引用 input／output 準位或 output 的 Hi／Lo／Force、take 歸約、slice），
+  也可引用另一個 internal；被引用時一律以**準位**取用（如 input）。用途：先把複雜運算式算到一個 internal，再用現有的
+  row 全 AND／OR 歸約（`&internal`）接進 output 條件。Verilog 產生 `wire` + 單一 `assign`、Sim 每步組合求值、Draw.io
+  畫成 gate-only block（準位形紫色網名）；**C 產生器與 Excel 匯入尚未支援，遇 internal 會拋 `NotImplementedError`**。
 - **全域維度（dimensions）**：parameter 面板直接以「**維度個數 [0/1/2]**」下拉宣告維度——選了 N 就長出 N 列
   「**名稱＋最大值**」欄位，填進去即同時建立該 parameter 並標記為維度1(row)/維度2(col)；本應用的 parameter
   就是維度本身（dims-only，不需另外新增 parameter）。該 parameter 的值即該維度最大值，供「維度＋slice」條件模型

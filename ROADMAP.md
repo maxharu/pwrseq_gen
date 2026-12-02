@@ -597,6 +597,17 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   take 與其他依賴混用已是乾淨 2 層；**剩餘限制**：`use=hi/lo` 的歸約仍攤成閘，與其他依賴混用時可能 3 層，
   `_DrawioCond` 以明確 `NotImplementedError` 擋下。`tests/test_vector_lower.py`（take_reduction）、
   `tests/test_drawio_cell.py`（reduce_ref）、`tests/test_sim_vector.py`（1D 整合）。
+- **Internal 組合訊號（已完成）**：新增第三種 `seq_type` = `internal`——純組合 wire，只有 Hi 條件
+  （無 Lo／Force／debounce／Power Cell），`has_pseqcell` 只對 `output` 為真，不進模組埠、嚴格 module 內部。
+  條件具完整表達力（可引用 input／output 準位或 output 的 Hi／Lo／Force、take 歸約、slice），也可引用另一個
+  internal；被引用時 `resolve_dep` 一律退化為 `Level`（如 input）。用途：先把複雜運算式算到 internal，再用
+  現有 `&internal` 歸約接進 output。**Verilog**：`wire` 宣告 + 單一 `assign`（原名、無前綴、無 cell/deb）；
+  **Sim**：`timing_sim` 每步在收斂迴圈內先以材質化 Hi 樹組合求值（node 序、DAG 迭代間傳播、無 lane）供依賴者讀取；
+  **Draw.io**：`_build_internal_block` gate-only block（無 cell、準位形紫色網名，消費端同字串同 cond 樣式）；
+  **GUI**：型別 button 第三顆、選 internal 只露 Hi + 維度 + slice；**守門**：`validator` 強制 hi-only（空 Hi／
+  非空 Lo/Force 皆錯）、純 internal 組合環由既有 `check_circular_dependency` 擋下，C 產生器與 Excel 匯入以
+  `assert_backend_no_internal`／`_parse_nodes` 拋 `NotImplementedError`。`tests/test_internal_type.py`。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
-  §3.6.2 自由運算式逃生口；把 C／excel 的 `take_ref`／slice 佔位換成具體材質化（可重用
-  `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴混用的 3 層巢狀閘渲染。
+  §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
+  `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
+  混用的 3 層巢狀閘渲染。

@@ -30,7 +30,9 @@ Function map & constants: [reference.md](reference.md).
 
 ## Cell-centric export (only layout) ★
 
-One **block** per output rail; blocks arranged in a multi-column **grid**. Output order = **declaration order** in config (`_declaration_order_outputs`), not topo sort.
+One **block** per output rail; blocks arranged in a multi-column **grid**. Block order = **declaration order** in config (`_declaration_order_blocks` = output + internal rails), not topo sort.
+
+**Internal（組合 wire）gate-only block：** `seq_type == "internal"` 的 rail 由 `_build_internal_block` 畫成「只有 Hi 閘 → 準位形網名標籤」的 block——**無 Power Cell、無 Lo 路徑**。網名用 `_STYLE_OUTPUT` + `_cond_html`（準位形 `_elem_display`、cond 紫色）；消費端引用 internal（`use=level`）由 `_DrawioCond.level` 以**相同字串、相同 cond 紫色**畫出（`is_cond=True`），兩側靠文字對應（不跨 cell 走線）。尺寸走 `_estimate_internal_block_size`（無 cell/Lo），`&internal` 的 ALL 歸約沿用既有匯流排記法（`reduce_ref`）；當 `node.base` 對到 internal rail 時，`reduce_ref` 也設 `is_cond=True`，讓 `&internal[...]` 歸約標籤與 `xxx_hi/lo` 同為 cond 紫色（output level 歸約維持非 cond）。既有 golden（無 internal）byte 不變。
 
 **Not drawn:** Force conditions (`use=force` terms skipped). **No Q／~Q** ports — only H_Deb, L_Deb, O inside each PSEQCELL group.
 
@@ -75,7 +77,7 @@ Emit: **inner + H_Deb + L_Deb + O** only.
 
 **Cell position inside block:**
 
-- `cell_x = snap(ox + bw − BLOCK_PAD − OUT_LABEL_W − GAP − CELL_GROUP_W)` — right-aligned
+- `cell_x = snap(ox + bw − BLOCK_PAD − out_w − GAP − CELL_GROUP_W)` — right-aligned；`out_w = _out_label_w(_elem_display(...))`（放得進 `OUT_LABEL_W` 的短名回傳 100、長名向上對齊格線），避免長名（如 2D `base[row][col]`）在 `whiteSpace=wrap` 下折行。`bw` 與 `out_w` 同步放大 → `cell_x` 不受影響（block 只向右加寬、左側版面不動）
 - `cell_y = snap(_cell_y_in_block(oy, hi_count, hi_group_sizes))` — group 0 Hi anchor aligns with Hi_Deb; extra top space when multi-group stacked (`_stacked_groups_extent`)
 
 **Cell top-left** must land on **40pt grid** (`_snap_grid`, step `GRID`).
@@ -168,7 +170,7 @@ With `ROW_GAP=COL_GAP=BLOCK_MIN_H=0`, floor is still:
 Block width (`_estimate_block_size`):
 
 ```
-w = BLOCK_PAD + LABEL_W + (GAP + gate_w if gate_w>0 else 0) + GATE_CELL_GAP + wire_extra + CELL + GAP + OUT_LABEL_W + BLOCK_PAD
+w = BLOCK_PAD + LABEL_W + (GAP + gate_w if gate_w>0 else 0) + GATE_CELL_GAP + wire_extra + CELL + GAP + _out_label_w(display) + BLOCK_PAD
 gate_w = max(_path_horizontal_gate_width(hi), _path_horizontal_gate_width(lo))
 ```
 
@@ -222,7 +224,7 @@ Stack height uses `_effective_stack_inputs` (not raw input count) for block sizi
 | `BLOCK_MIN_H` | 0 | Minimum block height floor |
 | `LABEL_STACK_STEP` | 20 | Vertical spacing per extra input label |
 | `GROUP_STACK_GAP` | 0 | Extra gap between stacked multi-group bboxes (0 = touch) |
-| `LABEL_W` / `OUT_LABEL_W` | 100 | Default input / output label width |
+| `LABEL_W` / `OUT_LABEL_W` | 100 | 輸入／輸出名標籤**預設**寬；輸出名實寬由 `_out_label_w(display)` 依字長算（短名回傳 100、長名向上對齊格線） |
 | `GATE_CELL_GAP` | `GAP` (40) | Gate column → Cell |
 | `EXPORT_CHAR_PT` / `EXPORT_WIRE_PAD` / `EXPORT_WIRE_MIN` | 8 / 0 / 0 | Purple export-name wire reserve |
 | `AND_TREE_THRESHOLD` | 8 | ≥8 inputs/branches → 2-level cascade |

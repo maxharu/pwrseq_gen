@@ -669,11 +669,13 @@ class ValidationPanel(ctk.CTkFrame):
 
     @staticmethod
     def _extract_rail_name(err: str) -> Optional[str]:
-        # 嘗試抓出 'XXX' 開頭的 rail 名稱
-        if err.startswith("'"):
-            end = err.find("'", 1)
-            if end > 1:
-                return err[1:end]
+        # 抓字串中第一個 'XXX' 作為 rail 名（名字不一定在開頭，例如循環訊息有前綴）。
+        start = err.find("'")
+        if start == -1:
+            return None
+        end = err.find("'", start + 1)
+        if end > start + 1:
+            return err[start + 1:end]
         return None
 
 
