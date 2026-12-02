@@ -407,8 +407,8 @@ class PowerRail:
 
     @property
     def has_pseqcell(self) -> bool:
-        """是否有 PSEQCELL（非 input）"""
-        return self.seq_type != "input"
+        """是否有 PSEQCELL（只有 output；internal 為組合 wire、input 為腳位，皆無 cell）"""
+        return self.seq_type == "output"
 
     # --- 條件存取器委派：cond_ir / 後端以 getattr(rail, "get_<kind>_*") 取用，簽名需一致 ---
     def get_hi_groups(self) -> list[list[str]]:
@@ -719,8 +719,19 @@ def _cond_kind_to_dict(rail: PowerRail, kind: str) -> dict:
     return out
 
 
+def _seq_label(seq_type: str) -> str:
+    """seq_type → 序列化標籤（Output / Input / Internal）。"""
+    if seq_type == "input":
+        return "Input"
+    if seq_type == "internal":
+        return "Internal"
+    return "Output"
+
+
 def _rail_physical_dict(rail: PowerRail) -> dict:
     """節點的共用身份／物理欄位（不含條件）；vector 收合時全 bit 共用這一份。"""
+    if rail.seq_type == "internal":
+        return {}  # 組合 wire：無 cell/pulse/deb 物理欄位
     if rail.seq_type == "input":
         d: dict = {"deb_enable": rail.deb_enable}
         if rail.deb_enable:
@@ -769,7 +780,7 @@ def _rail_cond_dict(rail: PowerRail) -> dict:
 
 
 def _rail_to_dict(rail: PowerRail) -> dict:
-    seq_label = "Output" if rail.seq_type == "output" else "Input"
+    seq_label = _seq_label(rail.seq_type)
     d: dict = {"name": rail.name, "seq_type": seq_label}
     d.update(_rail_physical_dict(rail))
     d.update(_rail_cond_dict(rail))
@@ -783,7 +794,7 @@ _VECTOR_META_KEYS = frozenset({"name", "seq_type", "width_expr", "bits", "dim_pa
 def _group_to_dict(group: list[PowerRail]) -> dict:
     """把同群組的 N 個 rail 收合成一筆：base + width_expr + 共用物理 + 每 bit 條件。"""
     head = group[0]
-    seq_label = "Output" if head.seq_type == "output" else "Input"
+    seq_label = _seq_label(head.seq_type)
     d: dict = {
         "name": head.group_base,
         "seq_type": seq_label,
@@ -817,10 +828,12 @@ def _collapse_rails_to_dicts(rails: list[PowerRail]) -> list[dict]:
 
 
 def _normalize_seq_type(st) -> str:
-    """seq_type 正規化為 output/input（舊版 signal/external/power_rail 相容）。"""
+    """seq_type 正規化為 output/input/internal（舊版 signal/external/power_rail 相容）。"""
     st_lower = str(st).lower() if st else "output"
     if st_lower in ("external", "input"):
         return "input"
+    if st_lower == "internal":
+        return "internal"  # 組合 wire：只有 Hi、無 cell/deb、不進埠
     return "output"  # power_rail / signal / output / 未知
 
 
