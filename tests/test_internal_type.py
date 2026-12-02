@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from core.config_models import PowerRail, PowerSeqConfig, _normalize_seq_type
+from core.validator import validate
 
 
 # ---- 增量 1：資料模型 ----
@@ -57,3 +58,54 @@ def test_internal_vector_expands_to_elements():
     elems = [r for r in cfg.rails if r.group_base == "W"]
     assert len(elems) == 3
     assert all(r.seq_type == "internal" for r in elems)
+
+
+# ---- 增量 2：validator（hi-only、純 internal 組合環） ----
+def _cfg(rails_dicts, **kw):
+    return PowerSeqConfig.from_dict({"rails": rails_dicts, **kw})
+
+
+def test_internal_empty_hi_is_error():
+    cfg = _cfg([
+        {"name": "A", "seq_type": "Input"},
+        {"name": "W", "seq_type": "Internal"},  # 無 Hi
+    ])
+    ok, errors = validate(cfg)
+    assert not ok
+    assert any("W" in e and "Hi" in e for e in errors)
+
+
+def test_internal_lo_force_is_error():
+    cfg = _cfg([
+        {"name": "A", "seq_type": "Input"},
+        {"name": "W", "seq_type": "Internal",
+         "depends_on_hi_groups": [["A"]],
+         "depends_on_lo_groups": [["A"]]},  # 不該有 Lo
+    ])
+    ok, errors = validate(cfg)
+    assert not ok
+    assert any("W" in e and ("Lo" in e or "Force" in e) for e in errors)
+
+
+def test_internal_pure_combinational_cycle_detected():
+    # W1.hi <- W2, W2.hi <- W1（純 internal 互引）→ 組合環
+    cfg = _cfg([
+        {"name": "W1", "seq_type": "Internal", "depends_on_hi_groups": [["W2"]]},
+        {"name": "W2", "seq_type": "Internal", "depends_on_hi_groups": [["W1"]]},
+    ])
+    ok, errors = validate(cfg)
+    assert not ok
+    assert any("ircular" in e for e in errors)
+
+
+def test_internal_through_output_different_column_allowed():
+    # W.hi <- OUT（準位）、OUT.lo <- W：欄位分離 → 不算組合環
+    cfg = _cfg([
+        {"name": "A", "seq_type": "Input"},
+        {"name": "W", "seq_type": "Internal", "depends_on_hi_groups": [["OUT"]]},
+        {"name": "OUT", "seq_type": "Output",
+         "depends_on_hi_groups": [["A"]],
+         "depends_on_lo_groups": [["W"]]},
+    ])
+    ok, errors = validate(cfg)
+    assert not any("ircular" in e for e in errors)

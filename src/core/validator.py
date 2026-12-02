@@ -189,6 +189,25 @@ def check_slice_reachability(config: PowerSeqConfig) -> list[str]:
     return warnings
 
 
+def check_internal_signals(config: PowerSeqConfig) -> list[str]:
+    """internal 的 hi-only 限制：必須有 Hi 條件、不得帶 Lo/Force 條件。
+
+    向量 internal 的 Hi 由 head（bit 0）承載，其餘元素條件為空是正常的，故空-Hi 只查
+    head／純量；Lo/Force 非空才報（只有 head 可能帶，報 group_base）。
+    """
+    errors: list[str] = []
+    for rail in config.rails:
+        if rail.seq_type != "internal":
+            continue
+        name = rail.group_base or rail.name
+        is_head = rail.group_base is None or rail.bit_index == 0
+        if is_head and not rail.get_hi_groups():
+            errors.append(f"internal '{name}' has no Hi condition (internal needs a value)")
+        if rail.get_lo_groups() or rail.get_force_groups():
+            errors.append(f"internal '{name}' must not have a Lo/Force condition")
+    return errors
+
+
 def check_missing_deps(config: PowerSeqConfig) -> list[tuple[str, str]]:
     """檢查 depends_on_hi / depends_on_lo 中的名稱是否存在（排除 __HIGH__/__LOW__ 常數）"""
     valid_names = {r.name for r in config.rails}
@@ -295,6 +314,9 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
 
     # 1D All-reduction row lower bound (0 <= lo < max NUM_ROW)
     errors.extend(check_take_lower_bounds(config))
+
+    # internal hi-only（必須有 Hi、不得有 Lo/Force）
+    errors.extend(check_internal_signals(config))
 
     # Duplicate names
     dup = check_duplicate_names(config)
