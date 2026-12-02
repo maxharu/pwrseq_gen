@@ -317,6 +317,7 @@ class _SimCond(CondVisitor):
         out_lo: dict[str, int],
         out_force: dict[str, int],
         out_val: dict[str, int],
+        int_val: dict[str, int] | None = None,
     ):
         self.name_to_rail = name_to_rail
         self.raw = raw
@@ -324,6 +325,7 @@ class _SimCond(CondVisitor):
         self.out_lo = out_lo
         self.out_force = out_force
         self.out_val = out_val
+        self.int_val = int_val or {}
 
     def const(self, value: int) -> int:
         return value
@@ -332,6 +334,8 @@ class _SimCond(CondVisitor):
         dep = self.name_to_rail.get(name)
         if dep is not None and dep.seq_type == "output":
             return self.out_val.get(internal_sig(name), 0)
+        if dep is not None and dep.seq_type == "internal":
+            return self.int_val.get(internal_sig(name), 0)  # 組合 wire 當拍值
         return self.raw.get(name, 0)
 
     def cond(self, name: str, kind: str) -> int:
@@ -573,7 +577,11 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
     name_to_rail = {r.name: r for r in config.rails}
     inputs = [r for r in config.rails if r.seq_type == "input"]
     outputs = [r for r in config.rails if r.has_pseqcell]
+    internals = [r for r in config.rails if r.seq_type == "internal"]
     tree_of = _materialized_trees(config, outputs, name_to_rail)
+    # internal 組合值：每個元素一棵材質化的 Hi 樹（只有 Hi、無 cell/pulse）。
+    params = config.parameters
+    tree_internal = {r.name: tree_for_rail(r, "hi", name_to_rail, params) for r in internals}
 
     pulse_active = [_pulses_active_at_step(t, pulses) for t in range(steps)]
 
@@ -642,13 +650,23 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
             cur_val[sig] = fsms[sig].apply_step()
 
         force_t: dict[str, int] = {}
+        # internal 組合 wire 的當拍值（每步從 0 收斂；純 internal 環已由 validator 擋）。
+        int_val: dict[str, int] = {internal_sig(r.name): 0 for r in internals}
         # 條件圖可能有環（例：PWRGD.lo → RESET，RESET.hi ← PLTRST ← PWRGD）。
-        # 迭代直到 hi/lo/force 收斂（通常 2 拍內；最多 len(outputs)+1）。
-        for _ in range(len(outputs) + 1):
+        # 迭代直到 hi/lo/force 與 internal 收斂（最多 outputs+internals+1）。
+        for _ in range(len(outputs) + len(internals) + 1):
             changed = False
+            # 先算 internal（node 序；DAG 於迭代間傳播），讓 output 條件讀到當拍 internal 值。
+            for r in internals:
+                isig = internal_sig(r.name)
+                iv = tree_internal[r.name].accept(
+                    _SimCond(name_to_rail, raw_t, hi_t, lo_t, force_t, cur_val, int_val))
+                if int_val.get(isig) != iv:
+                    changed = True
+                int_val[isig] = iv
             for rail in output_order:
                 sig = internal_sig(rail.name)
-                evaluator = _SimCond(name_to_rail, raw_t, hi_t, lo_t, force_t, cur_val)
+                evaluator = _SimCond(name_to_rail, raw_t, hi_t, lo_t, force_t, cur_val, int_val)
                 new_hi = tree_of[(rail.name, "hi")].accept(evaluator)
                 new_lo = tree_of[(rail.name, "lo")].accept(evaluator)
                 new_force = tree_of[(rail.name, "force")].accept(evaluator)

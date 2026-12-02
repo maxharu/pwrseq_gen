@@ -146,3 +146,45 @@ def test_verilog_1d_internal_generate_for():
     assert "genvar gv_row;" in v
     assert "assign w[gv_row] = (iA);" in v
     assert "wire [(N)-1:0] w;" in v
+
+
+# ---- 增量 4：Sim（internal 組合求值、供依賴者讀取） ----
+def test_sim_output_gated_by_internal_follows_input():
+    from core.timing_models import InputWaveSpec, TimingScenario
+    from timing.timing_sim import simulate
+    cfg = PowerSeqConfig(
+        pulses=["iPulse_1us"],
+        rails=[
+            PowerRail("A", seq_type="input"),
+            PowerRail("W", seq_type="internal", depends_on_hi=["A"]),
+            PowerRail("OUT", depends_on_hi=["W"], depends_on_lo=["__LOW__"], init=0),
+        ],
+    )
+    scenario = TimingScenario(
+        steps=20, inputs={"A": InputWaveSpec(hi_mode="custom", hi_wave="0.1.")})
+    result = simulate(cfg, scenario)
+    a_hi = next(i for i, v in enumerate(result.raw_inputs["A"]) if v == 1)
+    # internal W 組合值 = A；OUT 下一步才翻轉。若 internal 未被求值（恆 0），OUT 永不升起。
+    out_hi = next(i for i, v in enumerate(result.output_values["out"]) if v == 1)
+    assert out_hi == a_hi + 1
+
+
+def test_sim_internal_not_in_lanes():
+    from core.timing_models import InputWaveSpec, TimingScenario
+    from timing.timing_export import _build_export_lanes
+    from timing.timing_sim import simulate
+    cfg = PowerSeqConfig(
+        pulses=["iPulse_1us"],
+        rails=[
+            PowerRail("A", seq_type="input"),
+            PowerRail("W", seq_type="internal", depends_on_hi=["A"]),
+            PowerRail("OUT", depends_on_hi=["W"], depends_on_lo=["__LOW__"], init=0),
+        ],
+    )
+    result = simulate(cfg, TimingScenario(
+        steps=10, inputs={"A": InputWaveSpec(hi_mode="custom", hi_wave="0.1.")}))
+    signals, _ = _build_export_lanes(cfg, result, None)
+    names = [s["name"] for s in signals]
+    assert "iA" in names
+    assert "oOUT" in names
+    assert not any(n.lower() == "w" for n in names)  # internal 無 lane
