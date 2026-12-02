@@ -17,7 +17,7 @@ ctk.set_default_color_theme("blue")
 # Design tokens
 # ============================================================
 
-SEQ_TYPE_LABELS = {"output": "Output", "input": "Input"}
+SEQ_TYPE_LABELS = {"output": "Output", "input": "Input", "internal": "Internal"}
 
 # spacing
 S_XS, S_SM, S_MD, S_LG = 2, 4, 8, 16

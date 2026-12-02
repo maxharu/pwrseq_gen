@@ -1296,7 +1296,11 @@ class RailEditorFrame(ctk.CTkFrame):
         self.var_type = ctk.StringVar(value=head.seq_type)
         self._type_seg = ctk.CTkSegmentedButton(
             type_row,
-            values=[SEQ_TYPE_LABELS["output"], SEQ_TYPE_LABELS["input"]],
+            values=[
+                SEQ_TYPE_LABELS["output"],
+                SEQ_TYPE_LABELS["input"],
+                SEQ_TYPE_LABELS["internal"],
+            ],
             command=self._on_type_seg_selected,
         )
         self._type_seg.set(SEQ_TYPE_LABELS.get(head.seq_type, "Output"))
@@ -1542,16 +1546,21 @@ class RailEditorFrame(ctk.CTkFrame):
                 frame.pack(fill="x", padx=S_SM, pady=S_SM)
                 self._cond_editor = {"kind": "input", "wave": frame}
             else:
-                self._cond_editor = self._mount_output_sections(bit, self._on_cond_live_change)
+                # internal 只有 Hi 條件；output 維持 Hi/Lo/Force 三分頁。
+                kinds = ("hi",) if self.var_type.get() == "internal" else ("hi", "lo", "force")
+                self._cond_editor = self._mount_output_sections(
+                    bit, self._on_cond_live_change, kinds=kinds)
         finally:
             self._suspend_broadcast = False
 
-    def _mount_output_sections(self, rail: PowerRail, on_change) -> dict:
-        """在 _cond_host 掛 Hi/Lo/Force 三分頁（per-bit 與 slice 群組共用）。"""
+    def _mount_output_sections(
+        self, rail: PowerRail, on_change, kinds: tuple[str, ...] = ("hi", "lo", "force")
+    ) -> dict:
+        """在 _cond_host 掛條件分頁（output: Hi/Lo/Force；internal: 只 Hi）。"""
         tabs = ctk.CTkTabview(self._cond_host, height=220)
         tabs.pack(fill="x", padx=S_SM, pady=S_SM)
         sections: dict[str, CondSectionFrame] = {}
-        for kind in ("hi", "lo", "force"):
+        for kind in kinds:
             theme = COND_THEME[kind]
             tabs.add(theme["name"])
             sec = CondSectionFrame(
@@ -1792,7 +1801,9 @@ class RailEditorFrame(ctk.CTkFrame):
             gid, PowerRail(name=f"{self.base_name()}~g{gid}", seq_type="output"))
         self._suspend_broadcast = True
         try:
-            self._cond_editor = self._mount_output_sections(rail, self._on_slice_cond_change)
+            kinds = ("hi",) if self.var_type.get() == "internal" else ("hi", "lo", "force")
+            self._cond_editor = self._mount_output_sections(
+                rail, self._on_slice_cond_change, kinds=kinds)
         finally:
             self._suspend_broadcast = False
 
@@ -1973,11 +1984,15 @@ class RailEditorFrame(ctk.CTkFrame):
         self._on_type_toggle()
 
     def _on_type_toggle(self, initial: bool = False):
-        is_input = self.var_type.get() == "input"
-        if is_input:
+        seq_type = self.var_type.get()
+        if seq_type == "input":
             self.pseq_timing_wrap.pack_forget()
             self.deb_wrap.pack(fill="x", pady=(0, S_SM))
             self._on_deb_toggle(initial=initial)
+        elif seq_type == "internal":
+            # 組合 wire：無 Power Cell／debounce，只保留宣告 + Hi 條件。
+            self.pseq_timing_wrap.pack_forget()
+            self.deb_wrap.pack_forget()
         else:
             self.deb_wrap.pack_forget()
             self.pseq_timing_wrap.pack(fill="x", pady=(0, S_SM))
@@ -2017,6 +2032,24 @@ class RailEditorFrame(ctk.CTkFrame):
             rail.deb_cycle_sync = _safe_int(self.entry_deb_cycle_sync.get(), 2)
             rail.deb_pulse = self.var_deb_pulse.get()
             rail.cond = ConditionConfig()  # input 無 Verilog 條件；input-wave 保留
+        elif seq_type == "internal":
+            # 組合 wire：無 Power Cell／debounce／pulse，只保留 Hi（清掉 Lo/Force）。
+            rail.cycle_hi = 0
+            rail.cycle_lo = 0
+            rail.cycle_force = 2
+            rail.init = 0
+            rail.force_val = 0
+            rail.pulse_hi = DEFAULT_PULSE
+            rail.pulse_lo = DEFAULT_PULSE
+            rail.pulse_force = DEFAULT_PULSE
+            rail.deb_enable = False
+            rail.deb_init = 0
+            rail.deb_cycle_hi = 2
+            rail.deb_cycle_lo = 2
+            rail.deb_cycle_sync = 2
+            rail.deb_pulse = DEFAULT_PULSE
+            rail.cond.clear_lo_force()
+            apply_input_wave_dict(rail, {})  # internal 無 input-wave
         else:
             rail.cycle_hi = _safe_int(self.entry_hi.get(), rail.cycle_hi)
             rail.cycle_lo = _safe_int(self.entry_lo.get(), rail.cycle_lo)

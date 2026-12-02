@@ -226,3 +226,55 @@ def test_drawio_internal_consumer_label_is_purple():
     purple_w = [c for c in root.iter("mxCell")
                 if COND_COLOR in (c.get("value") or "") and ">W<" in (c.get("value") or "")]
     assert len(purple_w) >= 2
+
+
+# ---- 增量 6：GUI（internal 類型 button、只露 Hi、取用只 level） ----
+import pytest  # noqa: E402
+
+
+def _internal_editor():
+    pytest.importorskip("customtkinter")
+    from gui.app import PowerSeqGUI
+    try:
+        app = PowerSeqGUI()
+    except Exception as e:
+        pytest.skip(f"CustomTkinter/display unavailable: {e}")
+    app.withdraw()
+    app._add_rail()
+    ed = app.collapsible_frames[-1].editor
+    ed.var_type.set("internal")
+    ed._on_type_toggle()
+    return app, ed
+
+
+def test_gui_internal_type_button_present():
+    app, ed = _internal_editor()
+    try:
+        assert "Internal" in ed._type_seg.cget("values")
+    finally:
+        app.destroy()
+
+
+def test_gui_internal_shows_only_hi_hides_timing_deb():
+    app, ed = _internal_editor()
+    try:
+        assert not ed.pseq_timing_wrap.winfo_ismapped()  # 無 cell/Timing
+        assert not ed.deb_wrap.winfo_ismapped()          # 無 debounce
+        ec = ed._cond_editor
+        assert set(ec["sections"].keys()) == {"hi"}       # 只露 Hi
+    finally:
+        app.destroy()
+
+
+def test_clear_lo_force_keeps_hi():
+    # internal 套用時用的 model-level 清理：保留 Hi，抹除所有 Lo/Force 欄位。
+    rail = PowerRail(
+        "R", seq_type="output",
+        depends_on_hi_groups=[["A"]],
+        depends_on_lo_groups=[["B"]],
+        depends_on_force_groups=[["C"]],
+    )
+    rail.cond.clear_lo_force()
+    assert rail.get_hi_groups() == [["A"]]
+    assert rail.get_lo_groups() == []
+    assert rail.get_force_groups() == []

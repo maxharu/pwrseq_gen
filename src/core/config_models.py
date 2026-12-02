@@ -133,6 +133,12 @@ class ConditionConfig:
     # 空 → 不切片，序列化不輸出 slices 鍵（舊檔 byte 不變）。每組見 SliceGroup。
     slices: list["SliceGroup"] = field(default_factory=list)
 
+    def clear_lo_force(self) -> None:
+        """清掉所有 Lo / Force 條件欄位（internal 只有 Hi）。各欄還原為對應型別的空值。"""
+        for f in fields(self):
+            if "_lo" in f.name or "_force" in f.name:
+                setattr(self, f.name, f.default_factory())
+
     def get_hi_groups(self) -> list[list[str]]:
         """取得 Hi 依賴分組，無 groups 時回傳單一 group"""
         if self.depends_on_hi_groups:
