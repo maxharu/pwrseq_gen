@@ -269,6 +269,33 @@ def test_gui_internal_get_rails_does_not_crash(ctk_root):
         ed.destroy()
 
 
+def test_gui_internal_dim_uses_slice_editor(ctk_root):
+    # internal 與 output 一樣：有維度時條件頁走 slice 群組編輯（§4）。
+    from core.config_models import Parameter
+    from gui.widgets import RailEditorFrame
+    param = Parameter("NUM_CPU", 2)
+    ed = RailEditorFrame(
+        ctk_root,
+        rails=[PowerRail("W", seq_type="output")],
+        get_all_rails=lambda: [PowerRail("IN_A", seq_type="input")],
+        get_pulses=lambda: [],
+        get_parameters=lambda: [param],
+        get_dimensions=lambda: ["NUM_CPU"],
+    )
+    try:
+        ed.var_type.set("internal")
+        ed._on_type_toggle()
+        ed.var_dim_count.set("1")
+        ed._render_dim_bits()
+        ed._dim_menus[0].set("NUM_CPU")
+        ed._sync_bit_selector()
+        assert ed._is_dim_slice_node()                 # 走 slice 而非 per-bit
+        rails = ed.get_rails()
+        assert rails and all(r.seq_type == "internal" for r in rails)
+    finally:
+        ed.destroy()
+
+
 def test_gui_internal_shows_only_hi_hides_timing_deb(ctk_root):
     ed = _internal_editor(ctk_root)
     try:
@@ -292,6 +319,36 @@ def test_clear_lo_force_keeps_hi():
     assert rail.get_hi_groups() == [["A"]]
     assert rail.get_lo_groups() == []
     assert rail.get_force_groups() == []
+
+
+# ---- slice internal 端到端（validator + Verilog 分支） ----
+def test_sliced_internal_validates_and_emits_branches():
+    from codegen.verilog_generator import generate_verilog
+    from core.config_models import ConditionConfig, Parameter, SliceGroup
+    # row0 用 iB（slice 群組），其餘 row（else 扁平）用 iA。
+    head = PowerRail(
+        "W[0]", seq_type="internal",
+        depends_on_hi_groups=[["iA"]],
+        group_base="W", bit_index=0, width_expr="NUM_CPU", dim_params=["NUM_CPU"],
+    )
+    head.cond.slices = [SliceGroup(
+        rows=[0], axis="row",
+        cond=ConditionConfig(depends_on_hi_groups=[["iB"]]))]
+    cfg = PowerSeqConfig(
+        parameters=[Parameter("NUM_CPU", 2)], dimensions=["NUM_CPU"],
+        rails=[
+            PowerRail("iA", seq_type="input"),
+            PowerRail("iB", seq_type="input"),
+            head,
+            PowerRail("W[1]", seq_type="internal", group_base="W", bit_index=1,
+                      width_expr="NUM_CPU", dim_params=["NUM_CPU"]),
+        ],
+    )
+    ok, errs = validate(cfg)
+    assert ok, errs
+    v = generate_verilog(cfg)
+    assert "gv_row==0" in v          # slice 分支述詞
+    assert "iB" in v and "iA" in v   # 群組與 else 條件都在
 
 
 # ---- 增量 7：守門（C codegen 與 Excel 匯入遇 internal → NotImplementedError） ----

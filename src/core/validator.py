@@ -193,7 +193,8 @@ def check_internal_signals(config: PowerSeqConfig) -> list[str]:
     """internal 的 hi-only 限制：必須有 Hi 條件、不得帶 Lo/Force 條件。
 
     向量 internal 的 Hi 由 head（bit 0）承載，其餘元素條件為空是正常的，故空-Hi 只查
-    head／純量；Lo/Force 非空才報（只有 head 可能帶，報 group_base）。
+    head／純量；Lo/Force 非空才報（只有 head 可能帶，報 group_base）。slice 節點的 Hi 可
+    全落在 slice 群組（else 扁平為空），故有 slices 時視為已有 Hi。
     """
     errors: list[str] = []
     for rail in config.rails:
@@ -201,7 +202,8 @@ def check_internal_signals(config: PowerSeqConfig) -> list[str]:
             continue
         name = rail.group_base or rail.name
         is_head = rail.group_base is None or rail.bit_index == 0
-        if is_head and not rail.get_hi_groups():
+        has_hi = bool(rail.get_hi_groups()) or bool(getattr(rail, "slices", None))
+        if is_head and not has_hi:
             errors.append(f"internal '{name}' has no Hi condition (internal needs a value)")
         if rail.get_lo_groups() or rail.get_force_groups():
             errors.append(f"internal '{name}' must not have a Lo/Force condition")

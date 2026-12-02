@@ -1676,8 +1676,9 @@ class RailEditorFrame(ctk.CTkFrame):
 
     # ---- slice（維度 output 向量，V1 row 軸）----
     def _is_dim_slice_node(self) -> bool:
-        """輸出且至少 1 維 → 條件頁走 slice 群組編輯（取代 per-bit）。"""
-        return self.var_type.get() == "output" and len(self._selected_dim_params()) >= 1
+        """output／internal 且至少 1 維 → 條件頁走 slice 群組編輯（取代 per-bit）。"""
+        return (self.var_type.get() in ("output", "internal")
+                and len(self._selected_dim_params()) >= 1)
 
     def _rep_axis_count(self) -> int:
         """目前切片軸的最大值畫布：row 取 dim_params[0]、col 取 dim_params[1]（§4.1／§4.2）。"""
@@ -1867,10 +1868,11 @@ class RailEditorFrame(ctk.CTkFrame):
         dims = self._selected_dim_params()
         width_expr = self._width_expr()
         n = self._parse_width()
+        seq_type = self.var_type.get()
         out: list[PowerRail] = []
         for i in range(n):
-            rail = PowerRail(name=f"{base}[{i}]", seq_type="output")
-            self._apply_physical(rail, "output")
+            rail = PowerRail(name=f"{base}[{i}]", seq_type=seq_type)
+            self._apply_physical(rail, seq_type)
             out.append(rail)
         else_rail = self._slice_rails.get(0)
         if else_rail is not None:
