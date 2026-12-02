@@ -5,6 +5,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from core.config_models import PowerRail, PowerSeqConfig, _normalize_seq_type
@@ -229,9 +231,6 @@ def test_drawio_internal_consumer_label_is_purple():
 
 
 # ---- 增量 6：GUI（internal 類型 button、只露 Hi、取用只 level） ----
-import pytest  # noqa: E402
-
-
 def _internal_editor():
     pytest.importorskip("customtkinter")
     from gui.app import PowerSeqGUI
