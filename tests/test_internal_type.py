@@ -230,6 +230,24 @@ def test_drawio_internal_consumer_label_is_purple():
     assert len(purple_w) >= 2
 
 
+def test_drawio_reduce_ref_internal_is_cond():
+    """`&internal[hi:lo]` 歸約引用，type（顏色）要跟 output hi/lo cond 一樣（紫色）。"""
+    from drawio.drawio_cell_export import _DrawioCond, _ReduceRef
+
+    internal = PowerRail("W[0]", seq_type="internal")
+    internal.group_base = "W"
+    internal.dim_params = ["N"]
+    out = PowerRail("B[0]", seq_type="output")
+    out.group_base = "B"
+    out.dim_params = ["N"]
+    v = _DrawioCond(valid=set(), name_to_rail={"W[0]": internal, "B[0]": out}, params={})
+
+    # internal 歸約 → cond 紫色
+    assert v.reduce_ref(_ReduceRef("W", None, 0, 3, "and")).is_cond is True
+    # output level 歸約維持非 cond（與單一 level 引用一致）
+    assert v.reduce_ref(_ReduceRef("B", None, 0, 3, "and")).is_cond is False
+
+
 # ---- 增量 6：GUI（internal 類型 button、只露 Hi、取用只 level） ----
 def _internal_editor(ctk_root):
     """直接建 RailEditorFrame（避開 PowerSeqGUI 的 preview after-callback flakiness）。"""

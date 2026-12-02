@@ -319,7 +319,12 @@ class _DrawioCond(CondVisitor):
         sym = "|" if node.op == "or" else "&"
         idx = (f"[{node.hi}:{node.lo}]" if node.row is None
                else f"[{node.row}][{node.hi}:{node.lo}]")
-        return _Term(f"{sym}{node.base}{idx}")
+        # 引用 internal 以 cond 紫色呈現（與 xxx_hi/lo 同一套樣式）。
+        is_cond = any(
+            r.seq_type == "internal" and (r.group_base == node.base or r.name == node.base)
+            for r in self.name_to_rail.values()
+        )
+        return _Term(f"{sym}{node.base}{idx}", is_cond=is_cond)
 
     def take_ref(self, node):
         raise NotImplementedError(
