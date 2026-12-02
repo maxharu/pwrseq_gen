@@ -6,6 +6,26 @@ import pytest
 from core.snapshot_history import SnapshotHistory
 
 
+class TestExtractRailName:
+    """ValidationPanel 從錯誤字串抓 rail 名做點擊跳轉；名字可在字串任意位置。"""
+
+    def _extract(self, err):
+        pytest.importorskip("customtkinter")
+        from gui.panels import ValidationPanel
+        return ValidationPanel._extract_rail_name(err)
+
+    def test_leading_quote(self):
+        assert self._extract("'A' depends on non-existent rail: 'B'") == "A"
+
+    def test_circular_message_mid_string(self):
+        # 回歸：循環訊息不以引號開頭，仍要能抓到第一個 rail 名
+        msg = "Circular dependency: 'A'(Hi) \u2192 'B'(Hi) \u2192 'A'(Hi)"
+        assert self._extract(msg) == "A"
+
+    def test_no_quote_returns_none(self):
+        assert self._extract("Rail with empty name exists") is None
+
+
 class TestWriteConfigFile:
     def test_json_write_roundtrip(self, tmp_path):
         import json
