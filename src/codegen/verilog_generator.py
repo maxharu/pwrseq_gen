@@ -156,6 +156,14 @@ class _VerilogCond(CondVisitor):
 
     def __init__(self, name_to_rail: dict[str, PowerRail]):
         self.name_to_rail = name_to_rail
+        # base 名 → 該群組的 head rail（bit 0），供 take_ref 判斷被引用向量的型別取正確 bus 名。
+        self.head_by_base: dict[str, PowerRail] = {}
+        for r in name_to_rail.values():
+            if r.group_base is None:
+                continue
+            cur = self.head_by_base.get(r.group_base)
+            if cur is None or r.bit_index < cur.bit_index:
+                self.head_by_base[r.group_base] = r
 
     def const(self, value: int) -> str:
         return "1'b1" if value else "1'b0"
@@ -192,11 +200,23 @@ class _VerilogCond(CondVisitor):
         return " | ".join(groups)
 
     def take_ref(self, node) -> str:
-        base = internal_sig(node.base)
-        bus = base if node.use == "level" else f"{base}_{node.use}"
+        if node.use != "level":
+            bus = f"{internal_sig(node.base)}_{node.use}"
+        else:
+            bus = self._level_bus(node.base)
         return take_expr(bus, node.ref_ndim, node.row, node.col,
                          col_size=node.col_size, row_size=node.row_size,
                          gv_row=GV_ROW, gv_col=GV_COL)
+
+    def _level_bus(self, base: str) -> str:
+        """準位引用的 bus 名（比照 level()）：input 用輸入埠 iXXX（有 Debounce 用 xxx_deb），
+        output / internal 用小寫內部線 xxx。"""
+        dep = self.head_by_base.get(base)
+        if dep is not None and dep.seq_type == "input":
+            if getattr(dep, "deb_enable", False):
+                return f"{internal_sig(base)}_deb"
+            return _port_name(base, "i")
+        return internal_sig(base)
 
 
 def _sep() -> str:

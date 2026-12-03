@@ -8,6 +8,7 @@ import re
 
 from core.config_models import PowerSeqConfig, eval_width
 from core.naming import safe_name
+from core.take_expr import ALL, SAME, SPECIFIC, take_from_dict
 
 _PARAM_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -235,33 +236,101 @@ def _build_dependency_graph(config: PowerSeqConfig) -> dict[str, list[str]]:
     const_deps = {"__HIGH__", "__LOW__"}
     cols = ("hi", "lo", "force")
     rail_by_name = {r.name: r for r in config.rails}
-    groups_getter = {
-        "hi": lambda r: r.get_hi_groups(),
-        "lo": lambda r: r.get_lo_groups(),
-        "force": lambda r: r.get_force_groups(),
-    }
-    use_getter = {
-        "hi": lambda r: r.get_hi_use,
-        "lo": lambda r: r.get_lo_use,
-        "force": lambda r: r.get_force_use,
-    }
     graph: dict[str, list[str]] = {}
     for r in config.rails:
         for col in cols:
             src = _dep_node(r.name, col)
             graph.setdefault(src, [])
-            get_use = use_getter[col](r)
-            for gi, group in enumerate(groups_getter[col](r)):
-                for ii, dep in enumerate(group):
-                    if dep in const_deps:
-                        continue
-                    target = rail_by_name.get(dep)
-                    if target is None or target.seq_type == "input":
-                        continue  # input / 不存在：葉節點，無出邊
-                    use = get_use(gi, ii, dep)
-                    tcol = use if use in cols else col  # "self" → 引用端欄位
-                    graph[src].append(_dep_node(dep, tcol))
+            # else（扁平條件）＋每個 slice 分支都要進圖，否則 slice 分支內的自環／跨 base 環抓不到。
+            for cond_src, sg in _cond_branches(r):
+                get_groups = getattr(cond_src, f"get_{col}_groups")
+                get_use = getattr(cond_src, f"get_{col}_use")
+                get_take = getattr(cond_src, f"get_{col}_take")
+                for gi, group in enumerate(get_groups()):
+                    for ii, dep in enumerate(group):
+                        if dep in const_deps:
+                            continue
+                        target = rail_by_name.get(dep)
+                        if target is None or target.seq_type == "input":
+                            continue  # input / 不存在：葉節點，無出邊
+                        use = get_use(gi, ii, dep)
+                        tcol = use if use in cols else col  # "self" → 引用端欄位
+                        tnode = _dep_node(dep, tcol)
+                        # 維度向量引用自己：take 解析後若不是「本分支管轄的同一個元素」，就是
+                        # 前向引用（被 slice 覆蓋的絕對列、跨列 offset、他分支管轄）→ 不連這條自邊。
+                        if (tnode == src and r.group_base
+                                and target.group_base == r.group_base
+                                and getattr(r, "dim_params", None)
+                                and not _dim_self_ref_is_loop(r, get_take(gi, ii), sg)):
+                            continue
+                        graph[src].append(tnode)
     return graph
+
+
+def _cond_branches(rail):
+    """回傳 [(cond_source, slice_group), ...]：else（扁平條件，slice_group=None）＋每個 slice 分支。
+
+    cond_source 需提供 get_<col>_groups/use/take（PowerRail 與 ConditionConfig 皆有）。"""
+    branches = [(rail, None)]
+    for sg in getattr(rail.cond, "slices", None) or []:
+        branches.append((sg.cond, sg))
+    return branches
+
+
+def _slice_covered_axis(rail, axis: str) -> set[int]:
+    """rail 在某軸（row/col）被 slice 明確覆蓋的索引集合（slice 條件存於 rail.cond.slices）。"""
+    covered: set[int] = set()
+    for sg in getattr(rail.cond, "slices", None) or []:
+        if getattr(sg, "axis", "row") == axis:
+            covered.update(int(x) for x in sg.rows)
+    return covered
+
+
+def _axis_self_possible(take, governed) -> bool:
+    """該軸 take 能否把「本分支管轄的某個元素」映射回它自己（同座標）。
+
+    governed：None＝該軸不設限（整軸）；set[int]＝僅這些索引；("not", set)＝除這些外整軸。
+    同列（SAME／`gv_row`／`gv_col`）與 ALL 歸約一律可能；絕對常數 k 需 k 落在 governed；
+    offset（`gv_row-1` 等）映到不同列 → 不可能。"""
+    if take is None:
+        return True
+    if take.kind in (SAME, ALL):
+        return True
+    if take.kind == SPECIFIC:
+        idx = (take.index or "").strip()
+        if idx in ("gv_row", "gv_col"):
+            return True
+        try:
+            k = int(idx)
+        except (TypeError, ValueError):
+            return False  # 含 genvar 的 offset 算式：不同元素
+        if governed is None:
+            return True
+        if isinstance(governed, tuple):  # ("not", covered)
+            return k not in governed[1]
+        return k in governed
+    return True
+
+
+def _dim_self_ref_is_loop(rail, take: dict | None, slice_group=None) -> bool:
+    """維度向量對自己 base 的引用，在「本分支」內是否構成同元素組合自環。
+
+    slice_group=None 即 else 分支：各軸管轄 = 整軸扣掉被 slice 覆蓋的索引（("not", covered)）。
+    slice_group 非 None：該 slice 軸管轄 = 它的 rows，另一軸不設限。兩軸都「可映回自己」才算自環。"""
+    if not take:
+        return True  # 無 take 幾何：保守當同元素，維持舊行為
+    row = take_from_dict(take.get("row"))
+    col = take_from_dict(take.get("col"))
+    if slice_group is None:
+        gov_row = ("not", _slice_covered_axis(rail, "row"))
+        gov_col = ("not", _slice_covered_axis(rail, "col"))
+    else:
+        g = {int(x) for x in slice_group.rows}
+        if getattr(slice_group, "axis", "row") == "col":
+            gov_row, gov_col = None, g
+        else:
+            gov_row, gov_col = g, None
+    return _axis_self_possible(row, gov_row) and _axis_self_possible(col, gov_col)
 
 
 def _dep_node(name: str, col: str) -> str:

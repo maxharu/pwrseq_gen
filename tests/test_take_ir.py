@@ -182,6 +182,41 @@ class TestVerilogTakeLeaf:
         assert item.accept(_VerilogCond(n2r)) == "|sig4_hi[gv_row*NUM_CPU_MEM +: NUM_CPU_MEM]"
 
 
+def _input_vec_ref():
+    """SIG2(1D output) 以 take 同列引用 input 維度向量 INP(1D)。回 (sig2_head, name_to_rail)。
+
+    被引用的是 input → 條件應讀輸入埠 iINP，而非小寫內部線 inp（後者未宣告）。"""
+    inp = PowerRail("INP[0]", "input", group_base="INP", bit_index=0,
+                    width_expr="NUM_CPU", dim_params=["NUM_CPU"], deb_enable=False)
+    sig2 = PowerRail(
+        "SIG2[0]", "output", group_base="SIG2", bit_index=0,
+        width_expr="NUM_CPU", dim_params=["NUM_CPU"],
+        depends_on_hi=["INP[0]"], depends_on_hi_groups=[["INP[0]"]],
+        depends_on_hi_use_groups=[["self"]],
+        depends_on_hi_take_groups=[[{"row": {"kind": "same"}}]],
+    )
+    return sig2, {"INP[0]": inp, "SIG2[0]": sig2}
+
+
+class TestVerilogTakeInputBus:
+    """被引用的維度向量是 input 時，take 的 bus 名要用輸入埠名 iXXX（不是小寫內部線）。"""
+
+    def test_input_vector_take_uses_port_name(self):
+        from codegen.verilog_generator import _VerilogCond
+        sig2, n2r = _input_vec_ref()
+        item = resolve_condition(sig2, "hi", n2r).groups[0].items[0]
+        assert isinstance(item, TakeRef)
+        assert item.use == "level"  # input → 退化為讀準位
+        assert item.accept(_VerilogCond(n2r)) == "iINP[gv_row]"
+
+    def test_debounced_input_vector_take_uses_deb_wire(self):
+        from codegen.verilog_generator import _VerilogCond
+        sig2, n2r = _input_vec_ref()
+        n2r["INP[0]"].deb_enable = True  # 有 Debounce → 讀 xxx_deb 線（與 level() 一致）
+        item = resolve_condition(sig2, "hi", n2r).groups[0].items[0]
+        assert item.accept(_VerilogCond(n2r)) == "inp_deb[gv_row]"
+
+
 class TestPlaceholderBackendsRaise:
     def test_c_backend_placeholder_raises(self):
         from codegen.c_generator import _CCond

@@ -4,7 +4,13 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from core.config_models import Parameter, PowerRail, PowerSeqConfig
+from core.config_models import (
+    ConditionConfig,
+    Parameter,
+    PowerRail,
+    PowerSeqConfig,
+    SliceGroup,
+)
 from core.validator import (
     check_circular_dependency,
     check_duplicate_names,
@@ -179,6 +185,89 @@ class TestCircularDependencyMessage:
         ])
         _, errs = validate(cfg)
         assert "Circular dependency detected in depends_on" not in errs
+
+
+def _dim_self_ref_config(self_index, slice_rows):
+    """維度向量 CPU[NUM_CPU]：else 分支以 take index=self_index 引用自己 CPU[0]；
+    slice_rows 非 None 時加一個 row 軸 slice（無自引用）覆蓋這些 row。"""
+    cond = ConditionConfig(
+        depends_on_hi=["CPU[0]"],
+        depends_on_hi_groups=[["CPU[0]"]],
+        depends_on_hi_inv_groups=[[False]],
+        depends_on_hi_use_groups=[["self"]],
+        depends_on_hi_take_groups=[[{"row": {"kind": "specific", "index": self_index}}]],
+    )
+    if slice_rows is not None:
+        cond.slices = [SliceGroup(
+            rows=list(slice_rows), axis="row",
+            cond=ConditionConfig(depends_on_hi=["__HIGH__"], depends_on_hi_groups=[["__HIGH__"]]),
+        )]
+    head = PowerRail("CPU[0]", "output", group_base="CPU", bit_index=0,
+                     width_expr="NUM_CPU", dim_params=["NUM_CPU"])
+    head.cond = cond
+    return PowerSeqConfig(
+        parameters=[Parameter("NUM_CPU", 4)], dimensions=["NUM_CPU"], rails=[head],
+    )
+
+
+def _dim_slice_self_ref_config(slice_rows, slice_self_index):
+    """維度向量 CPU[NUM_CPU]：一個 row 軸 slice（覆蓋 slice_rows）的條件以 take index=slice_self_index
+    引用自己 CPU[0]；else 分支只引用 __HIGH__（無自引用）。用來測 slice 分支內的自環。"""
+    slice_cond = ConditionConfig(
+        depends_on_hi=["CPU[0]"],
+        depends_on_hi_groups=[["CPU[0]"]],
+        depends_on_hi_inv_groups=[[False]],
+        depends_on_hi_use_groups=[["self"]],
+        depends_on_hi_take_groups=[[{"row": {"kind": "specific", "index": slice_self_index}}]],
+    )
+    cond = ConditionConfig(depends_on_hi=["__HIGH__"], depends_on_hi_groups=[["__HIGH__"]])
+    cond.slices = [SliceGroup(rows=list(slice_rows), axis="row", cond=slice_cond)]
+    head = PowerRail("CPU[0]", "output", group_base="CPU", bit_index=0,
+                     width_expr="NUM_CPU", dim_params=["NUM_CPU"])
+    head.cond = cond
+    return PowerSeqConfig(
+        parameters=[Parameter("NUM_CPU", 4)], dimensions=["NUM_CPU"], rails=[head],
+    )
+
+
+class TestDimVectorSelfReference:
+    """維度向量 else 分支引用自己時，環檢查要認 slice／take 索引，否則把前向引用誤判成自環。"""
+
+    def test_slice_overridden_specific_self_ref_not_cycle(self):
+        # else 引用絕對 CPU[0]，但 row 0 由 slice 覆蓋（CPU[0] 走 slice、不引用自己）→ 前向、非自環
+        cfg = _dim_self_ref_config(self_index="0", slice_rows=[0])
+        assert check_circular_dependency(cfg) is False
+        assert find_circular_dependencies(cfg) == []
+
+    def test_same_row_self_ref_is_cycle(self):
+        # else 引用同列 CPU[gv_row] → B[i] 依賴 B[i] → 真組合自環，仍要抓到
+        cfg = _dim_self_ref_config(self_index="gv_row", slice_rows=[0])
+        assert check_circular_dependency(cfg) is True
+
+    def test_specific_uncovered_self_ref_is_cycle(self):
+        # else 引用絕對 CPU[1]，但沒有 slice 覆蓋 row 1 → else 管轄 row 1 → B[1] 自環，仍要抓到
+        cfg = _dim_self_ref_config(self_index="1", slice_rows=[0])
+        assert check_circular_dependency(cfg) is True
+
+    def test_else_offset_self_ref_not_cycle(self):
+        # else 引用 CPU[gv_row-1]（前一列）→ B[i] 依賴 B[i-1]，是前向鏈、非同元素自環
+        cfg = _dim_self_ref_config(self_index="gv_row-1", slice_rows=None)
+        assert check_circular_dependency(cfg) is False
+
+    def test_slice_branch_same_row_self_ref_is_cycle(self):
+        # slice（rows=[1]）分支引用同列 CPU[gv_row] → B[1] 依賴 B[1] → slice 分支內的自環也要抓到
+        cfg = _dim_slice_self_ref_config(slice_rows=[1], slice_self_index="gv_row")
+        assert check_circular_dependency(cfg) is True
+
+    def test_slice_branch_specific_self_ref_in_governed_is_cycle(self):
+        # slice（rows=[2]）分支引用絕對 CPU[2]，2 ∈ 本 slice 管轄 → B[2] 自環，要抓到
+        cfg = _dim_slice_self_ref_config(slice_rows=[2], slice_self_index="2")
+        assert check_circular_dependency(cfg) is True
+
+    def test_slice_branch_specific_self_ref_outside_governed_not_cycle(self):
+        # slice（rows=[2]）分支引用絕對 CPU[0]，0 ∉ 本 slice 管轄（row 0 走 else、無自引用）→ 前向、非自環
+        cfg = _dim_slice_self_ref_config(slice_rows=[2], slice_self_index="0")
+        assert check_circular_dependency(cfg) is False
 
 
 class TestValidate:
