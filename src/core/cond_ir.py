@@ -177,13 +177,18 @@ def assert_backend_no_slices(rails, backend: str) -> None:
 
 
 def assert_backend_no_internal(rails, backend: str) -> None:
-    """internal 組合訊號目前只有 Verilog/Sim/Draw.io 支援；C 等後端遇到就明確拋出。
+    """組合訊號（internal 與 no-cell output）目前只有 Verilog/Sim/Draw.io 支援；C 等後端
+    遇到就明確拋出。
 
-    不擋是會把 internal 當成一般依賴默默跳過或誤產生，所以寧可 NotImplementedError。"""
+    不擋是會把組合訊號當成一般依賴默默跳過或誤產生，所以寧可 NotImplementedError。"""
     for r in rails:
-        if getattr(r, "seq_type", None) == "internal":
+        is_internal = getattr(r, "seq_type", None) == "internal"
+        is_no_cell_output = (getattr(r, "seq_type", None) == "output"
+                             and not getattr(r, "cell_enable", True))
+        if is_internal or is_no_cell_output:
+            kind = "internal" if is_internal else "no-cell output"
             raise NotImplementedError(
-                f"{backend} 尚未支援 internal 組合訊號（節點 {r.group_base or r.name}）。"
+                f"{backend} 尚未支援 {kind} 組合訊號（節點 {r.group_base or r.name}）。"
             )
 
 
@@ -233,8 +238,8 @@ def resolve_dep(dep: str, use: str, name_to_rail: dict, take: dict | None = None
     dep_rail = name_to_rail.get(dep)
     if take and dep_rail is not None and getattr(dep_rail, "dim_params", None):
         return _take_ref(dep_rail, use, take)
-    # use=hi/lo/force 只對有 PSEQCELL 的 output 有意義；其餘一律退化為讀準位
-    if dep_rail is not None and dep_rail.seq_type == "output" and use in CONDITION_KINDS:
+    # use=hi/lo/force 只對有 PSEQCELL 的 output 有意義；no-cell output/internal/input 退化為讀準位
+    if dep_rail is not None and dep_rail.has_pseqcell and use in CONDITION_KINDS:
         return Cond(dep, use)
     return Level(dep)
 
@@ -243,7 +248,7 @@ def _take_ref(dep_rail, use: str, take: dict) -> "TakeRef":
     """由被引用 rail 的 dim_params 推幾何，組成 TakeRef（幾何不入存）。"""
     dims = list(dep_rail.dim_params)
     ndim = len(dims)
-    resolved_use = (use if dep_rail.seq_type == "output" and use in CONDITION_KINDS
+    resolved_use = (use if dep_rail.has_pseqcell and use in CONDITION_KINDS
                     else "level")
     return TakeRef(
         base=dep_rail.group_base,

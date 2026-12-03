@@ -991,7 +991,7 @@ class PowerSeqGUI(ctk.CTk):
     def _exportable_rail_names(self, cfg: PowerSeqConfig) -> frozenset[str]:
         return frozenset(
             r.name for r in cfg.rails
-            if r.seq_type == "input" or r.has_pseqcell
+            if r.seq_type in ("input", "output")
         )
 
     def _schemdraw_edge_label(self, edge_kinds: frozenset[str]) -> str:

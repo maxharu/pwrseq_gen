@@ -234,7 +234,8 @@ def _build_export_lanes(
             )
             signals.append(lane)
             lanes_by_port[_port_name(r.name, "i")] = lane
-        elif r.has_pseqcell:
+        elif r.seq_type == "output":
+            # celled 與 no-cell output 都是 oXXX 埠 lane（值序列皆在 output_values）
             sig = internal_sig(r.name)
             lane = _lane_dict(
                 _display_name(r, "o", params),
@@ -265,7 +266,7 @@ def _collect_condition_edge_pending(
     params = config.parameters
 
     for rail in config.rails:
-        if not rail.has_pseqcell:
+        if rail.seq_type != "output":
             continue
         sig = internal_sig(rail.name)
         out_lane = lanes_by_port.get(_port_for_rail(rail))

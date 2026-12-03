@@ -18,6 +18,18 @@ class TestPowerRail:
         r = PowerRail(name="X", seq_type="input")
         assert r.has_pseqcell is False
 
+    def test_cell_enable_default_true(self):
+        r = PowerRail(name="X", seq_type="output")
+        assert r.cell_enable is True
+
+    def test_has_pseqcell_output_no_cell(self):
+        r = PowerRail(name="X", seq_type="output", cell_enable=False)
+        assert r.has_pseqcell is False
+
+    def test_cell_enable_ignored_for_input(self):
+        r = PowerRail(name="X", seq_type="input", cell_enable=False)
+        assert r.has_pseqcell is False
+
     def test_get_hi_groups_from_depends_on_hi(self):
         r = PowerRail(name="X", depends_on_hi=["A", "B"])
         assert r.get_hi_groups() == [["A", "B"]]
@@ -121,6 +133,39 @@ class TestPowerSeqConfig:
         assert "depends_on_hi" not in outp
         assert outp["depends_on_hi_groups"] == [["IN"]]
         assert outp["depends_on_hi_inv_groups"] == [[True]]
+
+    def test_no_cell_output_roundtrip(self):
+        cfg = PowerSeqConfig.from_dict(
+            {
+                "rails": [
+                    {"name": "IN", "seq_type": "Input"},
+                    {
+                        "name": "OUT",
+                        "seq_type": "Output",
+                        "cell_enable": False,
+                        "depends_on_hi": ["IN"],
+                    },
+                ]
+            }
+        )
+        out = cfg.rails[1]
+        assert out.has_pseqcell is False
+        d = cfg.to_dict()
+        outp = d["rails"][1]
+        assert outp["cell_enable"] is False
+        # no-cell output 無 cell 物理欄位（比照 internal）
+        assert "cycle_hi" not in outp
+        assert "init" not in outp
+        cfg2 = PowerSeqConfig.from_dict(d)
+        assert cfg2.rails[1].has_pseqcell is False
+
+    def test_celled_output_omits_cell_enable(self):
+        # 預設有 cell 的 output 不應序列化出 cell_enable（既有 golden byte 不變）
+        cfg = PowerSeqConfig.from_dict(
+            {"rails": [{"name": "OUT", "seq_type": "Output", "depends_on_hi": ["__HIGH__"]}]}
+        )
+        outp = cfg.to_dict()["rails"][0]
+        assert "cell_enable" not in outp
 
     def test_from_dict_pulses(self):
         d = {"pulses": ["iPulse_1us", "iPulse_1ms"], "rails": []}

@@ -341,6 +341,7 @@ class PowerRail:
     pulse_lo: str = DEFAULT_PULSE  # Lo 週期使用的 pulse
     pulse_force: str = DEFAULT_PULSE  # Force 使用的 pulse
     deb_enable: bool = True  # input 專用：是否啟用 Debounce
+    cell_enable: bool = True  # output 專用：是否有 PSEQCELL（False=純組合 output，只有 Hi）
     deb_init: int = 0  # DEB INIT
     deb_cycle_hi: int = 2  # DEB CYCLE_HI
     deb_cycle_lo: int = 2  # DEB CYCLE_LO
@@ -413,8 +414,9 @@ class PowerRail:
 
     @property
     def has_pseqcell(self) -> bool:
-        """是否有 PSEQCELL（只有 output；internal 為組合 wire、input 為腳位，皆無 cell）"""
-        return self.seq_type == "output"
+        """是否有 PSEQCELL（只有啟用 cell 的 output；no-cell output 為純組合、internal 為組合
+        wire、input 為腳位，皆無 cell）"""
+        return self.seq_type == "output" and self.cell_enable
 
     # --- 條件存取器委派：cond_ir / 後端以 getattr(rail, "get_<kind>_*") 取用，簽名需一致 ---
     def get_hi_groups(self) -> list[list[str]]:
@@ -749,6 +751,8 @@ def _rail_physical_dict(rail: PowerRail) -> dict:
         elif rail.deb_init:
             d["deb_init"] = rail.deb_init
         return d
+    if not rail.cell_enable:
+        return {"cell_enable": False}  # no-cell output：純組合，無 cell 物理欄位
     return {
         "cycle_hi": rail.cycle_hi,
         "cycle_lo": rail.cycle_lo,
@@ -907,6 +911,7 @@ def _build_rail_from_dict(name: str, seq_type: str, r: dict) -> PowerRail:
         pulse_lo=normalize_pulse_name(r.get("pulse_lo", DEFAULT_PULSE)),
         pulse_force=normalize_pulse_name(r.get("pulse_force", DEFAULT_PULSE)),
         deb_enable=r.get("deb_enable", False),
+        cell_enable=r.get("cell_enable", True),
         deb_init=r.get("deb_init", 0),
         deb_cycle_hi=r.get("deb_cycle_hi", 2),
         deb_cycle_lo=r.get("deb_cycle_lo", 2),

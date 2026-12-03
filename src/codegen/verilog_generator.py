@@ -366,9 +366,6 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
         r for r in node_order_rails
         if r.seq_type == "input" and getattr(r, "deb_enable", False) and _is_group_head(r)
     ]
-    internal_heads = [
-        r for r in node_order_rails if r.seq_type == "internal" and _is_group_head(r)
-    ]
 
     if output_filename:
         module_name, define_name = _filename_to_module_and_guard(output_filename)
@@ -461,8 +458,8 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
         if not _is_group_head(r):
             continue
         wp = _width_prefix(r)
-        if r.has_pseqcell or r.seq_type == "internal":
-            # output 的 cell Q 線、internal 的組合 wire 都是 `wire <sig>;`
+        if r.seq_type == "output" or r.seq_type == "internal":
+            # output 的 cell Q 線、no-cell output 與 internal 的組合 wire 都是 `wire <sig>;`
             lines.append(f"wire {wp}{_group_sig(r)};")
         elif r.seq_type == "input" and getattr(r, "deb_enable", False):
             lines.append(f"wire {wp}{_group_sig(r)}_deb;")
@@ -620,7 +617,16 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
             )
             lines.append(inst)
 
-    _emit_internal_signals(lines, internal_heads, seq_dim_row, seq_dim_col,
+    # 組合驅動的 assign：internal 與 no-cell output 共用同一條路（只有 Hi 值）。
+    # 依節點順序挑出兩者，保留左側列表順序。
+    combinational_heads = [
+        r for r in node_order_rails
+        if _is_group_head(r) and (
+            r.seq_type == "internal"
+            or (r.seq_type == "output" and not r.cell_enable)
+        )
+    ]
+    _emit_internal_signals(lines, combinational_heads, seq_dim_row, seq_dim_col,
                            renderer, name_to_rail, node_order_rails)
 
     lines.append("///// Always Block /////////////////////////////////////////////////////////////")

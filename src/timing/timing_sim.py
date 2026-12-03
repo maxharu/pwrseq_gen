@@ -332,10 +332,11 @@ class _SimCond(CondVisitor):
 
     def level(self, name: str) -> int:
         dep = self.name_to_rail.get(name)
-        if dep is not None and dep.seq_type == "output":
+        if dep is not None and dep.has_pseqcell:
             return self.out_val.get(internal_sig(name), 0)
-        if dep is not None and dep.seq_type == "internal":
-            return self.int_val.get(internal_sig(name), 0)  # 組合 wire 當拍值
+        if dep is not None and dep.seq_type in ("internal", "output"):
+            # internal 與 no-cell output 都是組合 wire，讀當拍組合值
+            return self.int_val.get(internal_sig(name), 0)
         return self.raw.get(name, 0)
 
     def cond(self, name: str, kind: str) -> int:
@@ -577,11 +578,14 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
     name_to_rail = {r.name: r for r in config.rails}
     inputs = [r for r in config.rails if r.seq_type == "input"]
     outputs = [r for r in config.rails if r.has_pseqcell]
-    internals = [r for r in config.rails if r.seq_type == "internal"]
+    no_cell_outputs = [
+        r for r in config.rails if r.seq_type == "output" and not r.has_pseqcell
+    ]
+    # internal 與 no-cell output 共享「組合 wire」求值路（只有 Hi、無 cell/pulse）。
+    combinational = [r for r in config.rails if r.seq_type == "internal"] + no_cell_outputs
     tree_of = _materialized_trees(config, outputs, name_to_rail)
-    # internal 組合值：每個元素一棵材質化的 Hi 樹（只有 Hi、無 cell/pulse）。
     params = config.parameters
-    tree_internal = {r.name: tree_for_rail(r, "hi", name_to_rail, params) for r in internals}
+    tree_internal = {r.name: tree_for_rail(r, "hi", name_to_rail, params) for r in combinational}
 
     pulse_active = [_pulses_active_at_step(t, pulses) for t in range(steps)]
 
@@ -615,6 +619,9 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
     out_force: dict[str, list[int]] = {s: [] for s in fsms}
     out_val: dict[str, list[int]] = {s: [] for s in fsms}
     out_state: dict[str, list[str]] = {s: [] for s in fsms}
+    # no-cell output 無 FSM，其組合值序列也收進 output_values（供 lanes 顯示 oXXX）。
+    for r in no_cell_outputs:
+        out_val[internal_sig(r.name)] = []
 
     out_val_prev: dict[str, int] = {
         internal_sig(r.name): 1 if r.init else 0 for r in outputs
@@ -650,14 +657,14 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
             cur_val[sig] = fsms[sig].apply_step()
 
         force_t: dict[str, int] = {}
-        # internal 組合 wire 的當拍值（每步從 0 收斂；純 internal 環已由 validator 擋）。
-        int_val: dict[str, int] = {internal_sig(r.name): 0 for r in internals}
+        # 組合 wire（internal + no-cell output）的當拍值（每步從 0 收斂；純組合環已由 validator 擋）。
+        int_val: dict[str, int] = {internal_sig(r.name): 0 for r in combinational}
         # 條件圖可能有環（例：PWRGD.lo → RESET，RESET.hi ← PLTRST ← PWRGD）。
-        # 迭代直到 hi/lo/force 與 internal 收斂（最多 outputs+internals+1）。
-        for _ in range(len(outputs) + len(internals) + 1):
+        # 迭代直到 hi/lo/force 與組合值收斂（最多 outputs+combinational+1）。
+        for _ in range(len(outputs) + len(combinational) + 1):
             changed = False
-            # 先算 internal（node 序；DAG 於迭代間傳播），讓 output 條件讀到當拍 internal 值。
-            for r in internals:
+            # 先算組合（node 序；DAG 於迭代間傳播），讓 output 條件讀到當拍組合值。
+            for r in combinational:
                 isig = internal_sig(r.name)
                 iv = tree_internal[r.name].accept(
                     _SimCond(name_to_rail, raw_t, hi_t, lo_t, force_t, cur_val, int_val))
@@ -681,6 +688,11 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
                 force_t[sig] = new_force
             if not changed:
                 break
+
+        # no-cell output：收斂後的組合值即當拍輸出（無 cell／無延遲）。
+        for rail in no_cell_outputs:
+            sig = internal_sig(rail.name)
+            out_val[sig].append(int_val.get(sig, 0))
 
         for rail in output_order:
             sig = internal_sig(rail.name)
