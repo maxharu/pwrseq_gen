@@ -645,6 +645,15 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   base 的 head rail 型別取 bus——input → 輸入埠 `iXXX`（`_port_name`，大小寫保留）、input+Debounce → `xxx_deb`、
   output/internal → 小寫內部線 `xxx`（`_level_bus` + `head_by_base` 對照）。
   `tests/test_take_ir.py::TestVerilogTakeInputBus`（2 支：無/有 Debounce）。
+- **No-cell output（純組合輸出埠，已完成）**：output 加 `cell_enable: bool = True` 旗標（與 input 的
+  `deb_enable` 對齊），`has_pseqcell = seq_type == "output" and cell_enable`——單一來源，其餘後端沿用既有
+  `has_pseqcell`。關閉 cell 後該 output 走 internal 的組合語意（hi-only、驗證比照 internal、被引用退化為
+  level），但**仍是模組 output 埠**：Verilog 產 `wire` + 組合 `assign` 再 `assign oXXX = <組合值>`（向量
+  generate-for）；Sim 逐拍組合求值並把值序列收進 `output_values`，WaveDrom／Schemdraw 都納入波形（放寬共用的
+  `_build_export_lanes`）、依賴箭頭放寬 `_collect_condition_edge_pending` 的 gate；Draw.io 走 gate-only block
+  但以 output 樣式（非紫色）呈現；C／Excel 比照 internal 拋 `NotImplementedError`（`assert_backend_no_internal`
+  一併擋）。GUI 在 Timing 區加 **Enable Cell** 開關，關閉→Hi-only 編輯器。`tests/test_no_cell_output.py`（16 支，
+  分層：模型→validator→cond_ir→Verilog→Sim→lanes→Draw.io→GUI→守門）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

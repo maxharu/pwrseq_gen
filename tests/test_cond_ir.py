@@ -55,6 +55,13 @@ def test_output_with_use_is_a_condition_signal(use):
     assert resolve_dep("OUT", use, RAILS) == Cond("OUT", use)
 
 
+@pytest.mark.parametrize("use", ["self", "hi", "lo", "force"])
+def test_no_cell_output_is_always_a_level(use):
+    """no-cell output 無 PSEQCELL，是純組合準位；use=hi/lo/force 要退化為讀準位。"""
+    rails = {"NC": PowerRail(name="NC", seq_type="output", cell_enable=False)}
+    assert resolve_dep("NC", use, rails) == Level("NC")
+
+
 # ---- 單項 inv ----------------------------------------------------------
 
 def test_inv_wraps_a_signal_in_not():

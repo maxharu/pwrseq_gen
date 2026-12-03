@@ -1323,7 +1323,15 @@ class RailEditorFrame(ctk.CTkFrame):
 
         # --- Timing (output only) ---
         self.pseq_timing_wrap, timing_body = self._make_section(parent, "Timing")
-        grid_t = ctk.CTkFrame(timing_body, fg_color="transparent")
+        self.var_cell_enable = ctk.BooleanVar(value=getattr(head, "cell_enable", True))
+        cell_enable_row = ctk.CTkFrame(timing_body, fg_color="transparent")
+        cell_enable_row.pack(fill="x", padx=S_SM, pady=(S_SM, 0))
+        ctk.CTkCheckBox(cell_enable_row, text="Enable Cell",
+                        variable=self.var_cell_enable, width=120,
+                        command=self._on_cell_toggle).pack(side="left")
+        self.pseq_cell_params = ctk.CTkFrame(timing_body, fg_color="transparent")
+        self.pseq_cell_params.pack(fill="x")
+        grid_t = ctk.CTkFrame(self.pseq_cell_params, fg_color="transparent")
         grid_t.pack(fill="x", padx=S_SM, pady=S_SM)
         for c in range(4):
             grid_t.grid_columnconfigure(c, weight=1 if c in (1, 3) else 0)
@@ -1546,8 +1554,8 @@ class RailEditorFrame(ctk.CTkFrame):
                 frame.pack(fill="x", padx=S_SM, pady=S_SM)
                 self._cond_editor = {"kind": "input", "wave": frame}
             else:
-                # internal 只有 Hi 條件；output 維持 Hi/Lo/Force 三分頁。
-                kinds = ("hi",) if self.var_type.get() == "internal" else ("hi", "lo", "force")
+                # internal 與 no-cell output 只有 Hi 條件；celled output 維持 Hi/Lo/Force。
+                kinds = ("hi",) if self._is_hi_only() else ("hi", "lo", "force")
                 self._cond_editor = self._mount_output_sections(
                     bit, self._on_cond_live_change, kinds=kinds)
         finally:
@@ -1790,7 +1798,7 @@ class RailEditorFrame(ctk.CTkFrame):
             gid, PowerRail(name=f"{self.base_name()}~g{gid}", seq_type="output"))
         self._suspend_broadcast = True
         try:
-            kinds = ("hi",) if self.var_type.get() == "internal" else ("hi", "lo", "force")
+            kinds = ("hi",) if self._is_hi_only() else ("hi", "lo", "force")
             self._cond_editor = self._mount_output_sections(
                 rail, self._on_slice_cond_change, kinds=kinds)
         finally:
@@ -1973,6 +1981,16 @@ class RailEditorFrame(ctk.CTkFrame):
             self.var_type.set(new_type)
         self._on_type_toggle()
 
+    def _is_hi_only(self) -> bool:
+        """條件只露 Hi：internal，或關閉 Enable Cell 的 no-cell output。"""
+        t = self.var_type.get()
+        if t == "internal":
+            return True
+        if t == "output":
+            var = getattr(self, "var_cell_enable", None)
+            return var is not None and not var.get()
+        return False
+
     def _on_type_toggle(self, initial: bool = False):
         seq_type = self.var_type.get()
         if seq_type == "input":
@@ -1986,6 +2004,7 @@ class RailEditorFrame(ctk.CTkFrame):
         else:
             self.deb_wrap.pack_forget()
             self.pseq_timing_wrap.pack(fill="x", pady=(0, S_SM))
+            self._on_cell_toggle(initial=initial)
         if not initial:
             # Type 改變 → 條件編輯器型態（Hi/Lo/Force ↔ Timing Hi/Lo）也要換
             self._slice_row.pack_forget()
@@ -2002,6 +2021,22 @@ class RailEditorFrame(ctk.CTkFrame):
             self.deb_params.pack(fill="x")
         else:
             self.deb_params.pack_forget()
+
+    def _on_cell_toggle(self, initial: bool = False):
+        # 關閉 Enable Cell：隱藏 cell 參數；條件編輯器切成 Hi-only（node 仍是 output 埠）。
+        if self.var_cell_enable.get():
+            self.pseq_cell_params.pack(fill="x")
+        else:
+            self.pseq_cell_params.pack_forget()
+        if not initial:
+            self._slice_row.pack_forget()
+            if self._is_dim_slice_node():
+                self._sync_slice_selector()
+            else:
+                self._slice_active = False
+                self._collect_active_bit()
+                self._destroy_cond_editor()
+                self._build_bit_editor(self._active_bit)
 
     # ---- physical (shared across bits) ----
     def _apply_physical(self, rail: PowerRail, seq_type: str) -> None:
@@ -2041,6 +2076,7 @@ class RailEditorFrame(ctk.CTkFrame):
             rail.cond.clear_lo_force()
             apply_input_wave_dict(rail, {})  # internal 無 input-wave
         else:
+            rail.cell_enable = self.var_cell_enable.get()
             rail.cycle_hi = _safe_int(self.entry_hi.get(), rail.cycle_hi)
             rail.cycle_lo = _safe_int(self.entry_lo.get(), rail.cycle_lo)
             rail.cycle_force = _safe_int(self.entry_cycle_force.get(), getattr(rail, "cycle_force", 2))
@@ -2055,6 +2091,9 @@ class RailEditorFrame(ctk.CTkFrame):
             rail.deb_cycle_lo = 2
             rail.deb_cycle_sync = 2
             rail.deb_pulse = DEFAULT_PULSE
+            if not rail.cell_enable:
+                # no-cell output：純組合，只保留 Hi（清掉 Lo/Force）。
+                rail.cond.clear_lo_force()
             apply_input_wave_dict(rail, {})  # output 無 input-wave，歸零
 
     # ---- collect ----

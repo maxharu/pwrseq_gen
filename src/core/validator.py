@@ -191,23 +191,27 @@ def check_slice_reachability(config: PowerSeqConfig) -> list[str]:
 
 
 def check_internal_signals(config: PowerSeqConfig) -> list[str]:
-    """internal 的 hi-only 限制：必須有 Hi 條件、不得帶 Lo/Force 條件。
+    """組合訊號（internal 與 no-cell output）的 hi-only 限制：必須有 Hi 條件、不得帶
+    Lo/Force 條件。
 
-    向量 internal 的 Hi 由 head（bit 0）承載，其餘元素條件為空是正常的，故空-Hi 只查
-    head／純量；Lo/Force 非空才報（只有 head 可能帶，報 group_base）。slice 節點的 Hi 可
-    全落在 slice 群組（else 扁平為空），故有 slices 時視為已有 Hi。
+    向量的 Hi 由 head（bit 0）承載，其餘元素條件為空是正常的，故空-Hi 只查 head／純量；
+    Lo/Force 非空才報（只有 head 可能帶，報 group_base）。slice 節點的 Hi 可全落在 slice
+    群組（else 扁平為空），故有 slices 時視為已有 Hi。
     """
     errors: list[str] = []
     for rail in config.rails:
-        if rail.seq_type != "internal":
+        is_internal = rail.seq_type == "internal"
+        is_no_cell_output = rail.seq_type == "output" and not rail.cell_enable
+        if not (is_internal or is_no_cell_output):
             continue
+        label = "internal" if is_internal else "no-cell output"
         name = rail.group_base or rail.name
         is_head = rail.group_base is None or rail.bit_index == 0
         has_hi = bool(rail.get_hi_groups()) or bool(getattr(rail, "slices", None))
         if is_head and not has_hi:
-            errors.append(f"internal '{name}' has no Hi condition (internal needs a value)")
+            errors.append(f"{label} '{name}' has no Hi condition (needs a value)")
         if rail.get_lo_groups() or rail.get_force_groups():
-            errors.append(f"internal '{name}' must not have a Lo/Force condition")
+            errors.append(f"{label} '{name}' must not have a Lo/Force condition")
     return errors
 
 

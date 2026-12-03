@@ -135,7 +135,7 @@ def generate_schemdraw_doc(
     if include_rails is not None:
         exportable = sum(
             1 for r in config.rails
-            if r.seq_type == "input" or r.has_pseqcell
+            if r.seq_type in ("input", "output")
         )
         lane_note = f", {len(signals)}/{exportable} lanes"
 

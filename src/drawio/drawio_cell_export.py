@@ -757,6 +757,11 @@ def _path_has_gate(groups: list[list[str]]) -> bool:
     return len(groups) >= 2 or any(len(g) >= 2 for g in groups)
 
 
+def _is_gate_only(rail: PowerRail) -> bool:
+    """gate-only block（無 Power Cell）：internal 與 no-cell output 皆屬此類。"""
+    return rail.seq_type in ("internal", "output") and not rail.has_pseqcell
+
+
 def _cell_left_region(
     rail: PowerRail,
     exported_hilo: set[tuple[str, str]],
@@ -789,7 +794,7 @@ def _estimate_block_size(
     display: str | None = None,
 ) -> tuple[int, int]:
     out_label = display if display is not None else _elem_display(rail.name, name_to_rail, params)
-    if rail.seq_type == "internal":
+    if _is_gate_only(rail):
         return _estimate_internal_block_size(
             rail, name_to_rail, valid, params, cond_trees=cond_trees, display=out_label)
     hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params, cond_trees)
@@ -1074,8 +1079,8 @@ def _wire_path_v2(
     cond_trees: dict[str, object] | None = None,
 ) -> None:
     """Labels (right-aligned) → gates (OR nearest cell, ANDs left) → Deb."""
-    # internal（gate-only）只有一條組合路徑、無 Hi/Lo 之分 → 輸出箭頭用黑色而非 Hi 紅。
-    if rail.seq_type == "internal":
+    # gate-only（internal 與 no-cell output）只有一條組合路徑、無 Hi/Lo 之分 → 箭頭用黑色而非 Hi 紅。
+    if _is_gate_only(rail):
         stroke = STROKE_DEFAULT
     else:
         stroke = STROKE_HI if hl == "hi" else STROKE_LO
@@ -1323,8 +1328,11 @@ def _build_internal_block(
     display: str | None = None,
     cell_x: float | None = None,
     cell_y: float | None = None,
+    label_cond: bool = True,
 ) -> None:
-    """Gate-only block：Hi 閘 → 準位形紫色網名標籤（無 Power Cell、無 Lo 路徑）。"""
+    """Gate-only block：Hi 閘 → 名稱標籤（無 Power Cell、無 Lo 路徑）。
+
+    label_cond=True（internal）→ 準位形紫色網名；False（no-cell output）→ output 樣式名稱。"""
     hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params, cond_trees)
     hi_count = _max_stack_from_sizes(hi_sizes)
     # 以最後一級閘為基準，跟 Power Cell 一致：cell_y 由格線層給（同列水平對齊），
@@ -1342,10 +1350,11 @@ def _build_internal_block(
         cell_x = ox + bw - BLOCK_PAD - net_w
     net_x = _snap_grid(cell_x)
     net_y = net_cy - net_h / 2
+    label_html = _cond_html if label_cond else _escape_xml
     net_id = b.vertex(
         net_x, net_y, net_w, net_h,
         style=_STYLE_OUTPUT,
-        value="<br>".join(_cond_html(ln) for ln in net_lines),
+        value="<br>".join(label_html(ln) for ln in net_lines),
     )
     if hi_sizes:
         _wire_path_v2(
@@ -1415,9 +1424,10 @@ def generate_drawio(
         col_max_left[col] = max(col_max_left[col], left)
         disp = s.display if s.display is not None else _elem_display(
             s.rail.name, name_to_rail, params)
-        if s.rail.seq_type == "output":
+        if s.rail.has_pseqcell:
             col_max_out[col] = max(col_max_out[col], _out_label_w(disp))
         else:
+            # gate-only（internal 與 no-cell output）以 net_x 右側的名寬計
             col_max_net[col] = max(col_max_net[col], _out_label_w(disp))
         hi_sizes = _effective_group_sizes(s.rail, "hi", name_to_rail, valid, params, s.cond_trees)
         dy = _cell_y_in_block(0, _max_stack_from_sizes(hi_sizes), hi_sizes)
@@ -1483,12 +1493,13 @@ def generate_drawio(
     builder = _Builder(root_el)
 
     for spec, col, row in zip(specs, cols, rows):
-        if spec.rail.seq_type == "internal":
+        if _is_gate_only(spec.rail):
             _build_internal_block(
                 builder, spec.rail, col_x[col], row_y[row],
                 col_widths[col], row_heights[row],
                 name_to_rail, valid, exported_hilo, params,
                 spec.cond_trees, spec.display, cell_x_col[col], cell_y_row[row],
+                label_cond=(spec.rail.seq_type == "internal"),
             )
         else:
             _build_cell_block(
