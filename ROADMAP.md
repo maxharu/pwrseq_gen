@@ -628,6 +628,23 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `col_widths`；(4) **同列水平對齊**：各列算 `row_cell_dy`（最大 `_cell_y_in_block` 偏移），cell 統一到
   `cell_y_row = row_y + row_cell_dy`；internal 比照 power cell、以**最後一級 gate** 為基準對齊同一欄。
   `tests/test_drawio_cell.py::TestInternalPlacementAndAlignment`（5 支）。
+- **循環依賴檢查認 slice／take（已完成）**：維度向量引用自己 base 時，`check_circular_dependency`
+  原本一律判成自環（圖是 base[0] 層級、不看 slice／take 索引、且只看 else）——例如 `CPU_PRSNT[row]` 的 else 以
+  `take index=0` 引用 `CPU_PRSNT[0]`、而 row 0 另由 slice 管轄時，被誤報「CPU_PRSNT[0] 引用了自己」。
+  `_build_dependency_graph` 現在對每個 rail 走 **else（扁平）＋每個 slice 分支**（`_cond_branches`，slice 條件存
+  `rail.cond.slices`），而且只對**維度向量的自邊**（target 節點＝src、同 base）用 `_dim_self_ref_is_loop` 判斷：
+  以 `core.take_expr` 解析 take，需「本分支管轄的某元素能映回自己」才算自環——同列（`gv_row`／SAME）、ALL 歸約、
+  以及 slice 分支內指到本 slice 管轄列的絕對索引 → 自環；被別的 slice 覆蓋的絕對列、跨列 offset（`gv_row-1`）、
+  他分支管轄的索引 → 前向引用，不連自邊。scalar 自環與跨 base 環不受影響（`r.group_base` 為 None 直接走舊路）。
+  納入 slice 分支後，slice 分支內的自環與跨 base 環也不再漏抓。
+  `tests/test_validator.py::TestDimVectorSelfReference`（7 支）。
+- **Verilog take 引用 input 維度向量的 bus 名修正（已完成）**：`_VerilogCond.take_ref` 原本一律用
+  `internal_sig(base)`（小寫內部線名）當 bus，當被引用的維度向量是 **input** 時會產出未宣告的小寫訊號
+  （例：`SINGLE_DIMM_CFG` 由 output 改 input 後，條件出現未定義的 `single_dimm_cfg`，實際埠是 `iSINGLE_DIMM_CFG`）。
+  `take_ref` 現在比照 `level()`：`use != level` → `<sig>_<use>`（output 條件線）；`use == level` 時依被引用
+  base 的 head rail 型別取 bus——input → 輸入埠 `iXXX`（`_port_name`，大小寫保留）、input+Debounce → `xxx_deb`、
+  output/internal → 小寫內部線 `xxx`（`_level_bus` + `head_by_base` 對照）。
+  `tests/test_take_ir.py::TestVerilogTakeInputBus`（2 支：無/有 Debounce）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
