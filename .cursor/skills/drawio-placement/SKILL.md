@@ -2,11 +2,14 @@
 name: drawio-placement
 description: >-
   Documents pwrseq_gen Draw.io placement in drawio_cell_export.py (default
-  generate_drawio) — per-output blocks, Cell 40pt snap, multi-group vertical
-  stack, child↔merge dynamic channel, label stack, intra-group AND/OR/XOR trees,
+  generate_drawio) — per-block-spec blocks (output 先/internal 另起列下方),
+  dimensional-vector slice-branch collapse (symbolic BASE[row][col] + range
+  suffix on 2nd line), per-column cell_x / per-row cell_y alignment (internal
+  末級閘對齊同欄 cell), dynamic label widths (no wrap), Cell 40pt snap,
+  multi-group vertical stack, child↔merge channel, intra-group AND/OR/XOR trees,
   PSEQCELL O port, export net-name wire reserve. Shared geometry in
   drawio_geometry.py. Use when modifying cell block spacing, BLOCK_PAD, grid
-  columns, or gate placement.
+  columns, alignment, label width, or gate placement.
 ---
 
 # Draw.io Placement (pwrseq_gen)
@@ -30,26 +33,36 @@ Function map & constants: [reference.md](reference.md).
 
 ## Cell-centric export (only layout) ★
 
-One **block** per output rail; blocks arranged in a multi-column **grid**. Block order = **declaration order** in config (`_declaration_order_blocks` = output + internal rails), not topo sort.
+One **block** per *block spec* (`_block_specs`), blocks arranged in a multi-column **grid**, in **declaration order**, not topo sort. 純量/非維度 rail → 一塊（`_BlockSpec(rail)`，`cond_trees=None`，走既有材質化路徑、byte 不變）。維度向量 head（`group_base` + `dim_params`，只處理 `bit_index==0`）→ `_vector_branch_specs` 收合成**每個 slice 分支一塊＋一塊 else**（`cond_trees={hi,lo}` 帶符號條件樹、`display` 帶符號名），非 head 的扁平元素不各自成塊。
 
-**Internal（組合 wire）gate-only block：** `seq_type == "internal"` 的 rail 由 `_build_internal_block` 畫成「只有 Hi 閘 → 準位形網名標籤」的 block——**無 Power Cell、無 Lo 路徑**。網名用 `_STYLE_OUTPUT` + `_cond_html`（準位形 `_elem_display`、cond 紫色）；消費端引用 internal（`use=level`）由 `_DrawioCond.level` 以**相同字串、相同 cond 紫色**畫出（`is_cond=True`），兩側靠文字對應（不跨 cell 走線）。尺寸走 `_estimate_internal_block_size`（無 cell/Lo），`&internal` 的 ALL 歸約沿用既有匯流排記法（`reduce_ref`）；當 `node.base` 對到 internal rail 時，`reduce_ref` 也設 `is_cond=True`，讓 `&internal[...]` 歸約標籤與 `xxx_hi/lo` 同為 cond 紫色（output level 歸約維持非 cond）。既有 golden（無 internal）byte 不變。
+**排序：output 先、internal 集中在下方。** `generate_drawio` 把 specs 分成 output（Power Cell）與 internal（gate-only）兩段，**output 先填格線**（宣告序、row-major），**internal 另起新的一列**開始填（`int_start = ceil(n_out/n_cols) * n_cols`），使 internal 成為所有 Power Cell 下方的獨立區塊。
+
+**Internal（組合 wire）gate-only block：** `seq_type == "internal"` 的 rail 由 `_build_internal_block` 畫成「只有 Hi 閘 → 準位形網名標籤」的 block——**無 Power Cell、無 Lo 路徑**。網名用 `_STYLE_OUTPUT` + `_cond_html`（準位形 `_elem_display`、cond 紫色）；消費端引用 internal（`use=level`）由 `_DrawioCond.level` 以**相同字串、相同 cond 紫色**畫出（`is_cond=True`），兩側靠文字對應（不跨 cell 走線）。尺寸走 `_estimate_internal_block_size`（無 cell/Lo），`&internal` 的 ALL 歸約沿用既有匯流排記法（`reduce_ref`）；當 `node.base` 對到 internal rail 時，`reduce_ref` 也設 `is_cond=True`，讓 `&internal[...]` 歸約標籤與 `xxx_hi/lo` 同為 cond 紫色（output level 歸約維持非 cond）。**輸出箭頭用黑色**：internal 只有一條組合路徑、無 Hi/Lo 之分，`_wire_path_v2` 對 `seq_type=="internal"` 用 `STROKE_DEFAULT`（黑）而非 Hi 紅。
 
 **Not drawn:** Force conditions (`use=force` terms skipped). **No Q／~Q** ports — only H_Deb, L_Deb, O inside each PSEQCELL group.
 
 **Cross-block deps:** `use=hi` / `use=lo` appear as **purple cond labels** (`{internal_sig}_{hi|lo}`) inside the consumer block; they are **not** wired to other cells on the page.
 
-**維度向量（階段F 材質化）：** `_parse_path_group_terms`／`_exported_hilo_keys` 走 `core.vector_lower.tree_for_rail`（非 `resolve_condition`），每個扁平元素 `BASE[i]` 各自材質化（slice 命中分支、take 攤成具體 Level/Cond），**一律逐元素**各畫一個 block。垂直尺寸用 `_effective_group_sizes`（向量元素取材質化群組項數、其餘沿用原始群組 → 既有 golden byte 不變）。標籤反扁平：box 標題 `_elem_display`、cond/匯出紫標 `_cond_signal_display`（1D `base[i]`／2D `base[row][col]`，共用 `elem_label`；`internal_sig` 續當匯出比對基準、寬度算用顯示字串）。材質化後的巢狀 group 由 `_drawio_normalize` 壓成 2 層。**匯流排歸約記法**：`_drawio_take_handler`（經 `vector_lower` 的 `take_handler`）把 `use=level` 的 ALL take 收成單一 `_ReduceRef`，`_DrawioCond.reduce_ref` 畫成 `|BASE[N-1:lo]`／`&BASE[row][M-1:lo]`（取代攤開的 N 葉＋閘）；`use=hi/lo` 的歸約仍攤開，與其他依賴混用時的 3 層巢狀由 `_DrawioCond` 以 `NotImplementedError` 擋下。
+**維度向量（收合，符號條件樹）：** 維度向量不再逐元素展開，而是**每個 slice 分支 + else 各畫一塊符號 block**。`_vector_branch_specs` 對每個分支用 `core.cond_ir.resolve_condition(branch_source, hl, name_to_rail)`（slice 用 `sg.cond`、else 用 head；與 Verilog `resolve_sliced_condition` 同一單一來源）取**符號條件樹**，存進 `_BlockSpec.cond_trees={hi,lo}`。`_parse_path_group_terms(..., cond_trees=None)`：`cond_trees` 給就直接吃該符號樹（不材質化），`None` 則照舊走 `tree_for_rail`（純量 byte 不變）。`cond_trees`／`display` 一路串進 `_effective_group_sizes`／`_path_horizontal_gate_width`／`_estimate_block_size`／`_build_cell_block`／`_build_internal_block`／`_wire_path_v2`。
+
+- **輸出名（`display`）**：`_branch_display` 一律符號軸 `BASE[row]`／`BASE[row][col]` ＋ 範圍後綴 `(row: …; col: …)`，slice 與 else 同格式（由 `_axis_range_label`：slice 綁定軸 `only` 連續縮 `a..b`/單一/非連續列舉、其餘軸 `full` = `0..SIZE-1`；else 用 `except`，開頭連續段 `{0..k-1}` 折成 `k..SIZE-1`，否則 `0..SIZE-1 except {…}`）。範圍後綴**強制換到第二行**：`_display_lines(display)` 以 `  (` 為切點拆成 `[名稱, 後綴]`，渲染用 HTML `<br>` 接（ET 會把 `<br>` 跳脫成 `&lt;br&gt;`、draw.io 還原後在 `html=1` 下換行）、各行文字仍各自跳脫；`_out_label_w` 只量**較長那行**、標籤高 `LABEL_H × 行數`（有後綴→40px）。純量/internal 無後綴 → 單行、高 20px、byte 不變。
+- **依賴（TakeRef 符號葉）**：`resolve_condition` 內的 `_take_ref` 把帶 take 的維度依賴保留成 `TakeRef`（不攤成 `DEP[0]`）；`_DrawioCond.take_ref` → `_take_symbol_label` 畫成符號索引：1D `base[row]`／absolute/offset `base[k]`/`base[row-1]`、ALL 歸約 `|base[SIZE-1:lo]`；2D `base[row][col]`、col-ALL `|base[row][M-1:lo]`、雙 ALL `|base[NR*NC-1:0]`。cond use=hi/lo → 紫（`base_hi[row]`，suffix 貼 base），internal → 紫，其餘 level → 黑。
+- **自足、不跨塊匯出**：符號分支 block 以可讀符號標籤自足，`cond_trees` 非 None 時 `_wire_path_v2` 設 `has_export=False`、`_estimate_block_size` 不留匯出走線寬（per-element 匯出鍵對不上符號標籤）。
+- **匯流排歸約**：承上，`use=level` 的 ALL 歸約現由 `_take_symbol_label` 以符號 size 畫（`|BASE[NR-1:0]`），取代舊材質化路徑的具體 `_ReduceRef`（`|BASE[3:0]`）。`_ReduceRef`／`reduce_ref` 仍保留給 `&internal[...]` 等既有歸約。
 
 ### Pipeline
 
 ```
-config.rails (outputs)
+config.rails → _block_specs (scalars 1:1; dim-vector head → per slice-branch + else)
+  → split: out_specs first, int_specs after (internals start on a fresh row)
   → _exported_hilo_keys (who needs purple export label on Deb edge)
-  → _estimate_block_size per rail (w, h)
+  → _estimate_block_size per spec (rail, cond_trees, display → w, h)
   → n_cols = options.grid_columns or ceil(sqrt(n)) clamped 2…6
-  → col_widths[c] = max(w); row_heights[r] = max(h)
+  → col_widths[c] = max(w, aligned-cell width); row_heights[r] = max(h)
+  → col_max_left[c] (all blocks), col_max_out[c]/col_max_net[c]; row_cell_dy[r] (max cell_y offset)
+  → cell_x_col[c] = col_x[c]+BLOCK_PAD+col_max_left ; cell_y_row[r] = row_y[r]+row_cell_dy[r]
   → col_x[], row_y[] with _snap_grid(margin); +COL_GAP / +ROW_GAP between blocks
-  → foreach output: _build_cell_block(ox, oy, col_widths[col], row_heights[row])
+  → foreach spec: _build_cell_block/_build_internal_block(…, cell_x_col[c], cell_y_row[r])
 ```
 
 Left→right inside block: **input/cond labels → AND/OR/XOR (local) → PSEQCELL (H/L_Deb + O) → output name**.
@@ -77,8 +90,8 @@ Emit: **inner + H_Deb + L_Deb + O** only.
 
 **Cell position inside block:**
 
-- `cell_x = snap(ox + bw − BLOCK_PAD − out_w − GAP − CELL_GROUP_W)` — right-aligned；`out_w = _out_label_w(_elem_display(...))`（放得進 `OUT_LABEL_W` 的短名回傳 100、長名向上對齊格線），避免長名（如 2D `base[row][col]`）在 `whiteSpace=wrap` 下折行。`bw` 與 `out_w` 同步放大 → `cell_x` 不受影響（block 只向右加寬、左側版面不動）
-- `cell_y = snap(_cell_y_in_block(oy, hi_count, hi_group_sizes))` — group 0 Hi anchor aligns with Hi_Deb; extra top space when multi-group stacked (`_stacked_groups_extent`)
+- **`cell_x` 同欄對齊一條垂直線（Power Cell 與 internal 一致，以末級閘為基準）**：格線層算 `cell_x_col[c] = col_x[c] + BLOCK_PAD + col_max_left[c]`（`col_max_left` = 該欄**所有 block**〔含 internal〕的 `_cell_left_region` 最大值 = 標籤欄＋閘＋GATE_CELL_GAP＋匯出走線），傳給 `_build_cell_block`／`_build_internal_block` 覆寫 `cell_x`。Power Cell 的 cell 左緣、internal 的網名左緣 `net_x` 都＝`cell_x_col`，於是兩者的**最後一級閘右緣**同線（`cell_x_col − GATE_CELL_GAP`）。欄寬 bump 到容得下對齊版面：`BLOCK_PAD + col_max_left + max(CELL+GAP+col_max_out〔outputs〕, col_max_net〔internals〕) + BLOCK_PAD`。未給覆寫時退回舊的靠右對齊。`out_w = _out_label_w(display)`（量較長行、短名 100、長名對齊格線）避免折行。輸出名含範圍後綴 → 2 行（高 40px），置中於 O 埠（cell 群組中心），落在 80px cell 內不撐破 block
+- **`cell_y` 同列對齊一條水平線**：格線層算 `cell_y_row[r] = row_y[r] + row_cell_dy[r]`（`row_cell_dy` = 該列各 block 的 `_cell_y_in_block(0, hi_count, hi_sizes)` 偏移最大值），傳給 `_build_cell_block`／`_build_internal_block` 覆寫 `cell_y`；同列 Hi group 堆疊數不同的 block 因此 cell 置於同一 Y（堆疊少的往下推齊）。internal 的網名 Y 中心 = `snap(cell_y) + CELL_H_DEB_Y + CELL_H_DEB_H/2`，與 Power Cell 的 Hi_Deb 錨點同線。未給覆寫時退回舊的依堆疊推導 `_cell_y_in_block(oy, hi_count, hi_group_sizes)`（group 0 Hi 錨點對齊 Hi_Deb、多 group 堆疊時上方留空 `_stacked_groups_extent`）
 
 **Cell top-left** must land on **40pt grid** (`_snap_grid`, step `GRID`).
 
@@ -114,10 +127,12 @@ merge_lane_w = snap_up_40pt(max(LABEL_W, len(longest_right_term)×EXPORT_CHAR_PT
 channel      = snap_up_40pt(GAP + merge_lane_w + GAP)   ← child right → merge left
 child right  = merge_gx − channel
 right labels at merge_gx − GAP − merge_lane_w (width = merge_lane_w)
-left labels  at child_gx − GAP − LABEL_W
+left labels  at child_gx − GAP − left_lane_w  (width = left_lane_w = max _term_label_w of left lane)
 ```
 
 Minimum channel = **`GAP + LABEL_W + GAP` = 180pt** (when all names fit in 100pt).
+
+**詞項（輸入/條件）標籤動態寬**：單項直連、單閘左欄、串接左/右 lane 的標籤框一律由 `_term_label_w(text)` 決定寬（短名 ≤100 維持 `LABEL_W`、長名 `_snap_grid_up(len×EXPORT_CHAR_PT)`），避免長名（如 `pch_p0v85a_en_lo`、`base_hi[row]`）在 `whiteSpace=wrap` 下折兩行。右 lane 的 `_merge_lane_label_w` 行為不變（短名基準 120＝`snap_up(100)`）。各處 `label_x` 以實際寬右對齊回推；閘座標不受影響（只往左加寬）。
 
 Inter-group **OR tree** (≥8 branches) still uses fixed **`2×GAP`** between child OR and merge OR (no label lane).
 
@@ -170,7 +185,9 @@ With `ROW_GAP=COL_GAP=BLOCK_MIN_H=0`, floor is still:
 Block width (`_estimate_block_size`):
 
 ```
-w = BLOCK_PAD + LABEL_W + (GAP + gate_w if gate_w>0 else 0) + GATE_CELL_GAP + wire_extra + CELL + GAP + _out_label_w(display) + BLOCK_PAD
+w = BLOCK_PAD + left + CELL + GAP + _out_label_w(display) + BLOCK_PAD
+left = _cell_left_region(rail, …) = label_col + (GAP + gate_w if gate_w>0 else 0) + GATE_CELL_GAP + wire_extra
+label_col = _max_leftmost_label_w(rail, (hi[,lo]))   ← 最左標籤欄預留 = 各群組 _leftmost_label_w 的最大值（下限 LABEL_W）
 gate_w = max(_path_horizontal_gate_width(hi), _path_horizontal_gate_width(lo))
 ```
 
@@ -224,7 +241,7 @@ Stack height uses `_effective_stack_inputs` (not raw input count) for block sizi
 | `BLOCK_MIN_H` | 0 | Minimum block height floor |
 | `LABEL_STACK_STEP` | 20 | Vertical spacing per extra input label |
 | `GROUP_STACK_GAP` | 0 | Extra gap between stacked multi-group bboxes (0 = touch) |
-| `LABEL_W` / `OUT_LABEL_W` | 100 | 輸入／輸出名標籤**預設**寬；輸出名實寬由 `_out_label_w(display)` 依字長算（短名回傳 100、長名向上對齊格線） |
+| `LABEL_W` / `OUT_LABEL_W` | 100 | 輸入／輸出名標籤**預設**寬；輸入/條件實寬由 `_term_label_w(text)`、輸出名由 `_out_label_w(display)`（量較長行）依字長算（短名回傳 100、長名向上對齊格線）；區塊最左欄預留 `_max_leftmost_label_w` |
 | `GATE_CELL_GAP` | `GAP` (40) | Gate column → Cell |
 | `EXPORT_CHAR_PT` / `EXPORT_WIRE_PAD` / `EXPORT_WIRE_MIN` | 8 / 0 / 0 | Purple export-name wire reserve |
 | `AND_TREE_THRESHOLD` | 8 | ≥8 inputs/branches → 2-level cascade |
@@ -246,8 +263,9 @@ All spacing constants live at the top of `drawio_cell_export.py` — not in `Dra
 
 - [ ] Spacing: `BLOCK_PAD`, `ROW_GAP`, `COL_GAP`, `LABEL_STACK_STEP`, `BLOCK_MIN_H`
 - [ ] `block_h` / `row_heights`: `_block_vertical_layout` (+ `_stacked_groups_extent`) + per-row `max`
-- [ ] `cell_x`/`cell_y`: `_cell_y_in_block(oy, hi_count, hi_group_sizes)`, `_snap_grid`
-- [ ] Block width: `_path_horizontal_gate_width`, `_child_merge_channel`, `_export_wire_extra_for_name`
+- [ ] `cell_x`/`cell_y` 對齊: 同欄 `cell_x_col = col_x + BLOCK_PAD + col_max_left`（`_cell_left_region`，含 internal）、同列 `cell_y_row = row_y + row_cell_dy`（`_cell_y_in_block`）；`_snap_grid`
+- [ ] 區塊排序/分區: output 先、internal 另起新列（`_block_specs` split）
+- [ ] Block width: `_cell_left_region`, `_path_horizontal_gate_width`, `_child_merge_channel`, `_export_wire_extra_for_name`
 - [ ] Multi-group: `_group_branch_attach_right`, vertical stack in `_wire_path_v2`
 - [ ] PSEQCELL: `_load_pseqcell_layout` / `CELL_O_*`; output edge from O right
 - [ ] Intra-op / group_inv: `_intra_child_gate_style(op)` / `_intra_merge_gate_style(op, inv)` in `drawio_geometry.py`, fed by `_GroupPlan`

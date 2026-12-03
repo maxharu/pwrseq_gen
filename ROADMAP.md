@@ -607,6 +607,27 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   **GUI**：型別 button 第三顆、選 internal 只露 Hi + 維度 + slice；**守門**：`validator` 強制 hi-only（空 Hi／
   非空 Lo/Force 皆錯）、純 internal 組合環由既有 `check_circular_dependency` 擋下，C 產生器與 Excel 匯入以
   `assert_backend_no_internal`／`_parse_nodes` 拋 `NotImplementedError`。`tests/test_internal_type.py`。
+- **Draw.io 維度向量收合（已完成，取代上面「一律逐元素畫 cell」）**：維度向量不再每個扁平元素各畫一個 block，
+  改為**每個 slice 分支 + else 各一個符號 block**。block 列舉改走 `_block_specs`／`_vector_branch_specs`：head
+  （`bit_index==0`）依 `resolve_sliced_condition` 拆成分支，分支條件用 `resolve_condition(sg.cond)`、else 用
+  `resolve_condition(head)`——`TakeRef` 葉**不再降階**，與其他後端共用同一條件語意來源。輸出名收合成符號
+  `BASE[row]`／`BASE[row][col]` + 範圍後綴（`_branch_display`／`_axis_range_label`，連續 `a..b`、非連續列舉、
+  2D 雙軸 `;`、symbolic size）；相依標籤由 `_take_symbol_label` 把 `TakeRef` 渲染成 `base[row]`／`base[k]`／
+  `base[row-1]`／`|base[SIZE-1:lo]`／`base[row][col]`／`|base[NR*NC-1:0]`，cond use=hi/lo 用紫色 `base_hi[row]`。
+  **純量 byte 不變**：全流程用 `cond_trees=None` 旗標分流（`None` 走舊材質化 `tree_for_rail`、dict 走符號樹），
+  `_estimate_block_size`／`_build_cell_block`／`_wire_path_v2` 等皆吃此參數。golden：`demo_vector_dim.drawio.xml`
+  重生為 4 個符號 block。`tests/test_slice.py`、`tests/test_slice_col.py`、`tests/test_sim_vector.py`、`tests/test_drawio_cell.py`。
+- **Draw.io 標籤寬度／換行（已完成）**：長名不再因寬度不足被折成兩行——單一詞項與左半 lane 標籤改用動態
+  `_term_label_w`（短名維持 `LABEL_W=100`、長名 `_snap_grid_up(⌈len×8⌉)`），輸出／網名用 `_out_label_w`；
+  輸出名的範圍後綴**主動換到第二行**（`_display_lines` 以 `  (` 切點 + HTML `<br>`，高度 `LABEL_H×行數`）。
+  `_merge_lane_label_w`（右半 lane）維持原 120 短基線不動。golden：`demo.drawio.xml` 的長標籤加寬、非 byte 不變。
+- **Draw.io internal 版面／顏色／對齊（已完成）**：(1) internal block 集中在所有 output **下方另起格線列**
+  （`_block_specs` 把 output／internal 分區、`generate_drawio` 以 `out_rows*n_cols+j` 配 slot）；(2) internal 輸出
+  箭頭由紅改**黑**（`_wire_path_v2` 對 internal 用 `STROKE_DEFAULT`）；(3) **同欄垂直對齊**：各欄算 `col_max_left`
+  （`_cell_left_region`），cell／末級閘左緣統一到 `cell_x_col = col_x + BLOCK_PAD + col_max_left`，必要時 bump
+  `col_widths`；(4) **同列水平對齊**：各列算 `row_cell_dy`（最大 `_cell_y_in_block` 偏移），cell 統一到
+  `cell_y_row = row_y + row_cell_dy`；internal 比照 power cell、以**最後一級 gate** 為基準對齊同一欄。
+  `tests/test_drawio_cell.py::TestInternalPlacementAndAlignment`（5 支）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

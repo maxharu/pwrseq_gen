@@ -14,9 +14,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from xml.dom import minidom
 
-from core.cond_ir import AnyGroup, CondVisitor, Group, Not
+from core.cond_ir import AnyGroup, CondVisitor, Group, Not, TakeRef, resolve_condition
 from core.config_models import PowerRail, PowerSeqConfig
 from core.naming import internal_sig
+from core.take_expr import ALL, SAME
 from core.vector_lower import elem_label, materialize_take, take_reduction, tree_for_rail
 from drawio.drawio_export_options import DrawioExportOptions
 from drawio.drawio_geometry import (
@@ -82,14 +83,43 @@ def _snap_grid_up(value: float, step: int = GRID) -> int:
     return int(math.ceil(float(value) / step) * step)
 
 
+def _display_lines(display: str) -> list[str]:
+    """輸出/網名顯示字串切行：維度向量的範圍後綴（以兩空白＋'(' 起）移到第二行；純量/無後綴單行。"""
+    sep = "  ("
+    i = display.find(sep)
+    if i < 0:
+        return [display]
+    return [display[:i], "(" + display[i + len(sep):]]
+
+
 def _out_label_w(display: str) -> int:
-    """輸出名／網名標籤寬度：依顯示字串長度放大，避免長名（如 2D base[row][col]）
-    在 whiteSpace=wrap 下折成兩行。放得進 OUT_LABEL_W 的短名原樣回傳（既有 golden byte 不變），
-    超過才向上對齊格線。"""
-    text_w = int(math.ceil(len(display) * EXPORT_CHAR_PT + EXPORT_WIRE_PAD))
+    """輸出名／網名標籤寬度：依顯示字串放大避免長名在 whiteSpace=wrap 下折行。
+    多行（範圍後綴換行）只需容得下較長那行。放得進 OUT_LABEL_W 的短名原樣回傳
+    （既有 golden byte 不變），超過才向上對齊格線。"""
+    text_w = max(
+        int(math.ceil(len(line) * EXPORT_CHAR_PT + EXPORT_WIRE_PAD))
+        for line in _display_lines(display)
+    )
     if text_w <= OUT_LABEL_W:
         return OUT_LABEL_W
     return _snap_grid_up(text_w)
+
+
+def _term_label_w(text: str) -> int:
+    """詞項（輸入/條件）標籤寬：短名維持 LABEL_W、長名向上對齊格線，避免 whiteSpace=wrap 折行。"""
+    text_w = int(math.ceil(len(text) * EXPORT_CHAR_PT + EXPORT_WIRE_PAD))
+    if text_w <= LABEL_W:
+        return LABEL_W
+    return _snap_grid_up(text_w)
+
+
+def _leftmost_label_w(terms: list["_Term"]) -> int:
+    """一個群組最左側標籤欄的寬：單項直連＝該項；單閘（<門檻）＝全項最大；串接＝左 lane 最大。"""
+    n = len(terms)
+    if n == 0:
+        return LABEL_W
+    lane = terms if n < AND_TREE_THRESHOLD else terms[: (n + 1) // 2]
+    return max(_term_label_w(t.text) for t in lane)
 
 
 _STYLE_LABEL = (
@@ -267,6 +297,37 @@ def _cond_signal_display(
     return f"{internal_sig(name)}_{kind}"
 
 
+_REDUCE_SYM = {"and": "&", "or": "|"}
+
+
+def _axis_index_token(t, gv: str) -> str:
+    """單軸索引 token：SAME→gv（row/col）；SPECIFIC→index 內 gv_row/gv_col 換成 row/col。"""
+    if t.kind == SAME:
+        return gv
+    return t.index.replace("gv_row", "row").replace("gv_col", "col")
+
+
+def _take_symbol_label(node: TakeRef) -> str:
+    """維度向量 TakeRef → Draw.io 符號索引標籤（row/col 當 genvar、2D 用 [row][col]）。
+
+    use=hi/lo → base 小寫加後綴（vccvnn_en_hi[row]）；use=level → base 原樣（VCCVNN_PG[row]）。
+    ALL 歸約沿用匯流排記法 {&,|}base[hi:lo]（尺寸符號化）；2D 無歸約用雙中括號、不扁平化。
+    """
+    base = f"{node.base.lower()}_{node.use}" if node.use in ("hi", "lo") else node.base
+    row, col = node.row, node.col
+    if node.ref_ndim == 1:
+        if row.kind == ALL:
+            return f"{_REDUCE_SYM[row.op]}{base}[{node.row_size}-1:{row.lo}]"
+        return f"{base}[{_axis_index_token(row, 'row')}]"
+    # 2D
+    if row.kind == ALL and col.kind == ALL:
+        return f"{_REDUCE_SYM[row.op]}{base}[{node.row_size}*{node.col_size}-1:0]"
+    if col.kind == ALL:
+        rowtok = _axis_index_token(row, "row")
+        return f"{_REDUCE_SYM[col.op]}{base}[{rowtok}][{node.col_size}-1:{col.lo}]"
+    return f"{base}[{_axis_index_token(row, 'row')}][{_axis_index_token(col, 'col')}]"
+
+
 class _DrawioCond(CondVisitor):
     """把 CondTree 渲染成每個 group 的 `_GroupPlan`。
 
@@ -336,10 +397,13 @@ class _DrawioCond(CondVisitor):
         )
         return _Term(f"{sym}{node.base}{idx}", is_cond=is_cond)
 
-    def take_ref(self, node):
-        raise NotImplementedError(
-            "dim-vector take 已由 vector_lower 材質化，不應抵達 Draw.io visitor（安全網）"
+    def take_ref(self, node: TakeRef) -> _Term:
+        # 維度向量收合：直接以符號索引渲染（row/col 當 genvar），不先材質化。
+        is_cond = node.use in ("hi", "lo") or any(
+            r.seq_type == "internal" and r.group_base == node.base
+            for r in self.name_to_rail.values()
         )
+        return _Term(_take_symbol_label(node), is_cond=is_cond)
 
 
 class _CondSignalKeys(CondVisitor):
@@ -512,10 +576,11 @@ def _parse_path_group_terms(
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
     params,
+    cond_trees: dict[str, object] | None = None,
 ) -> list[_GroupPlan]:
-    tree = _drawio_normalize(
-        tree_for_rail(rail, hl, name_to_rail, params, _drawio_take_handler)
-    )
+    raw = (cond_trees[hl] if cond_trees is not None
+           else tree_for_rail(rail, hl, name_to_rail, params, _drawio_take_handler))
+    tree = _drawio_normalize(raw)
     if not isinstance(tree, AnyGroup):
         return []  # 完全沒有 group（條件退化成常數），沒有閘要畫
     return tree.accept(_DrawioCond(valid, name_to_rail, params))
@@ -531,14 +596,31 @@ def _intra_group_gate_width(terms: list[_Term]) -> int:
     return AND_GATE_W + _child_merge_channel(terms[mid:]) + AND_GATE_W
 
 
+def _max_leftmost_label_w(
+    rail: PowerRail,
+    kinds: tuple[str, ...],
+    name_to_rail: dict[str, PowerRail],
+    valid: set[str],
+    params,
+    cond_trees: dict[str, object] | None = None,
+) -> int:
+    """區塊最左側標籤欄要預留的寬：取 hi/lo 各群組 `_leftmost_label_w` 的最大值（下限 LABEL_W）。"""
+    w = LABEL_W
+    for hl in kinds:
+        for p in _parse_path_group_terms(rail, hl, name_to_rail, valid, params, cond_trees):
+            w = max(w, _leftmost_label_w(p.terms))
+    return w
+
+
 def _path_horizontal_gate_width(
     rail: PowerRail,
     hl: str,
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
     params,
+    cond_trees: dict[str, object] | None = None,
 ) -> int:
-    parsed = _parse_path_group_terms(rail, hl, name_to_rail, valid, params)
+    parsed = _parse_path_group_terms(rail, hl, name_to_rail, valid, params, cond_trees)
     if not parsed:
         return 0
     intra = max(_intra_group_gate_width(p.terms) for p in parsed)
@@ -592,12 +674,17 @@ def _effective_group_sizes(
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
     params,
+    cond_trees: dict[str, object] | None = None,
 ) -> list[int]:
     """垂直排版用的「有效群組大小」。
 
-    維度向量元素：用材質化後的 `_GroupPlan` 項數（非 head 的原始群組是空的，必須取材質化結果）；
+    收合分支（cond_trees 提供）：用符號 `_GroupPlan` 項數。
+    維度向量元素（舊路徑）：用材質化後的 `_GroupPlan` 項數。
     其餘 rail：沿用原始 `get_hi/lo_groups()` 的大小（與既有 golden byte 完全一致）。
     """
+    if cond_trees is not None:
+        parsed = _parse_path_group_terms(rail, hl, name_to_rail, valid, params, cond_trees)
+        return [len(p.terms) for p in parsed]
     if rail.group_base is not None and rail.dim_params:
         parsed = _parse_path_group_terms(rail, hl, name_to_rail, valid, params)
         return [len(p.terms) for p in parsed]
@@ -670,6 +757,27 @@ def _path_has_gate(groups: list[list[str]]) -> bool:
     return len(groups) >= 2 or any(len(g) >= 2 for g in groups)
 
 
+def _cell_left_region(
+    rail: PowerRail,
+    exported_hilo: set[tuple[str, str]],
+    name_to_rail: dict[str, PowerRail],
+    valid: set[str],
+    params,
+    cond_trees: dict[str, object] | None,
+) -> int:
+    """Power Cell 左側（標籤欄＋閘＋匯出走線）佔寬；cell 左緣 = ox + BLOCK_PAD + 此值。"""
+    gate_w = max(
+        _path_horizontal_gate_width(rail, "hi", name_to_rail, valid, params, cond_trees),
+        _path_horizontal_gate_width(rail, "lo", name_to_rail, valid, params, cond_trees),
+    )
+    # 收合分支 block 自足、不畫匯出紫標，不需保留匯出走線寬度。
+    wire_extra = (0 if cond_trees is not None
+                  else _max_export_wire_extra(rail, exported_hilo, name_to_rail, params))
+    label_col = _max_leftmost_label_w(
+        rail, ("hi", "lo"), name_to_rail, valid, params, cond_trees)
+    return label_col + (GAP + gate_w if gate_w > 0 else 0) + GATE_CELL_GAP + wire_extra
+
+
 def _estimate_block_size(
     rail: PowerRail,
     exported_hilo: set[tuple[str, str]],
@@ -677,18 +785,18 @@ def _estimate_block_size(
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
     params,
+    cond_trees: dict[str, object] | None = None,
+    display: str | None = None,
 ) -> tuple[int, int]:
+    out_label = display if display is not None else _elem_display(rail.name, name_to_rail, params)
     if rail.seq_type == "internal":
-        return _estimate_internal_block_size(rail, name_to_rail, valid, params)
-    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
-    lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
+        return _estimate_internal_block_size(
+            rail, name_to_rail, valid, params, cond_trees=cond_trees, display=out_label)
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params, cond_trees)
+    lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params, cond_trees)
     hi_count = _max_stack_from_sizes(hi_sizes)
     lo_count = _max_stack_from_sizes(lo_sizes)
-    gate_w = max(
-        _path_horizontal_gate_width(rail, "hi", name_to_rail, valid, params),
-        _path_horizontal_gate_width(rail, "lo", name_to_rail, valid, params),
-    )
-    wire_extra = _max_export_wire_extra(rail, exported_hilo, name_to_rail, params)
+    left = _cell_left_region(rail, exported_hilo, name_to_rail, valid, params, cond_trees)
     _, _, block_h = _block_vertical_layout(
         hi_count,
         lo_count,
@@ -697,25 +805,110 @@ def _estimate_block_size(
     )
     w = (
         BLOCK_PAD
-        + LABEL_W
-        + (GAP + gate_w if gate_w > 0 else 0)
-        + GATE_CELL_GAP
-        + wire_extra
+        + left
         + CELL_GROUP_W
         + GAP
-        + _out_label_w(_elem_display(rail.name, name_to_rail, params))
+        + _out_label_w(out_label)
         + BLOCK_PAD
     )
     return w, block_h
 
 
+@dataclass
+class _BlockSpec:
+    """一個要畫的 block。
+
+    rail：Power Cell 物理屬性來源（純量＝該 rail；維度向量＝head/bit0）。
+    display：輸出名標籤文字（None → 由 `_elem_display(rail.name)` 推，維持純量既有行為）。
+    cond_trees：None → 走既有材質化路徑（純量 byte 不變）；dict{hi,lo} → 維度向量收合分支的
+                符號條件樹（含 TakeRef），由 `_parse_path_group_terms` 等直接吃、不再材質化。
+    """
+    rail: PowerRail
+    display: str | None = None
+    cond_trees: dict[str, object] | None = None
+
+
+def _int_set_str(vals: list[int]) -> str:
+    """具體索引集合 → 字串：單一 k；連續 a..b；非連續列舉 i,j,k。"""
+    idx = sorted(set(vals))
+    if len(idx) == 1:
+        return str(idx[0])
+    if idx == list(range(idx[0], idx[-1] + 1)):
+        return f"{idx[0]}..{idx[-1]}"
+    return ",".join(str(i) for i in idx)
+
+
+def _axis_range_label(cov: tuple[str, list[int] | None], size_sym: str) -> str:
+    """一根維度軸涵蓋範圍的字串（slice 與 else 共用）。
+
+    ("full", None)  → 整軸 0..SIZE-1
+    ("only", ints)  → slice 綁定的具體索引（連續縮範圍、單一直接、非連續列舉）
+    ("except", ints)→ else：整軸扣掉 slice 索引；能折成 `k..SIZE-1`（移除前綴）就折，否則 except 式
+    """
+    kind, vals = cov
+    if kind == "full" or not vals:
+        return f"0..{size_sym}-1"
+    if kind == "only":
+        return _int_set_str(vals)
+    excl = sorted(set(vals))
+    if excl == list(range(len(excl))):  # 移除開頭連續段 {0..k-1} → k..SIZE-1
+        return f"{len(excl)}..{size_sym}-1"
+    return f"0..{size_sym}-1 except {{{','.join(str(i) for i in excl)}}}"
+
+
+def _branch_display(
+    head: PowerRail, *, sliced_axis: str | None, axis_indices: list[int] | None, is_else: bool
+) -> str:
+    """收合 block 的輸出名：維度軸一律符號 [row]/[row][col]＋範圍後綴（slice 與 else 同格式）。"""
+    dims = head.dim_params
+    slices = getattr(head, "slices", None) or []
+    axis_names = ("row", "col")
+    tokens, ranges = [], []
+    for ax in range(len(dims)):
+        axname = axis_names[ax]
+        if not is_else:
+            cov = (("only", list(axis_indices)) if axname == sliced_axis else ("full", None))
+        else:
+            excl = sorted({i for sg in slices
+                           if getattr(sg, "axis", "row") == axname for i in sg.rows})
+            cov = ("except", excl) if excl else ("full", None)
+        tokens.append(f"[{axname}]")
+        ranges.append(f"{axname}: {_axis_range_label(cov, dims[ax])}")
+    return f"{head.group_base}{''.join(tokens)}  ({'; '.join(ranges)})"
+
+
+def _vector_branch_specs(head: PowerRail, name_to_rail: dict[str, PowerRail]) -> list[_BlockSpec]:
+    """維度向量 head → 每個 slice 分支一個 _BlockSpec（slice 群組們＋else）。"""
+    specs: list[_BlockSpec] = []
+    for sg in getattr(head, "slices", None) or []:
+        trees = {hl: resolve_condition(sg.cond, hl, name_to_rail) for hl in ("hi", "lo")}
+        display = _branch_display(head, sliced_axis=getattr(sg, "axis", "row"),
+                                  axis_indices=sg.rows, is_else=False)
+        specs.append(_BlockSpec(head, display, trees))
+    trees = {hl: resolve_condition(head, hl, name_to_rail) for hl in ("hi", "lo")}
+    display = _branch_display(head, sliced_axis=None, axis_indices=None, is_else=True)
+    specs.append(_BlockSpec(head, display, trees))
+    return specs
+
+
+def _block_specs(config: PowerSeqConfig) -> list[_BlockSpec]:
+    """宣告序的 block spec：純量/非維度照舊（cond_trees=None）；維度向量 head 展開成分支。"""
+    name_to_rail = {r.name: r for r in config.rails}
+    specs: list[_BlockSpec] = []
+    for rail in config.rails:
+        if rail.seq_type not in ("output", "internal"):
+            continue
+        if rail.group_base is not None and rail.dim_params:
+            if rail.bit_index != 0:
+                continue  # 非 head 的扁平元素不各自成塊（收合）
+            specs.extend(_vector_branch_specs(rail, name_to_rail))
+        else:
+            specs.append(_BlockSpec(rail))
+    return specs
+
+
 def _declaration_order_outputs(config: PowerSeqConfig) -> list[PowerRail]:
     return [r for r in config.rails if r.seq_type == "output"]
-
-
-def _declaration_order_blocks(config: PowerSeqConfig) -> list[PowerRail]:
-    """宣告序的可畫 block：output（Power Cell）與 internal（gate-only）。"""
-    return [r for r in config.rails if r.seq_type in ("output", "internal")]
 
 
 def _label_y_for_input(hl: str, anchor_y: float, index: int) -> float:
@@ -762,9 +955,10 @@ def _wire_and_branch(
     if len(terms) == 1:
         # Direct label→Deb: same clearance as gate output→Cell (GATE_CELL_GAP only).
         label_right = attach_right
-        label_x = label_right - LABEL_W
+        lw = _term_label_w(terms[0].text)
+        label_x = label_right - lw
         lid = _add_term_label(
-            b, label_x, _label_y_for_input(hl, deb_anchor_y, 0), terms[0]
+            b, label_x, _label_y_for_input(hl, deb_anchor_y, 0), terms[0], w=lw
         )
         return lid, label_x
 
@@ -773,10 +967,11 @@ def _wire_and_branch(
 
     if len(terms) < AND_TREE_THRESHOLD:
         gid, gx = _place_gate(b, attach_right, gy, AND_GATE_W, AND_GATE_H, merge_style)
-        label_x = gx - GAP - LABEL_W
+        lw = max(_term_label_w(t.text) for t in terms)
+        label_x = gx - GAP - lw
         for ii, term in enumerate(terms):
             ly = _label_y_for_input(hl, deb_anchor_y, ii)
-            lid = _add_term_label(b, label_x, ly, term)
+            lid = _add_term_label(b, label_x, ly, term, w=lw)
             b.edge(lid, gid, stroke=STROKE_DEFAULT)
         return gid, label_x
 
@@ -796,10 +991,11 @@ def _wire_and_branch(
         _intra_child_gate_style(plan.op),
     )
 
-    left_label_x = child_gx - GAP - LABEL_W
+    left_lane_w = max(_term_label_w(t.text) for t in left_terms)
+    left_label_x = child_gx - GAP - left_lane_w
     for ii, term in enumerate(left_terms):
         ly = _label_y_for_input(hl, deb_anchor_y, ii)
-        lid = _add_term_label(b, left_label_x, ly, term)
+        lid = _add_term_label(b, left_label_x, ly, term, w=left_lane_w)
         b.edge(lid, child_id, stroke=STROKE_DEFAULT)
     b.edge(child_id, merge_id, stroke=STROKE_DEFAULT)
 
@@ -875,19 +1071,25 @@ def _wire_path_v2(
     valid: set[str],
     exported_hilo: set[tuple[str, str]],
     params,
+    cond_trees: dict[str, object] | None = None,
 ) -> None:
     """Labels (right-aligned) → gates (OR nearest cell, ANDs left) → Deb."""
-    stroke = STROKE_HI if hl == "hi" else STROKE_LO
+    # internal（gate-only）只有一條組合路徑、無 Hi/Lo 之分 → 輸出箭頭用黑色而非 Hi 紅。
+    if rail.seq_type == "internal":
+        stroke = STROKE_DEFAULT
+    else:
+        stroke = STROKE_HI if hl == "hi" else STROKE_LO
     gate_right = cell_x - GATE_CELL_GAP
 
     parsed_groups: list[_GroupPlan] = _parse_path_group_terms(
-        rail, hl, name_to_rail, valid, params
+        rail, hl, name_to_rail, valid, params, cond_trees
     )
 
     if not parsed_groups:
         return
 
-    has_export = (rail.name, hl) in exported_hilo
+    # 收合分支（符號）block 自足、以可讀符號標籤呈現，不畫跨 block 的匯出紫標。
+    has_export = cond_trees is None and (rail.name, hl) in exported_hilo
     if has_export:
         gate_right -= _export_wire_extra_for_name(
             _cond_signal_display(rail.name, hl, name_to_rail, params)
@@ -1019,25 +1221,37 @@ def _build_cell_block(
     valid: set[str],
     exported_hilo: set[tuple[str, str]],
     params,
+    cond_trees: dict[str, object] | None = None,
+    display: str | None = None,
+    cell_x: float | None = None,
+    cell_y: float | None = None,
 ) -> None:
-    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
-    lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params)
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params, cond_trees)
+    lo_sizes = _effective_group_sizes(rail, "lo", name_to_rail, valid, params, cond_trees)
     hi_count = _max_stack_from_sizes(hi_sizes)
-    out_display = _elem_display(rail.name, name_to_rail, params)
+    out_display = display if display is not None else _elem_display(rail.name, name_to_rail, params)
     out_w = _out_label_w(out_display)
-    cell_x = _snap_grid(ox + bw - BLOCK_PAD - out_w - GAP - CELL_GROUP_W)
-    cell_y = _snap_grid(_cell_y_in_block(oy, hi_count, hi_sizes))
+    # cell_x 由格線層給（同欄對齊到一條垂直線）；未給則沿用舊的靠右對齊。
+    if cell_x is None:
+        cell_x = ox + bw - BLOCK_PAD - out_w - GAP - CELL_GROUP_W
+    cell_x = _snap_grid(cell_x)
+    # cell_y 由格線層給（同列對齊到一條水平線）；未給則沿用舊的依堆疊推導。
+    if cell_y is None:
+        cell_y = _cell_y_in_block(oy, hi_count, hi_sizes)
+    cell_y = _snap_grid(cell_y)
     h_deb_y = cell_y + CELL_H_DEB_Y + CELL_H_DEB_H / 2
     l_deb_y = cell_y + CELL_L_DEB_Y + CELL_L_DEB_H / 2
 
     _, h_deb_id, l_deb_id, o_id = _add_pseqcell_group(b, rail, cell_x, cell_y)
 
+    out_lines = _display_lines(out_display)
+    out_h = LABEL_H * len(out_lines)
     out_x = cell_x + CELL_O_X + CELL_O_W + GAP
-    out_y = cell_y + CELL_O_Y + CELL_O_H / 2 - LABEL_H / 2
+    out_y = cell_y + CELL_O_Y + CELL_O_H / 2 - out_h / 2
     out_id = b.vertex(
-        out_x, out_y, out_w, LABEL_H,
+        out_x, out_y, out_w, out_h,
         style=_STYLE_OUTPUT,
-        value=_escape_xml(out_display),
+        value="<br>".join(_escape_xml(ln) for ln in out_lines),
     )
     eid = b.vid()
     ec = ET.SubElement(
@@ -1057,12 +1271,12 @@ def _build_cell_block(
     if hi_sizes:
         _wire_path_v2(
             b, rail, "hi", h_deb_id, h_deb_y, cell_x,
-            name_to_rail, valid, exported_hilo, params,
+            name_to_rail, valid, exported_hilo, params, cond_trees,
         )
     if lo_sizes:
         _wire_path_v2(
             b, rail, "lo", l_deb_id, l_deb_y, cell_x,
-            name_to_rail, valid, exported_hilo, params,
+            name_to_rail, valid, exported_hilo, params, cond_trees,
         )
 
 
@@ -1071,20 +1285,24 @@ def _estimate_internal_block_size(
     name_to_rail: dict[str, PowerRail],
     valid: set[str],
     params,
+    cond_trees: dict[str, object] | None = None,
+    display: str | None = None,
 ) -> tuple[int, int]:
     """Gate-only block：無 Power Cell、無 Lo；Hi 閘 → 準位形紫色網名標籤。"""
-    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params, cond_trees)
     hi_count = _max_stack_from_sizes(hi_sizes)
-    gate_w = _path_horizontal_gate_width(rail, "hi", name_to_rail, valid, params)
+    gate_w = _path_horizontal_gate_width(rail, "hi", name_to_rail, valid, params, cond_trees)
+    out_label = display if display is not None else _elem_display(rail.name, name_to_rail, params)
+    label_col = _max_leftmost_label_w(rail, ("hi",), name_to_rail, valid, params, cond_trees)
     _, _, block_h = _block_vertical_layout(
         hi_count, 0, hi_group_sizes=hi_sizes, lo_group_sizes=[]
     )
     w = (
         BLOCK_PAD
-        + LABEL_W
+        + label_col
         + (GAP + gate_w if gate_w > 0 else 0)
         + GATE_CELL_GAP
-        + _out_label_w(_elem_display(rail.name, name_to_rail, params))
+        + _out_label_w(out_label)
         + BLOCK_PAD
     )
     return w, block_h
@@ -1101,29 +1319,38 @@ def _build_internal_block(
     valid: set[str],
     exported_hilo: set[tuple[str, str]],
     params,
+    cond_trees: dict[str, object] | None = None,
+    display: str | None = None,
+    cell_x: float | None = None,
+    cell_y: float | None = None,
 ) -> None:
     """Gate-only block：Hi 閘 → 準位形紫色網名標籤（無 Power Cell、無 Lo 路徑）。"""
-    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params)
+    hi_sizes = _effective_group_sizes(rail, "hi", name_to_rail, valid, params, cond_trees)
     hi_count = _max_stack_from_sizes(hi_sizes)
-    # 網名的 Y 中心沿用 output block 的 Hi 錨點，確保閘的垂直堆疊一致。
-    net_cy = (
-        _snap_grid(_cell_y_in_block(oy, hi_count, hi_sizes))
-        + CELL_H_DEB_Y
-        + CELL_H_DEB_H / 2
-    )
-    net_text = _elem_display(rail.name, name_to_rail, params)
+    # 以最後一級閘為基準，跟 Power Cell 一致：cell_y 由格線層給（同列水平對齊），
+    # 未給則沿用舊的依堆疊推導。網名 Y 中心＝該基準再加 Hi_Deb 錨點偏移。
+    if cell_y is None:
+        cell_y = _cell_y_in_block(oy, hi_count, hi_sizes)
+    net_cy = _snap_grid(cell_y) + CELL_H_DEB_Y + CELL_H_DEB_H / 2
+    net_text = display if display is not None else _elem_display(rail.name, name_to_rail, params)
+    net_lines = _display_lines(net_text)
     net_w = _out_label_w(net_text)
-    net_x = _snap_grid(ox + bw - BLOCK_PAD - net_w)
-    net_y = net_cy - LABEL_H / 2
+    net_h = LABEL_H * len(net_lines)
+    # net_x（網名左緣）＝ cell_x_col：使最後一級閘右緣對齊同欄 Power Cell 的最後一級閘。
+    # 未給則沿用舊的靠右對齊。
+    if cell_x is None:
+        cell_x = ox + bw - BLOCK_PAD - net_w
+    net_x = _snap_grid(cell_x)
+    net_y = net_cy - net_h / 2
     net_id = b.vertex(
-        net_x, net_y, net_w, LABEL_H,
+        net_x, net_y, net_w, net_h,
         style=_STYLE_OUTPUT,
-        value=_cond_html(net_text),
+        value="<br>".join(_cond_html(ln) for ln in net_lines),
     )
     if hi_sizes:
         _wire_path_v2(
             b, rail, "hi", net_id, net_cy, net_x,
-            name_to_rail, valid, exported_hilo, params,
+            name_to_rail, valid, exported_hilo, params, cond_trees,
         )
 
 
@@ -1148,25 +1375,62 @@ def generate_drawio(
     name_to_rail = {r.name: r for r in config.rails}
     valid = set(name_to_rail)
     exported_hilo = _exported_hilo_keys(config)
-    outputs = _declaration_order_blocks(config)
+    # output（Power Cell）先排、internal（gate-only）集中排在下方：internal 另起新的一列。
+    all_specs = _block_specs(config)
+    out_specs = [s for s in all_specs if s.rail.seq_type == "output"]
+    int_specs = [s for s in all_specs if s.rail.seq_type == "internal"]
+    specs = out_specs + int_specs
 
-    n = len(outputs)
+    n = len(specs)
     n_cols = _grid_columns(n, opts) if n else 1
-    n_rows = math.ceil(n / n_cols) if n else 1
+    out_rows = math.ceil(len(out_specs) / n_cols) if out_specs else 0
+    slots = list(range(len(out_specs))) + [
+        out_rows * n_cols + j for j in range(len(int_specs))
+    ]
+    cols = [s % n_cols for s in slots]
+    rows = [s // n_cols for s in slots]
+    n_rows = (slots[-1] // n_cols + 1) if slots else 1
 
     sizes = [
         _estimate_block_size(
-            r, exported_hilo, name_to_rail=name_to_rail, valid=valid, params=params
+            s.rail, exported_hilo, name_to_rail=name_to_rail, valid=valid, params=params,
+            cond_trees=s.cond_trees, display=s.display,
         )
-        for r in outputs
+        for s in specs
     ]
     col_widths: list[int] = [0] * n_cols
     row_heights: list[int] = [0] * n_rows
-    for i, (w, h) in enumerate(sizes):
-        col = i % n_cols
-        row = i // n_cols
+    # 同欄「最後一級閘」對齊一條垂直線（Power Cell 與 internal 一致）：
+    # col_max_left = 該欄所有 block 的左側佔寬最大值（含 internal，以其末級閘＋GATE_CELL_GAP 為界）。
+    col_max_left: list[int] = [0] * n_cols
+    col_max_out: list[int] = [0] * n_cols   # 該欄 output 的最大輸出名寬（cell 右側）
+    col_max_net: list[int] = [0] * n_cols   # 該欄 internal 的最大網名寬（net_x 右側）
+    # 同列水平對齊：該列各 block 的 cell_y 偏移（相對 oy）最大值。
+    row_cell_dy: list[int] = [0] * n_rows
+    for s, (w, h), col, row in zip(specs, sizes, cols, rows):
         col_widths[col] = max(col_widths[col], w)
         row_heights[row] = max(row_heights[row], h)
+        left = _cell_left_region(
+            s.rail, exported_hilo, name_to_rail, valid, params, s.cond_trees)
+        col_max_left[col] = max(col_max_left[col], left)
+        disp = s.display if s.display is not None else _elem_display(
+            s.rail.name, name_to_rail, params)
+        if s.rail.seq_type == "output":
+            col_max_out[col] = max(col_max_out[col], _out_label_w(disp))
+        else:
+            col_max_net[col] = max(col_max_net[col], _out_label_w(disp))
+        hi_sizes = _effective_group_sizes(s.rail, "hi", name_to_rail, valid, params, s.cond_trees)
+        dy = _cell_y_in_block(0, _max_stack_from_sizes(hi_sizes), hi_sizes)
+        row_cell_dy[row] = max(row_cell_dy[row], int(dy))
+    # 欄寬要容得下對齊後版面：cell 左緣 + max(output: CELL+GAP+名寬, internal: 網名寬)。
+    for col in range(n_cols):
+        right = max(
+            CELL_GROUP_W + GAP + col_max_out[col] if col_max_out[col] else 0,
+            col_max_net[col],
+        )
+        if right:
+            col_widths[col] = max(
+                col_widths[col], BLOCK_PAD + col_max_left[col] + right + BLOCK_PAD)
 
     col_x = [_snap_grid(opts.margin)]
     for c in range(1, n_cols):
@@ -1174,6 +1438,9 @@ def generate_drawio(
     row_y = [_snap_grid(opts.margin)]
     for r in range(1, n_rows):
         row_y.append(_snap_grid(row_y[r - 1] + row_heights[r - 1] + ROW_GAP))
+    # 同欄 cell/末級閘左緣對齊；同列 cell 水平對齊（cell_y 取該列偏移最大值）。
+    cell_x_col = [col_x[c] + BLOCK_PAD + col_max_left[c] for c in range(n_cols)]
+    cell_y_row = [row_y[r] + row_cell_dy[r] for r in range(n_rows)]
 
     page_w = col_x[-1] + col_widths[-1] + opts.margin if n else 827
     page_h = row_y[-1] + row_heights[-1] + opts.margin if n else 1169
@@ -1215,24 +1482,21 @@ def generate_drawio(
 
     builder = _Builder(root_el)
 
-    for i, rail in enumerate(outputs):
-        col, row = i % n_cols, i // n_cols
-        bw, bh = sizes[i]
-        builder_fn = (
-            _build_internal_block if rail.seq_type == "internal" else _build_cell_block
-        )
-        builder_fn(
-            builder,
-            rail,
-            col_x[col],
-            row_y[row],
-            col_widths[col],
-            row_heights[row],
-            name_to_rail,
-            valid,
-            exported_hilo,
-            params,
-        )
+    for spec, col, row in zip(specs, cols, rows):
+        if spec.rail.seq_type == "internal":
+            _build_internal_block(
+                builder, spec.rail, col_x[col], row_y[row],
+                col_widths[col], row_heights[row],
+                name_to_rail, valid, exported_hilo, params,
+                spec.cond_trees, spec.display, cell_x_col[col], cell_y_row[row],
+            )
+        else:
+            _build_cell_block(
+                builder, spec.rail, col_x[col], row_y[row],
+                col_widths[col], row_heights[row],
+                name_to_rail, valid, exported_hilo, params,
+                spec.cond_trees, spec.display, cell_x_col[col], cell_y_row[row],
+            )
 
     rough = ET.tostring(mxfile, encoding="unicode")
     dom = minidom.parseString(rough)

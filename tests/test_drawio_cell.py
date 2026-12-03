@@ -7,23 +7,30 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from core.cond_ir import resolve_item
+from core.cond_ir import TakeRef, resolve_item
 from core.config_models import Parameter, PowerRail, PowerSeqConfig
+from core.take_expr import Take
 from drawio import generate_drawio
 from drawio.drawio_cell_export import (
     AND_TREE_THRESHOLD,
     EXPORT_CHAR_PT,
     EXPORT_WIRE_MIN,
+    LABEL_H,
     LABEL_STACK_STEP,
+    LABEL_W,
     _child_merge_channel,
     _cond_signal_display,
+    _display_lines,
     _DrawioCond,
     _elem_display,
     _export_wire_extra_for_name,
     _merge_lane_label_w,
     _ReduceRef,
+    _take_symbol_label,
     _Term,
+    _term_label_w,
 )
+from drawio.drawio_export_options import DrawioExportOptions
 from drawio.drawio_geometry import (
     _PSEQCELL_STYLE_H_DEB,
     _PSEQCELL_STYLE_INNER,
@@ -31,6 +38,7 @@ from drawio.drawio_geometry import (
     AND_GATE_W,
     GAP,
     GRID,
+    STROKE_DEFAULT,
     STROKE_HI,
     STROKE_LO,
 )
@@ -709,16 +717,222 @@ def _dim2_output_config(base: str) -> PowerSeqConfig:
         dimensions=["NR", "NC"])
 
 
-def test_long_2d_output_name_label_fits_one_line():
-    """二維 output 名（base[row][col]）過長時，標籤寬要容得下，whiteSpace=wrap 才不折行。"""
-    base = "LONGSIGNAL"  # LONGSIGNAL[0][0] = 16 chars → 128px > 預設 100
-    display = f"{base}[0][0]"
+def test_output_name_range_suffix_on_second_line():
+    """收合輸出名：範圍後綴強制換到第二行（<br>），標籤寬只需容較長行、高＝2 行。"""
+    base = "LONGSIGNAL"
+    name_line = f"{base}[row][col]"
+    range_line = "(row: 0..NR-1; col: 0..NC-1)"
+    value = f"{name_line}<br>{range_line}"
     root = ET.fromstring(generate_drawio(_dim2_output_config(base)))
     labels = [
         c for c in root.iter("mxCell")
-        if (c.get("value") or "") == display and "align=left" in (c.get("style") or "")
+        if (c.get("value") or "") == value and "align=left" in (c.get("style") or "")
     ]
-    assert labels, f"找不到輸出名標籤 {display}"
-    w = float(labels[0].find("mxGeometry").get("width"))
-    assert w >= len(display) * EXPORT_CHAR_PT, (
-        f"標籤寬 {w} 容不下 {display}（需 >= {len(display) * EXPORT_CHAR_PT}）→ 會折行")
+    assert labels, f"找不到換行輸出名標籤 {value!r}"
+    geo = labels[0].find("mxGeometry")
+    w, h = float(geo.get("width")), float(geo.get("height"))
+    longer = max(len(name_line), len(range_line))
+    assert w >= longer * EXPORT_CHAR_PT, f"標籤寬 {w} 容不下較長行（{longer} 字）"
+    assert w < len(f"{name_line}  {range_line}") * EXPORT_CHAR_PT, (
+        "標籤寬不該為整串相加（應只容較長行）")
+    assert h == LABEL_H * 2, f"兩行標籤高應為 {LABEL_H * 2}，實得 {h}"
+
+
+def test_scalar_output_name_single_line_no_break():
+    """純量輸出名無範圍後綴 → 單行、無 <br>、高＝1 行。"""
+    cfg = PowerSeqConfig(rails=[
+        PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+        PowerRail("VOUT", "output", depends_on_hi=["IN_A"], cycle_hi=1, cycle_lo=1),
+    ])
+    root = ET.fromstring(generate_drawio(cfg))
+    labels = [c for c in root.iter("mxCell")
+              if (c.get("value") or "") == "VOUT" and "align=left" in (c.get("style") or "")]
+    assert labels, "找不到純量輸出名 VOUT"
+    assert float(labels[0].find("mxGeometry").get("height")) == LABEL_H
+
+
+class TestDisplayLines:
+    def test_scalar_single_line(self):
+        assert _display_lines("VOUT") == ["VOUT"]
+
+    def test_vector_suffix_second_line(self):
+        assert _display_lines("S0_PWR_OK[row]  (row: 0..NUM_CPU-1)") == [
+            "S0_PWR_OK[row]", "(row: 0..NUM_CPU-1)"]
+
+    def test_2d_suffix_single_second_line(self):
+        assert _display_lines("VV[row][col]  (row: 0..NR-1; col: 0)") == [
+            "VV[row][col]", "(row: 0..NR-1; col: 0)"]
+
+
+class TestTermLabelWidth:
+    def test_short_term_keeps_label_w(self):
+        assert _term_label_w("BAR") == LABEL_W  # 短名不變 → 既有 golden byte 不動
+
+    def test_long_term_widened_to_grid(self):
+        text = "vccvnn_en_hi[row]"  # 17 字 ≈ 136px > 100
+        w = _term_label_w(text)
+        assert w >= len(text) * EXPORT_CHAR_PT
+        assert w % GRID == 0
+
+    def test_long_cond_term_label_not_width_100_in_xml(self):
+        """長條件依賴（單項直連 Deb）→ 標籤框寬 > 100，不再 whiteSpace=wrap 折行。"""
+        cfg = PowerSeqConfig(rails=[
+            PowerRail("A_VERY_LONG_INPUT_NAME", seq_type="input",
+                      deb_cycle_hi=1, deb_cycle_lo=1),
+            PowerRail("VOUT", "output",
+                      depends_on_hi=["A_VERY_LONG_INPUT_NAME"], cycle_hi=1, cycle_lo=1),
+        ])
+        root = ET.fromstring(generate_drawio(cfg))
+        labels = [c for c in root.iter("mxCell")
+                  if "A_VERY_LONG_INPUT_NAME" in (c.get("value") or "")
+                  and "align=right" in (c.get("style") or "")]
+        assert labels, "找不到長輸入條件標籤"
+        w = float(labels[0].find("mxGeometry").get("width"))
+        assert w >= len("A_VERY_LONG_INPUT_NAME") * EXPORT_CHAR_PT, (
+            f"標籤寬 {w} 容不下長名 → 會折行")
+
+
+class TestTakeSymbolLabel:
+    """維度向量 TakeRef → Draw.io 符號索引標籤（row/col 當 genvar、2D 用 [row][col]）。"""
+
+    def _ref(self, base, use, ndim, row, col=None, row_size="NR", col_size="NC"):
+        return TakeRef(base=base, use=use, ref_ndim=ndim, row=row, col=col,
+                       row_size=row_size, col_size=col_size)
+
+    def test_1d_level_same(self):
+        r = self._ref("VCCVNN_PG", "level", 1, Take("same"))
+        assert _take_symbol_label(r) == "VCCVNN_PG[row]"
+
+    def test_1d_hi_same_lowercases_and_suffixes_base(self):
+        r = self._ref("VCCVNN_EN", "hi", 1, Take("same"))
+        assert _take_symbol_label(r) == "vccvnn_en_hi[row]"
+
+    def test_1d_level_specific_offset_substitutes_genvar(self):
+        r = self._ref("FOO", "level", 1, Take("specific", index="gv_row-1"))
+        assert _take_symbol_label(r) == "FOO[row-1]"
+
+    def test_1d_level_specific_absolute(self):
+        r = self._ref("FOO", "level", 1, Take("specific", index="0"))
+        assert _take_symbol_label(r) == "FOO[0]"
+
+    def test_1d_all_reduction_bus_notation(self):
+        r = self._ref("FOO", "level", 1, Take("all", op="or", lo=0), row_size="NUM_CPU")
+        assert _take_symbol_label(r) == "|FOO[NUM_CPU-1:0]"
+
+    def test_2d_same_same_uses_bracket_pair_not_flat(self):
+        r = self._ref("BUS", "level", 2, Take("same"), Take("same"))
+        assert _take_symbol_label(r) == "BUS[row][col]"
+
+    def test_2d_row_fixed_col_all_reduction(self):
+        r = self._ref("BUS", "level", 2, Take("specific", index="gv_row"),
+                      Take("all", op="and", lo=0))
+        assert _take_symbol_label(r) == "&BUS[row][NC-1:0]"
+
+
+class TestDrawioCondTakeRef:
+    """_DrawioCond.take_ref 符號渲染（不再 raise）：cond 用途紫、level 黑。"""
+
+    def _ref(self, base, use):
+        return TakeRef(base=base, use=use, ref_ndim=1, row=Take("same"), col=None,
+                       row_size="NR", col_size="NC")
+
+    def test_level_is_black(self):
+        v = _DrawioCond(valid=set(), name_to_rail={}, params={})
+        t = v.take_ref(self._ref("VCCVNN_PG", "level"))
+        assert t.text == "VCCVNN_PG[row]"
+        assert t.is_cond is False
+
+    def test_hi_cond_is_purple(self):
+        v = _DrawioCond(valid=set(), name_to_rail={}, params={})
+        t = v.take_ref(self._ref("VCCVNN_EN", "hi"))
+        assert t.text == "vccvnn_en_hi[row]"
+        assert t.is_cond is True
+
+    def test_internal_level_is_purple(self):
+        internal = PowerRail("W[0]", seq_type="internal")
+        internal.group_base = "W"
+        internal.dim_params = ["N"]
+        v = _DrawioCond(valid=set(), name_to_rail={"W[0]": internal}, params={})
+        assert v.take_ref(self._ref("W", "level")).is_cond is True
+
+
+def _outs_plus_internal_config() -> PowerSeqConfig:
+    """兩個長短不一的 output ＋ 一個 internal（gate-only）。"""
+    return PowerSeqConfig(rails=[
+        PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+        PowerRail("VSHORT", "output", depends_on_hi=["IN_A"], cycle_hi=1, cycle_lo=1),
+        PowerRail("VOUT_A_LONG_NAME", "output", depends_on_hi=["IN_A"],
+                  cycle_hi=1, cycle_lo=1),
+        PowerRail("COMB_NET", "internal", depends_on_hi=["IN_A"]),
+    ])
+
+
+def _cell_group_boxes(root) -> list:
+    return [c for c in root.iter("mxCell") if (c.get("style") or "").startswith("group;points")]
+
+
+class TestInternalPlacementAndAlignment:
+    def test_internal_block_placed_below_all_outputs(self):
+        """req1：internal（gate-only）集中排在所有 Power Cell 下方（y 大於全部 output 名標籤）。"""
+        root = ET.fromstring(generate_drawio(
+            _outs_plus_internal_config(), options=DrawioExportOptions(grid_columns=1, margin=40)))
+        net = next(c for c in root.iter("mxCell")
+                   if "COMB_NET" in (c.get("value") or ""))
+        net_y = float(net.find("mxGeometry").get("y"))
+        out_ys = [float(c.find("mxGeometry").get("y")) for c in root.iter("mxCell")
+                  if "align=left" in (c.get("style") or "")
+                  and (c.get("value") or "") in ("VSHORT", "VOUT_A_LONG_NAME")]
+        assert out_ys and net_y > max(out_ys), "internal 未排在所有 output 下方"
+
+    def test_power_cells_aligned_in_same_column(self):
+        """req3：同欄兩個 Power Cell 的 x 對齊到同一條垂直線（不因輸出名長短而偏移）。"""
+        root = ET.fromstring(generate_drawio(
+            _outs_plus_internal_config(), options=DrawioExportOptions(grid_columns=1, margin=40)))
+        xs = {float(b.find("mxGeometry").get("x")) for b in _cell_group_boxes(root)}
+        assert len(xs) == 1, f"同欄 Power Cell x 未對齊：{xs}"
+
+    def test_power_cells_aligned_in_same_row(self):
+        """req1：同一列、Hi group 數不同的兩個 Power Cell 對齊到同一條水平線（同 y）。"""
+        cfg = PowerSeqConfig(rails=[
+            PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+            PowerRail("IN_B", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+            PowerRail("OUT1", "output", depends_on_hi_groups=[["IN_A"]],
+                      cycle_hi=1, cycle_lo=1),
+            PowerRail("OUT2", "output", depends_on_hi_groups=[["IN_A"], ["IN_B"]],
+                      cycle_hi=1, cycle_lo=1),
+        ])
+        root = ET.fromstring(generate_drawio(
+            cfg, options=DrawioExportOptions(grid_columns=2, margin=40)))
+        ys = {float(b.find("mxGeometry").get("y")) for b in _cell_group_boxes(root)}
+        assert len(ys) == 1, f"同列 Power Cell y 未對齊：{ys}"
+
+    def test_internal_last_gate_aligned_with_power_cell_column(self):
+        """req2：internal 網名左緣（= 末級閘基準）對齊同欄 Power Cell 的 cell 左緣。"""
+        cfg = PowerSeqConfig(rails=[
+            PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+            PowerRail("IN_B", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+            PowerRail("OUT1", "output", depends_on_hi_groups=[["IN_A"]],
+                      cycle_hi=1, cycle_lo=1),
+            PowerRail("COMB", "internal", depends_on_hi_groups=[["IN_A"], ["IN_B"]]),
+        ])
+        root = ET.fromstring(generate_drawio(
+            cfg, options=DrawioExportOptions(grid_columns=1, margin=40)))
+        cell_x = float(_cell_group_boxes(root)[0].find("mxGeometry").get("x"))
+        net = next(c for c in root.iter("mxCell") if "COMB" in (c.get("value") or ""))
+        assert float(net.find("mxGeometry").get("x")) == cell_x, (
+            "internal 末級閘未與同欄 Power Cell 對齊")
+
+    def test_internal_output_arrow_is_black(self):
+        """req2：internal 的輸出箭頭用黑色（STROKE_DEFAULT），不是 Hi 的紅色。"""
+        root = ET.fromstring(generate_drawio(PowerSeqConfig(rails=[
+            PowerRail("IN_A", seq_type="input", deb_cycle_hi=1, deb_cycle_lo=1),
+            PowerRail("COMB_NET", "internal", depends_on_hi=["IN_A"]),
+        ])))
+        net_id = next(c.get("id") for c in root.iter("mxCell")
+                      if "COMB_NET" in (c.get("value") or ""))
+        edges = [c for c in root.iter("mxCell")
+                 if c.get("edge") == "1" and c.get("target") == net_id]
+        assert edges, "找不到進 internal 網名的箭頭"
+        for e in edges:
+            assert f"strokeColor={STROKE_DEFAULT}" in (e.get("style") or "")
+            assert f"strokeColor={STROKE_HI}" not in (e.get("style") or "")
