@@ -182,8 +182,11 @@ class TestColBackendSliceGuards:
         assert internal_sig("VV[4]") in res.output_values
 
     def test_drawio_supports_col_slices(self):
-        # 階段F：Draw.io 已支援 col slice（逐元素材質化、2D 反扁平標籤）。
+        # 收合：Draw.io 2D col slice → 每分支一個符號 cell（[row][col]＋範圍後綴），不再逐元素展開。
         from drawio import generate_drawio
         xml = generate_drawio(_sliced_2d_config())
         assert xml.lstrip().startswith("<?xml")
-        assert "VV[0][0]" in xml and "VV[1][0]" in xml
+        assert "VV[row][col]&lt;br&gt;(row: 0..NUM_CPU-1; col: 0)" in xml  # col slice（col0）
+        assert ("VV[row][col]&lt;br&gt;(row: 0..NUM_CPU-1; col: 1..NUM_CPU_MEM-1)"
+                in xml)  # else
+        assert "VV[0][0]" not in xml and "VV[1][0]" not in xml  # 不再逐元素

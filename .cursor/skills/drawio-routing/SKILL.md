@@ -65,7 +65,7 @@ Single-input group with no gate: label connects **directly to H_Deb or L_Deb** (
 When `len(terms) ≥ AND_TREE_THRESHOLD` (8):
 
 - **child gate** (left) → **merge gate** (right); stroke `STROKE_DEFAULT`
-- left labels → child (`left_label_x = child_gx − GAP − LABEL_W`)
+- left labels → child (`left_label_x = child_gx − GAP − left_lane_w`；`left_lane_w = max _term_label_w of left lane`，長名自動撐寬不折行)
 - **right labels → merge** in lane between gates; width `merge_lane_w = _merge_lane_label_w(right_terms)`
 - child right → merge left gap = **`_child_merge_channel(right_terms)`** (≥ `GAP + LABEL_W + GAP`, 40pt grid)
 - merge input index 0 reserved for child output; right-side label stack uses index **`ii+1`**
@@ -77,7 +77,7 @@ Inter-group **OR tree** (≥8 branches): child OR → merge OR at fixed **`2×GA
 When `len(parsed_groups) ≥ 2`:
 
 - each group placed at **shared `branch_attach` X**, **stacked vertically** (Hi up / Lo down from group 0 Deb anchor)
-- single-input group: label at `branch_attach − LABEL_W` → OR (or via branch gate output)
+- single-input group: label at `branch_attach − _term_label_w(text)` → OR (or via branch gate output)
 - multi-input group: branch output (merge AND or single gate) → OR
 - OR right edge at `gate_right`; **OR left − branch merge right = `GAP` (40pt)**
 - OR output → **H_Deb** / **L_Deb** at group 0 `deb_anchor_y`
@@ -125,7 +125,7 @@ config) return `None` and are filtered out by `group` / `any_group`.
 `_exported_hilo_keys` walks the same tree via `_CondSignalKeys`.
 Locked by `tests/test_condition_consistency.py` and `tests/test_cond_render.py`.
 
-**維度向量（階段F）：** `_parse_path_group_terms`／`_exported_hilo_keys` 改走 `core.vector_lower.tree_for_rail`（材質化，非 `resolve_condition`），所以 `take_ref` 已攤成具體 Level/Cond 葉、visitor 不再遇到 TakeRef。向量元素的標籤反扁平：level 依賴顯示 `base[row][col]`、`use=hi/lo` 的 cond／匯出紫標顯示 `base[row][col]_hi`（`_cond_signal_display`，兩側共用同字串）。比對仍以 `internal_sig(rail.name)` 為基準（block 自足、靠標籤文字對應，不靠跨 cell 走線），寬度計算改用顯示字串。**ALL 歸約（use=level）** 不攤成多葉，而以單一匯流排記法標籤呈現：`|BASE[N-1:lo]`（or）／`&BASE[row][M-1:lo]`（and），由 `_ReduceRef`／`_DrawioCond.reduce_ref` 產生（`&` 在 XML value 內轉義為 `&amp;`）。
+**維度向量（收合，符號條件樹）：** 維度向量收合成「每 slice 分支 + else 各一塊符號 block」。`_parse_path_group_terms(..., cond_trees)` 吃 `resolve_condition(branch_source, hl)` 的**符號樹**，所以 `take_ref` 保留為 `TakeRef`、visitor 直接走 `_DrawioCond.take_ref` → `_take_symbol_label`。走線面：依賴葉用符號索引（`base[row]`／`base[row][col]`、offset `base[row-1]`、absolute `base[k]`），cond use=hi/lo 的紫標為 `base_hi[row]`（suffix 貼 base、非 `base[row]_hi`）。block 自足、靠標籤文字對應、不跨 cell 走線；`cond_trees` 非 None 時 `_wire_path_v2` 設 `has_export=False`、不畫跨塊匯出紫標。**ALL 歸約**以符號 size 的匯流排記法單一標籤呈現：`|BASE[SIZE-1:lo]`（or）／`&BASE[row][M-1:lo]`（and），由 `_take_symbol_label` 產生（`&` 在 XML value 內轉義為 `&amp;`）。
 
 Purple cond styling: `_cond_html` / `COND_COLOR`.
 

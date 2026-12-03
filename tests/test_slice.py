@@ -191,8 +191,10 @@ class TestBackendSliceGuards:
         assert internal_sig("FOO[1]") in res.output_values
 
     def test_drawio_supports_slices(self):
-        # 階段F：Draw.io 已支援 slice（逐元素材質化），每個元素各畫一個 cell box。
+        # 收合：Draw.io 1D slice → 每分支一個符號 cell（[row]＋範圍後綴），不再逐元素展開。
         from drawio import generate_drawio
         xml = generate_drawio(_sliced_1d_config())
         assert xml.lstrip().startswith("<?xml")
-        assert "FOO[0]" in xml and "FOO[1]" in xml
+        assert "FOO[row]&lt;br&gt;(row: 0)" in xml  # slice 群組（row0），後綴換行
+        assert "FOO[row]&lt;br&gt;(row: 1..NUM_CPU-1)" in xml  # else
+        assert "FOO[0]" not in xml and "FOO[1]" not in xml  # 不再逐元素

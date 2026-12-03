@@ -93,9 +93,9 @@ def _vec_reduce_config(op: str):
 
 
 def test_drawio_1d_all_reduction_bus_notation():
-    """Draw.io：1D 整條 OR 歸約以單一標籤 |BUS[3:0] 呈現（整合煙霧；& 的轉義細節於 reduce_ref 單元測試鎖）。"""
+    """Draw.io：收合後 1D 整條 OR 歸約以單一符號標籤 |BUS[NR-1:0] 呈現（符號 size，不再具體 [3:0]）。"""
     from drawio import generate_drawio
-    assert "|BUS[3:0]" in generate_drawio(_vec_reduce_config("or"))
+    assert "|BUS[NR-1:0]" in generate_drawio(_vec_reduce_config("or"))
 
 
 def test_schemdraw_display_name_1d_single_bracket():
