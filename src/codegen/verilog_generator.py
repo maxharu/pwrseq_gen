@@ -247,6 +247,11 @@ def _emit_dim_vector_cond(lines: list[str], head: PowerRail, s: str,
     else:
         indent = "    "
         lhs_idx = GV_ROW
+    signal_width = max(len(f"{s}_{kind}") for kind in _NO_CONDITION_NOTES)
+    lhs_signals = {
+        kind: f"{s}_{kind}".ljust(signal_width)
+        for kind in _NO_CONDITION_NOTES
+    }
     # row slice：每個 kind 取分支清單（不切片→單一 else 分支）。slices 跨 kind 共用，
     # 故各 kind 的述詞與順序一致，可逐分支 zip 成一個 if/else-if/else 包三條 assign。
     branches_by_kind = {
@@ -259,7 +264,7 @@ def _emit_dim_vector_cond(lines: list[str], head: PowerRail, s: str,
             tree = branches_by_kind[kind][0][1]
             expr = tree.accept(renderer)
             note = f"  {no_cond_note}" if isinstance(tree, Const) else ""
-            lines.append(f"{indent}assign {s}_{kind}[{lhs_idx}] = {expr};{note}")
+            lines.append(f"{indent}assign {lhs_signals[kind]}[{lhs_idx}] = {expr};{note}")
     else:
         preds = [branches_by_kind["hi"][bi][0] for bi in range(n_branches)]
         for bi, pred in enumerate(preds):
@@ -273,7 +278,7 @@ def _emit_dim_vector_cond(lines: list[str], head: PowerRail, s: str,
                 tree = branches_by_kind[kind][bi][1]
                 expr = tree.accept(renderer)
                 note = f"  {no_cond_note}" if isinstance(tree, Const) else ""
-                lines.append(f"{indent}    assign {s}_{kind}[{lhs_idx}] = {expr};{note}")
+                lines.append(f"{indent}    assign {lhs_signals[kind]}[{lhs_idx}] = {expr};{note}")
         lines.append(f"{indent}end")
     if two_d:
         lines.append("    end")

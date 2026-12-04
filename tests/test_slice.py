@@ -138,8 +138,19 @@ class TestVerilogSliceExpansion:
     def test_group_and_else_assigns(self):
         out = self._verilog()
         # group A：hi = boot；else：hi = bar（單項 group 會加括號）
-        assert "assign foo_hi[gv_row] = (boot);" in out
-        assert "assign foo_hi[gv_row] = (bar);" in out
+        assert "assign foo_hi   [gv_row] = (boot);" in out
+        assert "assign foo_hi   [gv_row] = (bar);" in out
+
+    def test_dim_vector_condition_indices_align_across_kinds(self):
+        lines = [
+            line for line in self._verilog().splitlines()
+            if "assign foo_" in line and "[gv_row]" in line
+        ]
+        assert len(lines) == 6
+        assert len({line.index("[gv_row]") for line in lines}) == 1
+        assert "assign foo_hi   [gv_row]" in "\n".join(lines)
+        assert "assign foo_lo   [gv_row]" in "\n".join(lines)
+        assert "assign foo_force[gv_row]" in "\n".join(lines)
 
     def test_not_sliced_has_no_if(self):
         from codegen.verilog_generator import generate_verilog
