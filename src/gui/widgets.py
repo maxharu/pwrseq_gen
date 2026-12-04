@@ -413,6 +413,15 @@ class CondSectionFrame(ctk.CTkFrame):
         key_slot = [gi, ii]
         is_const = name in (DEP_HIGH, DEP_LOW)
         display_name = "High" if name == DEP_HIGH else ("Low" if name == DEP_LOW else name)
+        is_take_handle = bool(
+            not is_const
+            and self.vec_dep
+            and self.vec_dep.owner_ndim() >= 1
+            and self.vec_dep.dep_ndim(name) >= 1
+            and name.endswith("[0]")
+        )
+        if is_take_handle:
+            display_name = name[:-3]
         can_use_hi_lo = (not is_const) and self.is_pseqcell_for(name)
 
         inv_val = False if is_const else bool(self.model.inv[gi][ii])
@@ -453,7 +462,10 @@ class CondSectionFrame(ctk.CTkFrame):
         rh.bind("<ButtonRelease-1>",
                 lambda _e, s=key_slot: self._on_cond_drag_release(s[0]))
 
-        ctk.CTkLabel(top, text=display_name, width=120, anchor="w").pack(side="left", padx=(0, S_SM))
+        dep_label = ctk.CTkLabel(top, text=display_name, width=120, anchor="w")
+        dep_label.pack(side="left", padx=(0, S_SM))
+        if is_take_handle:
+            dep_label._tooltip = Tooltip(dep_label, name)  # type: ignore[attr-defined]
         if not is_const:
             ctk.CTkCheckBox(top, text="Inv", variable=self.inv_vars[key], width=50).pack(side="left", padx=(0, S_SM))
         if can_use_hi_lo:
@@ -517,10 +529,19 @@ class CondSectionFrame(ctk.CTkFrame):
         needs = cell["needs_by_id"].get(self._current_take_form_id(key), ())
         if needs:
             sub.pack(fill="x", padx=(40, 0))
+            controls = []
             for field, label in needs:
-                ctk.CTkLabel(sub, text=label, font=FONT_HINT).pack(side="left", padx=(0, 2))
+                controls.append((
+                    ctk.CTkLabel(sub, text=label, font=FONT_HINT),
+                    (0, 2),
+                ))
                 var = cell["n_var"] if field == "n" else cell["m_var"]
-                ctk.CTkEntry(sub, textvariable=var, width=56).pack(side="left", padx=(0, S_SM))
+                controls.append((
+                    ctk.CTkEntry(sub, textvariable=var, width=56),
+                    (0, S_SM),
+                ))
+            for widget, padx in reversed(controls):
+                widget.pack(side="right", padx=padx)
         else:
             sub.pack_forget()
         self._schedule_groups_height()

@@ -114,8 +114,56 @@ class TestTakeCellOptions:
         finally:
             ed.destroy()
 
+    def test_dimensioned_take_handle_hides_zero_and_has_full_name_tooltip(self, ctk_root):
+        import customtkinter as ctk
+
+        ed, sec, _cell = _sec_add(ctk_root, _sig2_1d(), _sig2_1d() + _sig4_2d(), "SIG4")
+        try:
+            top = sec.rows[(0, 0)].winfo_children()[0]
+            label = next(
+                widget for widget in top.winfo_children()
+                if isinstance(widget, ctk.CTkLabel) and widget.cget("text") == "SIG4"
+            )
+            assert label.cget("text") == "SIG4"
+            assert label._tooltip.text == "SIG4[0]"
+        finally:
+            ed.destroy()
+
+    def test_concrete_bit_zero_keeps_its_index(self, ctk_root):
+        import customtkinter as ctk
+
+        owner = [PowerRail("OWNER", "output")]
+        deps = _sig2_1d()
+        ed = _editor(ctk_root, owner, owner + deps)
+        try:
+            from gui.widgets import COND_TAB
+
+            ed._on_mode_seg(COND_TAB)
+            sec = ed._cond_editor["sections"]["hi"]
+            sec.group_frames[0]["combo"].set("SIG2")
+            sec._add_cond_to_group(0)
+            top = sec.rows[(0, 0)].winfo_children()[0]
+            label = next(
+                widget for widget in top.winfo_children()
+                if isinstance(widget, ctk.CTkLabel) and widget.cget("text") == "SIG2[0]"
+            )
+            assert not hasattr(label, "_tooltip")
+        finally:
+            ed.destroy()
+
 
 class TestTakeCellEdit:
+    def test_sub_options_are_right_aligned(self, ctk_root):
+        ed, _sec, cell = _sec_add(ctk_root, _sig2_1d(), _sig2_1d() + _sig4_2d(), "SIG4")
+        try:
+            assert cell["sub"].winfo_children()
+            assert {
+                widget.pack_info()["side"]
+                for widget in cell["sub"].winfo_children()
+            } == {"right"}
+        finally:
+            ed.destroy()
+
     def test_change_form_writes_model_take(self, ctk_root):
         ed, sec, cell = _sec_add(ctk_root, _sig2_1d(), _sig2_1d() + _sig4_2d(), "SIG4")
         try:
