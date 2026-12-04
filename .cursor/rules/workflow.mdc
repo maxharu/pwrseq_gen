@@ -47,6 +47,7 @@ ci.bat
   - **不主動開 PR**。使用者說「要合併」時，才為該分支開一個 PR（`gh pr create`，標題用 Conventional Commits、描述用繁體中文摘要改了什麼/為什麼/哪支測試證明）。
   - 若該分支已有開放中的 PR，新 commit 推上去即可更新，不要另開。
   - 該分支合併進 `main` 後，下一批修改再從新的 `main` 開新分支。
+  - PR 在 GitHub 確認合併後，若本機仍停留在該功能分支，先確認工作目錄乾淨，再 `git fetch origin` 並以 `git merge --ff-only origin/main` 快轉本機功能分支。若該遠端功能分支仍存在，也用一般 `git push` 同步快轉結果；不得 force-push。工作目錄不乾淨或無法快轉時停止並回報，不得 reset／rebase。
   - 分支命名沿用 Conventional 類型前綴，例：`feat/slice-col`、`fix/drawio-routing`、`docs/readme-slice`。
   - **合併由使用者在 GitHub 上執行**；agent 不自行 merge、不直接 push `main`。
 - Commit 訊息沿用 Conventional Commits + 繁體中文描述，例：`refactor(gui): 條件編輯器與節點清單的編輯邏輯抽成 core 純資料模型`、`fix(drawio): ...`、`test: ...`、`docs: ...`、`ci: ...`。
