@@ -373,6 +373,8 @@ class PowerRail:
     bit_index: int = 0  # 在群組內的 bit 位置
     width_expr: str = "1"  # 群組寬度字串（整數期 "2"；公式期如 "NUM_CPU*2"）
     dim_params: list[str] = field(default_factory=list)  # 所選 0~2 維名（row=dim_params[0]、col=dim_params[1]），供 take/slice 認得幾何
+    hi_take_groups: list[list[dict | None]] = field(default_factory=list)
+    lo_take_groups: list[list[dict | None]] = field(default_factory=list)
 
     def __post_init__(
         self,
@@ -534,6 +536,7 @@ _INPUT_WAVE_RAIL_KEYS = frozenset({
     "hi_mode", "lo_mode", "hi_wave", "lo_wave",
     "hi_groups", "lo_groups", "hi_inv_groups", "lo_inv_groups",
     "hi_use_groups", "lo_use_groups",
+    "hi_take_groups", "lo_take_groups",
     "hi_group_inv", "lo_group_inv", "hi_intra_op", "lo_intra_op",
 })
 
@@ -557,6 +560,8 @@ def input_wave_to_dict(rail: PowerRail) -> dict:
         d["hi_inv_groups"] = rail.hi_inv_groups
     if rail.hi_use_groups:
         d["hi_use_groups"] = rail.hi_use_groups
+    if any(take is not None for group in rail.hi_take_groups for take in group):
+        d["hi_take_groups"] = rail.hi_take_groups
     if any(rail.hi_group_inv):
         d["hi_group_inv"] = rail.hi_group_inv
     if rail.hi_intra_op:
@@ -571,6 +576,8 @@ def input_wave_to_dict(rail: PowerRail) -> dict:
         d["lo_inv_groups"] = rail.lo_inv_groups
     if rail.lo_use_groups:
         d["lo_use_groups"] = rail.lo_use_groups
+    if any(take is not None for group in rail.lo_take_groups for take in group):
+        d["lo_take_groups"] = rail.lo_take_groups
     if any(rail.lo_group_inv):
         d["lo_group_inv"] = rail.lo_group_inv
     if rail.lo_intra_op:
@@ -589,6 +596,7 @@ def apply_input_wave_dict(rail: PowerRail, data: dict) -> None:
     rail.hi_groups = data.get("hi_groups") or []
     rail.hi_inv_groups = data.get("hi_inv_groups") or []
     rail.hi_use_groups = data.get("hi_use_groups") or []
+    rail.hi_take_groups = data.get("hi_take_groups") or []
     rail.hi_group_inv = data.get("hi_group_inv") or []
     rail.hi_intra_op = data.get("hi_intra_op") or []
     rail.lo_mode = data.get("lo_mode", "constant_0")
@@ -596,6 +604,7 @@ def apply_input_wave_dict(rail: PowerRail, data: dict) -> None:
     rail.lo_groups = data.get("lo_groups") or []
     rail.lo_inv_groups = data.get("lo_inv_groups") or []
     rail.lo_use_groups = data.get("lo_use_groups") or []
+    rail.lo_take_groups = data.get("lo_take_groups") or []
     rail.lo_group_inv = data.get("lo_group_inv") or []
     rail.lo_intra_op = data.get("lo_intra_op") or []
 
@@ -621,6 +630,7 @@ def rail_input_wave_spec(rail: PowerRail) -> InputWaveSpec:
         hi_groups=rail.hi_groups,
         hi_inv_groups=rail.hi_inv_groups,
         hi_use_groups=rail.hi_use_groups,
+        hi_take_groups=rail.hi_take_groups,
         hi_group_inv=rail.hi_group_inv,
         hi_intra_op=rail.hi_intra_op,
         lo_mode=rail.lo_mode,
@@ -628,6 +638,7 @@ def rail_input_wave_spec(rail: PowerRail) -> InputWaveSpec:
         lo_groups=rail.lo_groups,
         lo_inv_groups=rail.lo_inv_groups,
         lo_use_groups=rail.lo_use_groups,
+        lo_take_groups=rail.lo_take_groups,
         lo_group_inv=rail.lo_group_inv,
         lo_intra_op=rail.lo_intra_op,
     )
@@ -927,6 +938,7 @@ def _build_rail_from_dict(name: str, seq_type: str, r: dict) -> PowerRail:
         hi_groups=r.get("hi_groups") or [],
         hi_inv_groups=r.get("hi_inv_groups") or [],
         hi_use_groups=r.get("hi_use_groups") or [],
+        hi_take_groups=r.get("hi_take_groups") or [],
         hi_group_inv=r.get("hi_group_inv") or [],
         hi_intra_op=r.get("hi_intra_op") or [],
         lo_mode=r.get("lo_mode", "constant_0"),
@@ -934,6 +946,7 @@ def _build_rail_from_dict(name: str, seq_type: str, r: dict) -> PowerRail:
         lo_groups=r.get("lo_groups") or [],
         lo_inv_groups=r.get("lo_inv_groups") or [],
         lo_use_groups=r.get("lo_use_groups") or [],
+        lo_take_groups=r.get("lo_take_groups") or [],
         lo_group_inv=r.get("lo_group_inv") or [],
         lo_intra_op=r.get("lo_intra_op") or [],
     )

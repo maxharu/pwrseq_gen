@@ -51,8 +51,18 @@ fsm.commit(hi_c, lo_c, force) # Pass B：評估條件、arm 下一拍
 - 因此 `High (1)` 在 INIT=0 時仍從 L 起始、**下一 T** 才拉高（與第 1 節 rise/fall 對稱一致）。不可在 `_input_apply_armed` / `_input_rearm` 針對 constant 模式硬釘準位（會蓋掉 INIT，這是舊 bug）。
 - 實作位置：`simulate()` 以 `_PermitGpioFsm(1 if r.deb_init else 0)` 建立 input FSM；`_input_enable_flags` 須把 `constant_1` 視為「可成立」的條件來源；`_input_inst_hi_lo` 的 Hi **與 Lo 兩側**都要處理 `constant_1` → 1。
 
+## 5. Input Signal cond. 的維度 take
+
+- 1D/2D input 的 `InputWaveSpec` Hi/Lo `depends` 條件可攜帶 `hi_take_groups` / `lo_take_groups`；take 形狀沿用 `core.take_rules`，參照 output 的 `Node` 準位或 PSEQCELL output 的 Hi/Lo/Force 條件。
+- input owner 的座標由 `bit_index` 與 `dim_params`（row-major）還原；`resolve_item()` 建立引用樹，再由 `core.vector_lower.materialize_tree()` 依參數與座標降階。不要在 input evaluator 另刻索引／All 歸約語意。
+- 純量 input 不提供 take；未指定 take 的舊設定維持直接引用。索引超出被引用向量範圍時依 `materialize_take()` 回 LOW（`Const(0)`），反相仍照常套用。
+- 這些是 timing-only 激勵條件，不進 Verilog/C `depends_on`，也不新增 Schemdraw dependency arrows。條件於當拍評估、input GPIO 下一 T 才套用的既有時序不變。
+- Excel 尚不能 round-trip input take；Excel 匯出遇到此欄位必須明確拒絕，不能靜默丟棄。
+
 ## 驗證
 
 `tests/test_timing_sim.py`：`test_output_lo_falls_next_step_ignoring_cycle_lo`（fall == lo_step+1，即使 cycle_lo=4）、`test_output_lo_self_dep_falls_next_step`（dst_fall == src_fall+1）、`test_cycle_hi_ignored_on_output`（rise 不模擬 cycle_hi）。`output/power.json` 實測：`RSMRST_N`@32→`PCH_P0V85A_EN`/`PVNNAON_EN`@33、`PCH_PWROK`@28→`PVCCDD2_EN`@29，皆為來源轉態後 +1T。
 
 起始準位（第 4 節）：`TestInputInitialPolarity`—`test_custom_wave_starts_high_when_deb_init_1`、`test_deb_disabled_still_honors_deb_init`、`test_hi_always_true_starts_from_init_then_rises`、`test_hi_always_false_holds_init_high`、`test_lo_always_true_falls_from_init_high`。
+
+Input take（第 5 節）：`TestVectorTakeInInputWaveSpec` 覆蓋 1D 同索引、2D row/col 對應與越界 LOW；`test_timing_scenario_io.py` 覆蓋 JSON round-trip。

@@ -51,6 +51,30 @@ def test_to_dict_omits_unused_waves():
     assert "hi_wave" not in d
 
 
+def test_take_groups_roundtrip_in_timing_scenario():
+    hi_take = {"row": {"kind": "specific", "index": "gv_row-1"}}
+    lo_take = {"row": {"kind": "all", "op": "or", "lo": 1}}
+    scenario = TimingScenario(
+        inputs={
+            "IN[0]": InputWaveSpec(
+                hi_mode="depends",
+                hi_groups=[["OUT[0]"]],
+                hi_use_groups=[["hi"]],
+                hi_take_groups=[[hi_take]],
+                lo_mode="depends",
+                lo_groups=[["OUT[0]"]],
+                lo_use_groups=[["force"]],
+                lo_take_groups=[[lo_take]],
+            ),
+        },
+    )
+
+    restored = TimingScenario.from_dict(scenario.to_dict())
+
+    assert restored.inputs["IN[0]"].hi_take_groups == [[hi_take]]
+    assert restored.inputs["IN[0]"].lo_take_groups == [[lo_take]]
+
+
 def test_resolve_sidecar(tmp_path):
     proj = tmp_path / "board_pseq.json"
     proj.write_text(json.dumps({"rails": [], "module_name": "T"}), encoding="utf-8")

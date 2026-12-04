@@ -196,3 +196,44 @@ class TestExportRoundtrip:
             wb.close()
         finally:
             os.unlink(out)
+
+
+class TestExcelTakeGuard:
+    def test_export_rejects_input_take_without_creating_file(self, tmp_path):
+        cfg = PowerSeqConfig(
+            rails=[
+                PowerRail(
+                    "IN",
+                    seq_type="input",
+                    hi_mode="depends",
+                    hi_groups=[["OUT[0]"]],
+                    hi_take_groups=[[{"row": {"kind": "same"}}]],
+                ),
+            ],
+        )
+        out = tmp_path / "input_take.xlsx"
+
+        with pytest.raises(ValueError, match="cannot preserve input timing vector takes"):
+            export_powerseq_to_excel(cfg, str(out))
+
+        assert not out.exists()
+
+    def test_export_rejects_rail_take_even_when_scenario_overrides_it(self, tmp_path):
+        cfg = PowerSeqConfig(
+            rails=[
+                PowerRail(
+                    "IN",
+                    seq_type="input",
+                    hi_mode="depends",
+                    hi_groups=[["OUT[0]"]],
+                    hi_take_groups=[[{"row": {"kind": "same"}}]],
+                ),
+            ],
+            timing_scenario={"inputs": {"IN": {"hi_mode": "constant_0"}}},
+        )
+        out = tmp_path / "input_take_override.xlsx"
+
+        with pytest.raises(ValueError, match="cannot preserve input timing vector takes"):
+            export_powerseq_to_excel(cfg, str(out))
+
+        assert not out.exists()

@@ -4,7 +4,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
-from core.config_models import PowerRail, PowerSeqConfig
+from core.config_models import Parameter, PowerRail, PowerSeqConfig
 
 
 class TestPowerRail:
@@ -198,3 +198,32 @@ class TestPowerSeqConfig:
         assert out["rails"][0]["hi_mode"] == "custom"
         assert out["rails"][0]["hi_wave"] == "01"
         assert "inputs" not in out.get("timing_scenario", {})
+
+    def test_input_vector_takes_roundtrip_in_bit_records(self):
+        take = {"row": {"kind": "same"}}
+        rails = [
+            PowerRail(
+                f"IN[{i}]",
+                seq_type="input",
+                group_base="IN",
+                bit_index=i,
+                width_expr="N",
+                dim_params=["N"],
+                hi_mode="depends",
+                hi_groups=[["OUT[0]"]],
+                hi_use_groups=[["hi"]],
+                hi_take_groups=[[take]],
+            )
+            for i in range(2)
+        ]
+        cfg = PowerSeqConfig(
+            rails=rails,
+            parameters=[Parameter("N", 2)],
+            dimensions=["N"],
+        )
+
+        encoded = cfg.to_dict()
+        assert encoded["rails"][0]["bits"][0]["hi_take_groups"] == [[take]]
+        restored = PowerSeqConfig.from_dict(encoded)
+
+        assert [r.hi_take_groups for r in restored.rails] == [[[take]], [[take]]]

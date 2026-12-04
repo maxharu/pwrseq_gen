@@ -485,6 +485,28 @@ def _resolve_scenario(config: PowerSeqConfig) -> TimingScenario:
     return build_timing_scenario(config)
 
 
+def _scenario_has_input_takes(scenario: TimingScenario) -> bool:
+    for spec in scenario.inputs.values():
+        for side in ("hi", "lo"):
+            groups = getattr(spec, f"{side}_take_groups")
+            if any(take is not None for group in groups for take in group):
+                return True
+    return False
+
+
+def _config_has_input_takes(config: PowerSeqConfig) -> bool:
+    return any(
+        any(
+            take is not None
+            for groups in (rail.hi_take_groups, rail.lo_take_groups)
+            for group in groups
+            for take in group
+        )
+        for rail in config.rails
+        if rail.seq_type == "input"
+    )
+
+
 def export_powerseq_to_excel(
     config: PowerSeqConfig,
     path: str,
@@ -492,6 +514,19 @@ def export_powerseq_to_excel(
     template_path: str | None = None,
 ) -> None:
     """Write config to Excel template format (.xlsx or .xlsm)."""
+    if _config_has_input_takes(config):
+        raise ValueError(
+            "Excel export cannot preserve input timing vector takes; "
+            "remove the take selections or export the project JSON instead."
+        )
+
+    scenario = _resolve_scenario(config)
+    if _scenario_has_input_takes(scenario):
+        raise ValueError(
+            "Excel export cannot preserve input timing vector takes; "
+            "remove the take selections or export the project JSON instead."
+        )
+
     out_ext = os.path.splitext(path)[1].lower()
     if template_path:
         tpl = _resolve_template(template_path)
@@ -500,7 +535,6 @@ def export_powerseq_to_excel(
     else:
         tpl = _resolve_template(None)
     wb = load_workbook(tpl)
-    scenario = _resolve_scenario(config)
     cond_signals = _gather_cond_signal_names(config)
 
     _write_config(_find_sheet(wb, "key"), config, scenario)

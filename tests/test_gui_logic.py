@@ -1,5 +1,6 @@
 """Tests for GUI pure logic extracted from PowerSeqGUI."""
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -213,6 +214,46 @@ class TestCondDepOptionsRefresh:
             assert "RENAMED" in vals
             assert "SIG_1" not in vals
             assert vals[-2:] == ["High", "Low"]
+        finally:
+            sec.destroy()
+
+
+class TestCondGroupSearchAndLayout:
+    def test_group_picker_filters_without_accepting_partial_input(self, ctk_root):
+        from core.cond_edit import CondEditModel
+        from gui.widgets import CondSectionFrame
+
+        options = ["ALPHA_IN", "ALPHA_OUT", "BETA", "High", "Low"]
+        sec = CondSectionFrame(
+            ctk_root,
+            kind="hi",
+            get_dep_options=lambda: options,
+            is_pseqcell_for=lambda _n: True,
+            model=CondEditModel(),
+        )
+        try:
+            ctk_root.update_idletasks()
+            group = sec.group_frames[0]
+            assert group["add_button"].winfo_manager() == "pack"
+            assert group["frame"].winfo_reqheight() < 160
+
+            combo = group["combo"]
+            combo.set("ALPHA")
+            sec._on_dep_picker_key(0, SimpleNamespace(keysym="a"))
+            assert list(combo.cget("values")) == ["ALPHA_IN", "ALPHA_OUT"]
+            assert group["add_button"].cget("state") == "disabled"
+            sec._add_cond_to_group(0)
+            assert sec.model.groups[0] == []
+
+            combo.set("unknown")
+            sec._on_dep_picker_key(0, SimpleNamespace(keysym="n"))
+            assert list(combo.cget("values")) == []
+            assert group["search_status"].cget("text") == "No matching signals"
+
+            combo.set("ALPHA_OUT")
+            sec._on_dep_selected(0, "ALPHA_OUT")
+            assert list(combo.cget("values")) == options
+            assert group["add_button"].cget("state") == "normal"
         finally:
             sec.destroy()
 

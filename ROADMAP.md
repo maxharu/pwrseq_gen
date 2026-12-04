@@ -654,6 +654,12 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   但以 output 樣式（非紫色）呈現；C／Excel 比照 internal 拋 `NotImplementedError`（`assert_backend_no_internal`
   一併擋）。GUI 在 Timing 區加 **Enable Cell** 開關，關閉→Hi-only 編輯器。`tests/test_no_cell_output.py`（16 支，
   分層：模型→validator→cond_ir→Verilog→Sim→lanes→Draw.io→GUI→守門）。
+- **Input Timing 維度 take（已完成）**：1D/2D input 的 Hi／Lo `Signal cond.` 沿用 output 條件列上的 take 編輯器，
+  儲存 `hi_take_groups`／`lo_take_groups` 到 `InputWaveSpec` 與 input rail JSON；模擬時以 input bit 的 row/col 座標
+  將 TakeRef 材質化，Node 讀準位、Hi/Lo/Force 讀 output 條件，越界依既有 take 規則為 LOW，且仍於下一 T 套用轉態。
+  不改 Constant／Custom wave、Schemdraw 箭頭或 Verilog/C；Excel 不支援保存 input take，因此含此設定的匯出明確拒絕。
+  測試：`test_gui_take.py::TestInputTakeEditor`、`test_timing_sim.py::TestVectorTakeInInputWaveSpec`、
+  `test_timing_scenario_io.py`、`test_config_models.py`、`test_excel_export.py::TestExcelTakeGuard`。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
