@@ -54,6 +54,8 @@ class CondSectionFrame(ctk.CTkFrame):
                  get_self_name: Optional[Callable[[], str]] = None,
                  vec_dep=None,
                  **kwargs):
+        kwargs.setdefault("width", 1)
+        kwargs.setdefault("height", 1)
         super().__init__(master, fg_color="transparent", **kwargs)
         self.kind = kind
         self.theme = COND_THEME[kind]
@@ -76,6 +78,7 @@ class CondSectionFrame(ctk.CTkFrame):
         self.group_intra_op_vars: dict[int, ctk.StringVar] = {}
         self.rows: dict[tuple[int, int], ctk.CTkFrame] = {}
         self.group_frames: list[dict] = []
+        self._groups_height_job: str | None = None
 
         self._cond_drag_state: Optional[dict] = None
         self._group_drag_state: Optional[dict] = None
@@ -109,11 +112,15 @@ class CondSectionFrame(ctk.CTkFrame):
             if combo is None:
                 continue
             cur = combo.get()
+            gf["dep_options"] = opts
             combo.configure(values=opts)
             if cur in opts:
                 combo.set(cur)
             else:
                 combo.set(opts[0])
+            gf["last_dep"] = combo.get()
+            gf["add_button"].configure(
+                state="normal" if combo.get() in opts and combo.get() else "disabled")
             self._refresh_vec_controls(gi)
 
     def _allowed_use_labels(self, name: str) -> list[str]:
@@ -130,15 +137,16 @@ class CondSectionFrame(ctk.CTkFrame):
         return labels
 
     def _build_ui(self):
-        toolbar = ctk.CTkFrame(self, fg_color="transparent")
+        toolbar = ctk.CTkFrame(self, fg_color="transparent", width=1, height=1)
         toolbar.pack(fill="x", pady=(0, S_SM))
         ctk.CTkLabel(toolbar, text="group 內 Operation, groups 間 OR",
                      font=FONT_HINT, text_color="gray").pack(side="left", padx=(0, S_MD))
         ctk.CTkButton(toolbar, text="+ Add Group", width=100,
                       command=self.add_group).pack(side="left")
 
-        self.groups_container = ctk.CTkFrame(self, fg_color="transparent")
-        self.groups_container.pack(fill="x")
+        self.groups_container = ctk.CTkScrollableFrame(
+            self, fg_color="transparent", width=1, height=1)
+        self.groups_container.pack(fill="both", expand=True)
         self._rebuild_groups_ui()
 
     def _rebuild_groups_ui(self):
@@ -159,6 +167,7 @@ class CondSectionFrame(ctk.CTkFrame):
         self.model.normalize()
         for gi in range(len(self.groups)):
             self._add_group_ui(gi)
+        self._schedule_groups_height()
 
     def _add_group_ui(self, gi: int):
         group = self.groups[gi]
@@ -168,16 +177,20 @@ class CondSectionFrame(ctk.CTkFrame):
             border_color=self.theme["border"],
             border_width=1,
             corner_radius=6,
+            width=1,
+            height=1,
         )
         frame.pack(fill="x", pady=S_XS, padx=(S_LG, S_SM))
 
         gi_slot = [gi]
         frame._gi_slot = gi_slot  # type: ignore[attr-defined]
 
-        group_bg = _resolve_ctk_color(frame.cget("fg_color"))
-        header = _make_hscroll_row(frame, bg_color=group_bg, row_height=34)
+        header = ctk.CTkFrame(frame, fg_color="transparent", width=1, height=1)
+        header.pack(fill="x", padx=S_SM, pady=S_XS)
+        select_row = ctk.CTkFrame(header, fg_color="transparent", width=1, height=1)
+        select_row.pack(fill="x")
 
-        handle = ctk.CTkLabel(header, text="\u2261", width=18,
+        handle = ctk.CTkLabel(select_row, text="\u2261", width=18,
                               text_color=("gray40", "gray70"), cursor="hand2")
         handle.pack(side="left", padx=(0, S_SM))
         handle.bind("<ButtonPress-1>",
@@ -187,21 +200,38 @@ class CondSectionFrame(ctk.CTkFrame):
         handle.bind("<ButtonRelease-1>",
                     lambda _e: self._on_group_drag_release())
 
-        title_label = ctk.CTkLabel(header, text=f"Group {gi + 1}",
+        title_label = ctk.CTkLabel(select_row, text=f"Group {gi + 1}",
                      text_color=self.theme["text"],
                      font=FONT_CHIP, width=56)
         title_label.pack(side="left", padx=(0, S_SM))
 
         dep_options = self.get_dep_options() or [""]
         combo = ctk.CTkComboBox(
-            header, values=dep_options, width=100,
-            command=lambda _v, s=gi_slot: self._refresh_vec_controls(s[0]))
-        combo.pack(side="left", padx=(0, S_SM))
+            select_row, values=dep_options, width=160,
+            command=lambda value, s=gi_slot: self._on_dep_selected(s[0], value))
+        combo.pack(side="left", fill="x", expand=True, padx=(0, S_SM))
         combo.set(dep_options[0])
+        combo.bind(
+            "<KeyRelease>",
+            lambda event, s=gi_slot: self._on_dep_picker_key(s[0], event),
+        )
+
+        add_button = ctk.CTkButton(
+            select_row, text="+ Add", width=64,
+            command=lambda s=gi_slot: self._add_cond_to_group(s[0]),
+        )
+        add_button.pack(side="right")
+
+        control_row = ctk.CTkFrame(header, fg_color="transparent", width=1, height=1)
+        control_row.pack(fill="x", pady=(S_XS, 0))
+        search_status = ctk.CTkLabel(
+            control_row, text="", font=FONT_HINT, text_color=("gray40", "gray60"),
+        )
+        search_status.pack(side="left", padx=(0, S_SM))
+        vec_slot = ctk.CTkFrame(control_row, fg_color="transparent", width=1, height=1)
+        vec_slot.pack(side="left", padx=(0, S_SM))
 
         # vector 消費模式 + 指定 bit（固定佔位，選到 vector base 時才顯示內容，保持排序）
-        vec_slot = ctk.CTkFrame(header, fg_color="transparent")
-        vec_slot.pack(side="left", padx=(0, S_SM))
         mode_var = ctk.StringVar(value=VEC_MODE_PICK)
         mode_menu = ctk.CTkOptionMenu(
             vec_slot, values=list(VEC_MODES), variable=mode_var, width=96,
@@ -209,20 +239,16 @@ class CondSectionFrame(ctk.CTkFrame):
         bit_var = ctk.StringVar(value="0")
         bit_menu = ctk.CTkOptionMenu(vec_slot, values=["0"], variable=bit_var, width=56)
 
-        ctk.CTkButton(header, text="+ Add", width=56,
-                      command=lambda s=gi_slot: self._add_cond_to_group(s[0])).pack(
-            side="left", padx=(0, S_SM)
-        )
-        ctk.CTkButton(header, text="Del Group", width=72,
-                      command=lambda s=gi_slot: self._remove_group(s[0])).pack(
-            side="left", padx=(0, S_SM)
-        )
+        ctk.CTkButton(
+            control_row, text="Del Group", width=80,
+            command=lambda s=gi_slot: self._remove_group(s[0]),
+        ).pack(side="right")
 
         op_init = intra_op_label(self.group_intra_op[gi] if gi < len(self.group_intra_op) else "and")
         op_var = ctk.StringVar(value=op_init)
         self.group_intra_op_vars[gi] = op_var
         op_var.trace_add("write", lambda *_a, s=gi_slot: self._on_group_intra_op_changed(s[0]))
-        op_row = ctk.CTkFrame(header, fg_color="transparent")
+        op_row = ctk.CTkFrame(control_row, fg_color="transparent", width=1, height=1)
         op_row.pack(side="left", padx=(0, S_SM))
         ctk.CTkLabel(op_row, text="Op", font=FONT_HINT).pack(side="left", padx=(0, 4))
         ctk.CTkOptionMenu(
@@ -235,14 +261,18 @@ class CondSectionFrame(ctk.CTkFrame):
             self.group_inv_vars[gi] = gvar
             gvar.trace_add("write", lambda *_a, s=gi_slot: self._on_group_inv_changed(s[0]))
             ctk.CTkCheckBox(
-                header, text="Inv", variable=gvar, width=72,
+                control_row, text="Inv", variable=gvar, width=72,
             ).pack(side="left", padx=(0, S_SM))
 
-        list_frame = ctk.CTkFrame(frame, fg_color="transparent")
+        list_frame = ctk.CTkFrame(frame, fg_color="transparent", width=1, height=1)
         # list_frame 在首列加入時才 pack
         self.group_frames.append({
             "frame": frame,
             "combo": combo,
+            "dep_options": dep_options,
+            "last_dep": combo.get(),
+            "add_button": add_button,
+            "search_status": search_status,
             "vec_slot": vec_slot,
             "mode_menu": mode_menu,
             "mode_var": mode_var,
@@ -257,6 +287,76 @@ class CondSectionFrame(ctk.CTkFrame):
             self._add_cond_row(gi, name, ii)
 
         self._refresh_vec_controls(gi)
+        add_button.configure(
+            state="normal" if combo.get() in dep_options and combo.get() else "disabled")
+
+    def _on_dep_selected(self, gi: int, value: str) -> None:
+        if not (0 <= gi < len(self.group_frames)):
+            return
+        gf = self.group_frames[gi]
+        if value not in gf["dep_options"]:
+            return
+        gf["combo"].configure(values=gf["dep_options"])
+        gf["last_dep"] = value
+        gf["add_button"].configure(state="normal")
+        gf["search_status"].configure(text="")
+        self._refresh_vec_controls(gi)
+
+    def _on_dep_picker_key(self, gi: int, event) -> str | None:
+        if not (0 <= gi < len(self.group_frames)):
+            return None
+        gf = self.group_frames[gi]
+        combo = gf["combo"]
+        options = gf["dep_options"]
+        query = combo.get().strip().casefold()
+
+        if event.keysym == "Escape":
+            combo.set(gf["last_dep"])
+            combo.configure(values=options)
+            gf["add_button"].configure(
+                state="normal" if gf["last_dep"] in options and gf["last_dep"] else "disabled")
+            gf["search_status"].configure(text="")
+            self._refresh_vec_controls(gi)
+            return "break"
+
+        matches = [option for option in options if query in option.casefold()]
+        if event.keysym in ("Down", "Return"):
+            if combo.get() in options:
+                self._on_dep_selected(gi, combo.get())
+                if event.keysym == "Return":
+                    return "break"
+            elif event.keysym == "Return" and len(matches) == 1:
+                combo.set(matches[0])
+                self._on_dep_selected(gi, matches[0])
+                return "break"
+            if matches:
+                combo._open_dropdown_menu()
+            return "break"
+
+        combo.configure(values=matches)
+        gf["add_button"].configure(
+            state="normal" if combo.get() in options and combo.get() else "disabled")
+        gf["search_status"].configure(
+            text="No matching signals" if query and not matches else "")
+        self._refresh_vec_controls(gi)
+        return None
+
+    def _schedule_groups_height(self) -> None:
+        if self._groups_height_job is None:
+            self._groups_height_job = self.after_idle(self._sync_groups_height)
+
+    def _sync_groups_height(self) -> None:
+        self._groups_height_job = None
+        if not self.winfo_exists():
+            return
+        self.update_idletasks()
+        content_height = sum(
+            group["frame"].winfo_reqheight() + 2 * S_XS
+            for group in self.group_frames
+        )
+        height = min(180, max(48, content_height))
+        if int(self.groups_container.cget("height")) != height:
+            self.groups_container.configure(height=height)
 
     # ---- vector 相依下拉：模式 / bit 控制 ----
     def _refresh_vec_controls(self, gi: int):
@@ -332,15 +432,15 @@ class CondSectionFrame(ctk.CTkFrame):
             "write", lambda *_, s=key_slot: self._on_use_changed(s[0], s[1]))
 
         list_frame = self.group_frames[gi]["list_frame"]
-        if not list_frame.winfo_ismapped():
+        if not list_frame.winfo_manager():
             list_frame.pack(fill="x", padx=S_SM, pady=(0, S_XS))
 
         # 外層垂直容器：top（控制列）＋ sub（取法子選項列，僅維度向量取法需要時出現）
-        row = ctk.CTkFrame(list_frame, fg_color="transparent")
+        row = ctk.CTkFrame(list_frame, fg_color="transparent", width=1, height=1)
         row.pack(fill="x", pady=1)
         row._key_slot = key_slot  # type: ignore[attr-defined]
         self.rows[key] = row
-        top = ctk.CTkFrame(row, fg_color="transparent")
+        top = ctk.CTkFrame(row, fg_color="transparent", width=1, height=1)
         top.pack(fill="x")
 
         rh = ctk.CTkLabel(top, text="\u2261", width=18,
@@ -363,6 +463,7 @@ class CondSectionFrame(ctk.CTkFrame):
             self._build_take_cell(top, row, key, name)
         ctk.CTkButton(top, text="Del", width=50,
                       command=lambda s=key_slot: self._remove_cond_by_key((s[0], s[1]))).pack(side="left")
+        self._schedule_groups_height()
 
     # ---- per-row 取法（§6）：維度向量相依才出現 ----
     def _build_take_cell(self, top, row, key: tuple[int, int], name: str) -> None:
@@ -392,7 +493,7 @@ class CondSectionFrame(ctk.CTkFrame):
         ctk.CTkLabel(top, text="\u53d6\u6cd5", font=FONT_HINT).pack(side="left", padx=(S_SM, 2))
         menu = ctk.CTkOptionMenu(top, values=labels, variable=form_var, width=150)
         menu.pack(side="left", padx=(0, S_SM))
-        sub = ctk.CTkFrame(row, fg_color="transparent")
+        sub = ctk.CTkFrame(row, fg_color="transparent", width=1, height=1)
 
         cell = {"form_var": form_var, "n_var": n_var, "m_var": m_var, "sub": sub,
                 "menu": menu, "id_by_label": id_by_label, "needs_by_id": needs_by_id}
@@ -422,6 +523,7 @@ class CondSectionFrame(ctk.CTkFrame):
                 ctk.CTkEntry(sub, textvariable=var, width=56).pack(side="left", padx=(0, S_SM))
         else:
             sub.pack_forget()
+        self._schedule_groups_height()
 
     def _on_take_form_changed(self, key: tuple[int, int]) -> None:
         self._render_take_sub(key)
@@ -476,12 +578,15 @@ class CondSectionFrame(ctk.CTkFrame):
     def add_group(self):
         self.model.add_group()
         self._add_group_ui(len(self.groups) - 1)
+        self._schedule_groups_height()
         self._fire_change()
 
     def _add_cond_to_group(self, gi: int):
+        if not (0 <= gi < len(self.group_frames)):
+            return
         gf = self.group_frames[gi]
         sel = gf["combo"].get()
-        if not sel:
+        if not sel or sel not in gf["dep_options"]:
             return
         names, group_op, take = self._expand_selection(gf, sel)
         if group_op is not None and 0 <= gi < len(self.model.group_intra_op):
@@ -497,6 +602,7 @@ class CondSectionFrame(ctk.CTkFrame):
                 self._add_cond_row(gi, dep_key)
                 added = True
         if added:
+            self._schedule_groups_height()
             self._fire_change()
 
     def _expand_selection(
@@ -814,6 +920,8 @@ class InputWaveSidePanel(ctk.CTkFrame):
         vec_dep=None,
         **kwargs,
     ):
+        kwargs.setdefault("width", 1)
+        kwargs.setdefault("height", 1)
         super().__init__(master, fg_color="transparent", **kwargs)
         self.side = side
         self.on_change = on_change
@@ -824,6 +932,7 @@ class InputWaveSidePanel(ctk.CTkFrame):
         groups = getattr(spec, f"{prefix}_groups") or []
         inv_groups = getattr(spec, f"{prefix}_inv_groups") or []
         use_groups = getattr(spec, f"{prefix}_use_groups") or []
+        take_groups = getattr(spec, f"{prefix}_take_groups") or []
         group_inv = getattr(spec, f"{prefix}_group_inv") or []
         intra_op = getattr(spec, f"{prefix}_intra_op") or []
 
@@ -836,7 +945,7 @@ class InputWaveSidePanel(ctk.CTkFrame):
         )
         hint.pack(fill="x", pady=(0, S_XS))
 
-        mode_row = ctk.CTkFrame(self, fg_color="transparent")
+        mode_row = ctk.CTkFrame(self, fg_color="transparent", width=1, height=1)
         mode_row.pack(fill="x", pady=(0, S_SM))
         ctk.CTkLabel(mode_row, text="Mode:", font=FONT_BODY).pack(side="left", padx=(0, S_SM))
         self._mode_menu = ctk.CTkOptionMenu(
@@ -848,7 +957,8 @@ class InputWaveSidePanel(ctk.CTkFrame):
         self._mode_menu.set(INPUT_WAVE_LABEL_BY_MODE.get(mode, "Signal cond."))
         self._mode_menu.pack(side="left")
 
-        self._opt_slot = ctk.CTkFrame(self, fg_color="transparent")
+        self._opt_slot = ctk.CTkFrame(
+            self, fg_color="transparent", width=1, height=1)
         self._opt_slot.pack(fill="x")
 
         self._wave_var = tk.StringVar(value=wave)
@@ -869,6 +979,7 @@ class InputWaveSidePanel(ctk.CTkFrame):
                 groups=groups,
                 inv_groups=inv_groups,
                 use_groups=use_groups,
+                take_groups=take_groups,
                 group_inv=group_inv,
                 group_intra_op=intra_op,
             ),
@@ -885,6 +996,8 @@ class InputWaveSidePanel(ctk.CTkFrame):
                 self.on_change()
             except TypeError:
                 self.on_change()
+        if self._on_layout_change:
+            self.after_idle(self._on_layout_change)
 
     def _mode_value(self) -> str:
         return INPUT_WAVE_MODE_BY_LABEL.get(self._mode_menu.get(), "depends")
@@ -928,6 +1041,7 @@ class InputWaveSidePanel(ctk.CTkFrame):
             out["groups"] = self._cond_section.get_groups()
             out["inv_groups"] = self._cond_section.get_inv_groups()
             out["use_groups"] = self._cond_section.get_use_groups()
+            out["take_groups"] = self._cond_section.get_take_groups()
             out["group_inv"] = self._cond_section.get_group_inv()
             out["intra_op"] = self._cond_section.get_group_intra_op()
         return out
@@ -998,6 +1112,7 @@ class InputWaveCondFrame(ctk.CTkFrame):
             hi_groups=hi.get("groups") or [],
             hi_inv_groups=hi.get("inv_groups") or [],
             hi_use_groups=hi.get("use_groups") or [],
+            hi_take_groups=hi.get("take_groups") or [],
             hi_group_inv=hi.get("group_inv") or [],
             hi_intra_op=hi.get("intra_op") or [],
             lo_mode=lo["mode"],
@@ -1005,6 +1120,7 @@ class InputWaveCondFrame(ctk.CTkFrame):
             lo_groups=lo.get("groups") or [],
             lo_inv_groups=lo.get("inv_groups") or [],
             lo_use_groups=lo.get("use_groups") or [],
+            lo_take_groups=lo.get("take_groups") or [],
             lo_group_inv=lo.get("group_inv") or [],
             lo_intra_op=lo.get("intra_op") or [],
         )
@@ -1490,16 +1606,38 @@ class RailEditorFrame(ctk.CTkFrame):
             w.destroy()
         self._bit_link_vars = []
         self._bit_checkboxes = []
+        grid_cols = self._input_bit_grid_columns(n)
         for i in range(n):
             checked = prev[i] if keep else (i == self._active_bit)
             var = ctk.BooleanVar(value=checked)
             cb = ctk.CTkCheckBox(self._bit_box, text=str(i), variable=var, width=44)
-            cb.pack(side="left", padx=(0, S_XS))
+            if grid_cols is None:
+                cb.pack(side="left", padx=(0, S_XS))
+            else:
+                cb.grid(
+                    row=i // grid_cols,
+                    column=i % grid_cols,
+                    sticky="w",
+                    padx=(0, S_XS),
+                    pady=1,
+                )
             handler = lambda e, idx=i: self._on_bit_checkbox_click(idx, e)
             cb._canvas.bind("<Button-1>", handler)
             cb._text_label.bind("<Button-1>", handler)
             self._bit_link_vars.append(var)
             self._bit_checkboxes.append(cb)
+
+    def _input_bit_grid_columns(self, n: int) -> int | None:
+        """2D input 的 bit 選擇器依 col 維度排列；其他訊號維持單列。"""
+        if self.var_type.get() != "input":
+            return None
+        dims = self._selected_dim_params()
+        if len(dims) < 2:
+            return None
+        for parameter in self._parameters():
+            if getattr(parameter, "name", None) == dims[1]:
+                return max(1, min(n, int(parameter.value)))
+        return None
 
     def _on_bit_checkbox_click(self, idx: int, event):
         """Explorer 風格 anchor + Shift 區間（取代 CTkCheckBox 內建 toggle）。"""
@@ -1629,6 +1767,8 @@ class RailEditorFrame(ctk.CTkFrame):
                         copy.deepcopy(getattr(src, f"{side}_inv_groups")))
                 setattr(dst, f"{side}_use_groups",
                         copy.deepcopy(getattr(src, f"{side}_use_groups")))
+                setattr(dst, f"{side}_take_groups",
+                        copy.deepcopy(getattr(src, f"{side}_take_groups")))
                 setattr(dst, f"{side}_group_inv", list(getattr(src, f"{side}_group_inv")))
                 setattr(dst, f"{side}_intra_op", list(getattr(src, f"{side}_intra_op")))
             return

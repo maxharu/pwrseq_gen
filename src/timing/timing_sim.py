@@ -16,8 +16,9 @@ from core.config_models import (
 from core.constants import DEP_HIGH, DEP_LOW
 from core.group_logic import eval_intra_op
 from core.naming import internal_sig
+from core.param_expr import eval_width
 from core.timing_models import InputWaveSpec, TimingScenario
-from core.vector_lower import tree_for_rail
+from core.vector_lower import materialize_tree, tree_for_rail
 
 
 @dataclass
@@ -173,18 +174,24 @@ def _eval_spec_groups(
     out_val: dict[str, int],
     group_inv: list[bool] | None = None,
     intra_op: list[str] | None = None,
+    take_groups: list[list[dict | None]] | None = None,
+    params=None,
+    gv_row: int | None = None,
+    gv_col: int | None = None,
 ) -> int:
     """評估 input 的 hi/lo 訊號條件（group 內 Operation、groups 間 OR）。
 
     注意這不是 `depends_on_*`，而是 InputWaveSpec 的激勵條件，語意也不同：
     空 group 直接略過（不當成 0），且 `use=hi/lo/force` 查不到時 fallback 到該 rail 的
-    準位而非 0。因此只有葉節點借用 `core.cond_ir`，output 分支維持原樣。
+    準位而非 0。無 take 的 output 引用保留舊路徑；帶 take 時透過 `core.cond_ir` 解析並材質化，
+    同時保留無條件線時 fallback 到準位的行為。
     """
     if not groups:
         return 0
     group_inv = group_inv or []
     intra_op = intra_op or []
     leaf_eval = _SimCond(name_to_rail, raw, out_hi, out_lo, out_force, out_val)
+    take_groups = take_groups or []
     group_results = []
     for gi, group in enumerate(groups):
         if not group:
@@ -192,8 +199,13 @@ def _eval_spec_groups(
         terms = []
         for ii, d in enumerate(group):
             inv, use = _get_inv_use(gi, ii, d, inv_groups, use_groups)
+            take = (
+                take_groups[gi][ii]
+                if gi < len(take_groups) and ii < len(take_groups[gi])
+                else None
+            )
             dep = name_to_rail.get(d)
-            if dep and dep.seq_type == "output":
+            if take is None and dep is not None and dep.seq_type == "output":
                 sig = internal_sig(d)
                 fallback = out_val.get(sig, 0)
                 if use == "hi":
@@ -207,7 +219,9 @@ def _eval_spec_groups(
                 if inv:
                     v = 1 - v
             else:
-                v = resolve_item(d, inv, use, name_to_rail).accept(leaf_eval)
+                tree = resolve_item(d, inv, use, name_to_rail, take)
+                tree = materialize_tree(tree, params, gv_row, gv_col)
+                v = tree.accept(leaf_eval)
             terms.append(v)
         if terms:
             op = intra_op[gi] if gi < len(intra_op) else "and"
@@ -229,13 +243,23 @@ def _input_inst_hi_lo(
     out_lo: dict[str, int],
     out_force: dict[str, int],
     out_val: dict[str, int],
+    owner: PowerRail,
+    params,
 ) -> tuple[int, int]:
     """當步 hi/lo 條件是否成立（供下一格延遲用）。"""
+    has_takes = (
+        (spec.hi_mode == "depends" and bool(spec.hi_groups)
+         and any(take is not None for group in spec.hi_take_groups for take in group))
+        or (spec.lo_mode == "depends" and bool(spec.lo_groups)
+            and any(take is not None for group in spec.lo_take_groups for take in group))
+    )
+    gv_row, gv_col = _input_take_coordinates(owner, params, has_takes)
     if spec.hi_mode == "depends" and spec.hi_groups:
         hi = _eval_spec_groups(
             spec.hi_groups, spec.hi_inv_groups, spec.hi_use_groups, "hi",
             name_to_rail, raw, out_hi, out_lo, out_force, out_val,
-            spec.hi_group_inv, spec.hi_intra_op,
+            spec.hi_group_inv, spec.hi_intra_op, spec.hi_take_groups,
+            params, gv_row, gv_col,
         )
     elif spec.hi_mode == "constant_1":
         hi = 1
@@ -251,13 +275,33 @@ def _input_inst_hi_lo(
         lo = _eval_spec_groups(
             spec.lo_groups, spec.lo_inv_groups, spec.lo_use_groups, "lo",
             name_to_rail, raw, out_hi, out_lo, out_force, out_val,
-            spec.lo_group_inv, spec.lo_intra_op,
+            spec.lo_group_inv, spec.lo_intra_op, spec.lo_take_groups,
+            params, gv_row, gv_col,
         )
     elif spec.lo_mode == "constant_1":
         lo = 1
     elif spec.lo_mode == "custom":
         lo = lo_wave_bits[step] if step < len(lo_wave_bits) else 0
     return hi, lo
+
+
+def _input_take_coordinates(
+    rail: PowerRail, params, required: bool,
+) -> tuple[int | None, int | None]:
+    """把扁平 input bit index 還原成其 1D/2D take 座標。"""
+    if not required:
+        return None, None
+    dims = rail.dim_params or []
+    if not dims:
+        raise ValueError(f"{rail.name}: scalar input cannot use vector take")
+    if len(dims) == 1:
+        return rail.bit_index, None
+    if len(dims) == 2:
+        col_size = eval_width(dims[1], params)
+        if col_size <= 0:
+            raise ValueError(f"{rail.name}: input vector col 維度必須大於 0")
+        return divmod(rail.bit_index, col_size)
+    raise ValueError(f"{rail.name}: input vector take 僅支援 1D/2D")
 
 
 def _input_permit_hi_c(spec: InputWaveSpec, inst_hi: int) -> int:
@@ -712,6 +756,7 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
             inst_hi, inst_lo = _input_inst_hi_lo(
                 spec, t, input_hi_waves[rail.name], input_lo_waves[rail.name],
                 name_to_rail, raw_t, hi_t, lo_t, force_t, out_val_prev,
+                rail, params,
             )
             _input_rearm(spec, inst_hi, inst_lo, input_fsms[rail.name])
 

@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 pytest.importorskip("customtkinter")
 
-from core.config_models import PowerRail
+from core.config_models import Parameter, PowerRail
 from core.take_rules import (
     ALL_ROW_AND,
     ALL_ROW_OR,
@@ -44,13 +44,31 @@ def _sigc_2d() -> list[PowerRail]:
                       dim_params=["NUM_CPU", "NUM_CPU_MEM"]) for i in range(8)]
 
 
-def _editor(ctk_root, owner_rails, all_rails):
+def _input_sig2_1d() -> list[PowerRail]:
+    return [PowerRail(f"IN[{i}]", "input", group_base="IN", bit_index=i,
+                      dim_params=["NUM_CPU"]) for i in range(2)]
+
+
+def _input_sig_2d() -> list[PowerRail]:
+    return [PowerRail(
+        f"IN[{i}]", "input", group_base="IN", bit_index=i,
+        width_expr="NUM_ROW*NUM_COL", dim_params=["NUM_ROW", "NUM_COL"],
+    ) for i in range(6)]
+
+
+def _editor(ctk_root, owner_rails, all_rails, parameters=None):
     from gui.widgets import RailEditorFrame
+    dimensions = list(dict.fromkeys(
+        dim for rail in all_rails for dim in (rail.dim_params or [])
+    ))
+    if not dimensions:
+        dimensions = ["NUM_CPU", "NUM_CPU_MEM"]
     return RailEditorFrame(
         ctk_root, owner_rails,
         get_all_rails=lambda: all_rails,
         get_pulses=lambda: ["PSEQ"],
-        get_dimensions=lambda: ["NUM_CPU", "NUM_CPU_MEM"],
+        get_parameters=lambda: parameters or [],
+        get_dimensions=lambda: dimensions,
     )
 
 
@@ -139,6 +157,51 @@ class TestTakeCarriedByGetRails:
             cell["form_var"].set(label)
             rails = ed.get_rails()
             assert rails[0].depends_on_hi_take_groups == [[form_to_take(ROWOFF_ALLCOL_AND, 0, 0)]]
+        finally:
+            ed.destroy()
+
+
+class TestInputTakeEditor:
+    def test_2d_input_bit_selector_uses_row_col_grid(self, ctk_root):
+        owner = _input_sig_2d()
+        parameters = [Parameter("NUM_ROW", 2), Parameter("NUM_COL", 3)]
+        ed = _editor(ctk_root, owner, owner, parameters)
+        try:
+            from gui.widgets import COND_TAB
+
+            ed._on_mode_seg(COND_TAB)
+
+            positions = [
+                (int(cb.grid_info()["row"]), int(cb.grid_info()["column"]))
+                for cb in ed._bit_checkboxes
+            ]
+
+            assert positions == [
+                (0, 0), (0, 1), (0, 2),
+                (1, 0), (1, 1), (1, 2),
+            ]
+        finally:
+            ed.destroy()
+
+    def test_input_signal_condition_take_is_saved_to_rails(self, ctk_root):
+        owner = _input_sig2_1d()
+        deps = _sig2_1d()
+        ed = _editor(ctk_root, owner, owner + deps)
+        try:
+            from gui.widgets import COND_TAB
+
+            ed._on_mode_seg(COND_TAB)
+            sec = ed._cond_editor["wave"]._hi_panel._cond_section
+            sec.group_frames[0]["combo"].set("SIG2")
+            sec._add_cond_to_group(0)
+            cell = sec.take_cells[(0, 0)]
+            label = next(f.label for f in take_forms(1, 1) if f.id == ALL_ROW_OR)
+            cell["form_var"].set(label)
+            cell["n_var"].set("1")
+
+            rails = ed.get_rails()
+
+            assert rails[0].hi_take_groups == [[form_to_take(ALL_ROW_OR, 1, 0)]]
         finally:
             ed.destroy()
 

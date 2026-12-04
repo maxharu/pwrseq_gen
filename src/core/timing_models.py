@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class InputWaveSpec:
-    """單一 input 於匯出對話框的 hi/lo 設定（僅供模擬，不寫入 PowerRail）。"""
+    """單一 input 的 hi/lo timing 設定（僅供模擬，不作為 Verilog depends_on）。"""
 
     hi_mode: str = "depends"  # constant_0 | constant_1 | custom | depends
     hi_wave: str = "0"
@@ -22,6 +22,8 @@ class InputWaveSpec:
     lo_use_groups: list[list[str]] = field(default_factory=list)
     lo_group_inv: list[bool] = field(default_factory=list)
     lo_intra_op: list[str] = field(default_factory=list)
+    hi_take_groups: list[list[dict | None]] = field(default_factory=list)
+    lo_take_groups: list[list[dict | None]] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, d: dict) -> InputWaveSpec:
@@ -31,6 +33,7 @@ class InputWaveSpec:
             hi_groups=d.get("hi_groups") or [],
             hi_inv_groups=d.get("hi_inv_groups") or [],
             hi_use_groups=d.get("hi_use_groups") or [],
+            hi_take_groups=d.get("hi_take_groups") or [],
             hi_group_inv=d.get("hi_group_inv") or [],
             hi_intra_op=d.get("hi_intra_op") or [],
             lo_mode=d.get("lo_mode", "constant_0"),
@@ -38,6 +41,7 @@ class InputWaveSpec:
             lo_groups=d.get("lo_groups") or [],
             lo_inv_groups=d.get("lo_inv_groups") or [],
             lo_use_groups=d.get("lo_use_groups") or [],
+            lo_take_groups=d.get("lo_take_groups") or [],
             lo_group_inv=d.get("lo_group_inv") or [],
             lo_intra_op=d.get("lo_intra_op") or [],
         )
@@ -54,6 +58,8 @@ class InputWaveSpec:
             d["hi_inv_groups"] = self.hi_inv_groups
         if self.hi_use_groups:
             d["hi_use_groups"] = self.hi_use_groups
+        if any(take is not None for group in self.hi_take_groups for take in group):
+            d["hi_take_groups"] = self.hi_take_groups
         if any(self.hi_group_inv):
             d["hi_group_inv"] = self.hi_group_inv
         if self.hi_intra_op:
@@ -64,6 +70,8 @@ class InputWaveSpec:
             d["lo_inv_groups"] = self.lo_inv_groups
         if self.lo_use_groups:
             d["lo_use_groups"] = self.lo_use_groups
+        if any(take is not None for group in self.lo_take_groups for take in group):
+            d["lo_take_groups"] = self.lo_take_groups
         if any(self.lo_group_inv):
             d["lo_group_inv"] = self.lo_group_inv
         if self.lo_intra_op:

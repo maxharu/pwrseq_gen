@@ -37,7 +37,9 @@
   （`PseqGeneratorNewFunction.txt` §6）。選項/預設/映射由單一規則模組 `core/take_rules.py` 依「輸出維度×被引用維度」決定：
   1 維引用＝相對偏移／指定絕對／全部AND／全部OR（全部AND/OR 可帶 row 下界 n，即 `&oneDim[NUM_ROW-1 : n]`，`NUM_ROW > n >= 0`，n=0 為整條）；2 維引用＝row 偏移＋{指定 col／全 col OR／全 col AND}（全 col OR/AND 可帶 col 下界 m，即 `|bus[base*NUM_COL + NUM_COL-1 : base*NUM_COL + m]`，`NUM_COL > m >= 0`，m=0 為整列），輸出 2 維再加
   row 偏移＋col 偏移（含完全對齊 `gv_row*C+gv_col`）。非法組合（§3.4 輸出缺 gv_col、§3.5 跨步 All-row）直接不顯示。
-  Verilog 以 generate-for 展開；C／sim／drawio／excel 的維度向量 take 仍為後續階段（Stage F）。
+  Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C／Excel 的 output take 尚未支援。
+  1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；
+  設定保存於 project JSON，屬 timing-only。Excel 尚不能保存 input take，含此設定時 Excel 匯出會明確拒絕。
 - **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件頁可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 以
   per-軸群組下拉＋群組選擇器切換編輯器（取代逐 bit 勾選），上方「切片軸」下拉 2D 提供 row/col、1D 只有 row；
   切軸會清空目前分組、新軸從全 else 重來，群組選項＝現有群組＋else＋「新增…」，空群組自動移除、else 恆最後唯一。
@@ -175,11 +177,14 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **全域維度（dimensions）**：`PowerSeqConfig.dimensions` 是 0～2 個 parameter 名稱（維度1＝row、維度2＝col），
   該 parameter 的值即該維度最大值。`to_dict` 僅在非空時輸出 `"dimensions"` 鍵（空則省略，舊檔 byte 不變）、
   `from_dict` 做型別正規化並最多取前 2 個。validator 檢查個數 0～2、名稱需存在於 `parameters`、不重複、最大值 ≥ 1。
-  這是「維度＋slice」條件模型的地基（取代已移除的 parametric）；take 選項與 slice 條件在後續階段實作。
+  這是「維度＋slice」條件模型的地基（取代已移除的 parametric）；向量 take 以 `core.take_rules` 定義合法取法。
 - **Signal 維度（`dim_params`）**：vector 群組可帶 0～2 個維度名（`PowerRail.dim_params`，row＝`dim_params[0]`、
   col＝`dim_params[1]`）。GUI 宣告頁用「維度 [0/1/2]」下拉＋Bits 維度下拉決定 `width_expr`（0→`"1"`、1→`P1`、
   2→`P1*P2`，沿用 `eval_width`），`dim_params` 隨群組收合進 `to_dict`（非空才輸出）/`from_dict` round-trip，
   2D flat bus 的 Verilog 宣告即公式路徑 `[(P1*P2)-1:0]`。無 `dim_params` 的既有向量沿用原 `width_expr`（骨架不破壞舊檔）。
+- **Input Timing 向量引用**：1D/2D input 的 Hi／Lo `Signal cond.` 可用與 output 相同的 take 選擇器；`hi_take_groups`／
+  `lo_take_groups` 隨 input rail 與 Timing Scenario JSON 保存。這些 take 僅供時序模擬，不進 Verilog/C 條件；Excel 尚不支援，
+  因此含 input take 的設定不能匯出成 Excel。
 - **舊檔相容**：`to_dict` / `from_dict` 就是存檔格式本身，無版本號、無 migration 層。舊 JSON 缺欄位一律給預設——
   **無群組 metadata = 單一節點（`width_expr` 預設 `"1"`）**、**無 `parameters` = 空清單**；且 `to_dict` 僅在
   `parameters` 非空時才輸出該鍵，確保無 parameter 的舊檔產生的輸出 byte 不變（由 `tests/golden/` 鎖定）。

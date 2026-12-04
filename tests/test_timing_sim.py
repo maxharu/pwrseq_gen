@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import pytest
 
-from core.config_models import PowerRail, PowerSeqConfig
+from core.config_models import ConditionConfig, Parameter, PowerRail, PowerSeqConfig, SliceGroup
 from core.naming import internal_sig
 from core.timing_models import InputWaveSpec, TimingScenario
 from timing.timing_sim import (
@@ -410,6 +410,140 @@ class TestForceConditionInInputWaveSpec:
         probe = result.raw_inputs["PROBE"]
         assert probe[1:] == force[:-1]
         assert probe != result.output_values["src"]
+
+
+class TestVectorTakeInInputWaveSpec:
+    @staticmethod
+    def _input_spec(take):
+        return InputWaveSpec(
+            hi_mode="depends",
+            hi_groups=[["OUT[0]"]],
+            hi_use_groups=[["hi"]],
+            hi_take_groups=[[take]],
+        )
+
+    def test_1d_same_take_reads_matching_output_hi_condition_next_step(self):
+        take = {"row": {"kind": "same"}}
+        inputs = [
+            PowerRail(
+                f"IN[{i}]", "input", group_base="IN", bit_index=i,
+                width_expr="N", dim_params=["N"], deb_enable=False,
+            )
+            for i in range(2)
+        ]
+        outputs = [
+            PowerRail(
+                "OUT[0]", "output", group_base="OUT", bit_index=0,
+                width_expr="N", dim_params=["N"],
+                depends_on_hi_groups=[["__LOW__"]],
+                slices=[
+                    SliceGroup(
+                        rows=[0],
+                        cond=ConditionConfig(depends_on_hi_groups=[["__HIGH__"]]),
+                    ),
+                ],
+            ),
+            PowerRail(
+                "OUT[1]", "output", group_base="OUT", bit_index=1,
+                width_expr="N", dim_params=["N"],
+            ),
+        ]
+        cfg = PowerSeqConfig(
+            rails=inputs + outputs,
+            parameters=[Parameter("N", 2)],
+            dimensions=["N"],
+        )
+        scenario = TimingScenario(
+            steps=8,
+            inputs={r.name: self._input_spec(take) for r in inputs},
+        )
+
+        result = simulate(cfg, scenario)
+
+        assert result.raw_inputs["IN[0]"][0] == 0
+        assert result.raw_inputs["IN[0]"][1] == 1
+        assert set(result.raw_inputs["IN[1]"]) == {0}
+
+    @pytest.mark.parametrize(
+        ("axis", "slice_index", "expected_indices"),
+        [("row", 1, {2, 3}), ("col", 1, {1, 3})],
+    )
+    def test_2d_same_take_maps_both_coordinates(self, axis, slice_index, expected_indices):
+        take = {"row": {"kind": "same"}, "col": {"kind": "same"}}
+        inputs = [
+            PowerRail(
+                f"IN[{i}]", "input", group_base="IN", bit_index=i,
+                width_expr="R*C", dim_params=["R", "C"], deb_enable=False,
+            )
+            for i in range(4)
+        ]
+        outputs = [
+            PowerRail(
+                "OUT[0]", "output", group_base="OUT", bit_index=0,
+                width_expr="R*C", dim_params=["R", "C"],
+                depends_on_hi_groups=[["__LOW__"]],
+                slices=[
+                    SliceGroup(
+                        rows=[slice_index],
+                        axis=axis,
+                        cond=ConditionConfig(depends_on_hi_groups=[["__HIGH__"]]),
+                    ),
+                ],
+            )
+        ] + [
+            PowerRail(
+                f"OUT[{i}]", "output", group_base="OUT", bit_index=i,
+                width_expr="R*C", dim_params=["R", "C"],
+            )
+            for i in range(1, 4)
+        ]
+        cfg = PowerSeqConfig(
+            rails=inputs + outputs,
+            parameters=[Parameter("R", 2), Parameter("C", 2)],
+            dimensions=["R", "C"],
+        )
+        scenario = TimingScenario(
+            steps=8,
+            inputs={r.name: self._input_spec(take) for r in inputs},
+        )
+
+        result = simulate(cfg, scenario)
+
+        for i in range(4):
+            bits = result.raw_inputs[f"IN[{i}]"]
+            if i in expected_indices:
+                assert bits[0] == 0
+                assert bits[1] == 1
+            else:
+                assert set(bits) == {0}
+
+    def test_out_of_range_take_is_low(self):
+        take = {"row": {"kind": "specific", "index": "gv_row+1"}}
+        inputs = [
+            PowerRail(
+                f"IN[{i}]", "input", group_base="IN", bit_index=i,
+                width_expr="N", dim_params=["N"], deb_enable=False,
+            )
+            for i in range(2)
+        ]
+        output = PowerRail(
+            "OUT[0]", "output", group_base="OUT", bit_index=0,
+            width_expr="M", dim_params=["M"],
+            depends_on_hi_groups=[["__HIGH__"]],
+        )
+        cfg = PowerSeqConfig(
+            rails=inputs + [output],
+            parameters=[Parameter("N", 2), Parameter("M", 1)],
+            dimensions=["N", "M"],
+        )
+        scenario = TimingScenario(
+            steps=8,
+            inputs={r.name: self._input_spec(take) for r in inputs},
+        )
+
+        result = simulate(cfg, scenario)
+
+        assert all(set(result.raw_inputs[r.name]) == {0} for r in inputs)
 
 
 class TestValuesToWave:
