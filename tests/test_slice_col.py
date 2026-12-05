@@ -124,8 +124,8 @@ class TestVerilogColSliceExpansion:
 
     def test_group_and_else_assigns(self):
         out = self._verilog()
-        assert "assign vv_hi[gv_row*NUM_CPU_MEM + gv_col] = (boot);" in out
-        assert "assign vv_hi[gv_row*NUM_CPU_MEM + gv_col] = (bar);" in out
+        assert "assign vv_hi   [gv_row*NUM_CPU_MEM + gv_col] = (boot);" in out
+        assert "assign vv_hi   [gv_row*NUM_CPU_MEM + gv_col] = (bar);" in out
 
 
 class TestColSliceReachability:

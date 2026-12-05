@@ -149,7 +149,12 @@ src/
     vba/                     VBA 嵌入（COM 需 Excel／zip 注入不需）
   pipeline/                匯出應用服務層：validate → 產生 → 寫檔
     export.py                export() / ExportResult（verilog / c / drawio / schemdraw）
-  gui/                     CustomTkinter GUI（theme/widgets/panels/dialogs/settings/app）
+  gui/                     CustomTkinter GUI
+    app.py / app_preview.py / app_project*.py  主視窗與預覽、專案流程
+    panels.py / panels_preview.py              面板與預覽面板
+    widgets.py                                 相容匯出入口
+    widgets_*.py                               條件、編輯器、共用元件與切片 UI
+    dialogs.py / settings.py / theme.py        對話框、設定與主題
   tools/                   json2drawio.py / build.py / build_onedir.py
   reference/               PSEQCELL 版面等匯出資產
 ci.bat                   本地 CI（ruff + pytest；GitHub workflow 也呼叫這支）

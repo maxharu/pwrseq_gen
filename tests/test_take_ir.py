@@ -277,7 +277,7 @@ class TestVerilogGenerateFor:
 
     def test_sig2_take_rhs_correct(self):
         out = self._verilog()
-        assert "assign sig2_hi[gv_row] =" in out
+        assert "assign sig2_hi   [gv_row] =" in out
         assert "|sig4_hi[gv_row*NUM_CPU_MEM +: NUM_CPU_MEM]" in out
 
     def test_old_wrong_flat_index_gone(self):
@@ -349,13 +349,13 @@ class TestVerilogSection6Forms:
 
     def test_ripple_relative_row(self):
         out = self._v(_cfg_1d_ref1d_ripple())
-        assert "assign sig1_hi[gv_row] = (sigb_hi[gv_row-1]);" in out
+        assert "assign sig1_hi   [gv_row] = (sigb_hi[gv_row-1]);" in out
 
     def test_2d_output_col_aligned(self):
         out = self._v(_cfg_2d_ref2d_coloff())
         assert "genvar gv_col;" in out
-        assert "assign sigd_hi[gv_row*NUM_CPU_MEM + gv_col] = (sig4_hi[gv_row*NUM_CPU_MEM + gv_col]);" in out
+        assert "assign sigd_hi   [gv_row*NUM_CPU_MEM + gv_col] = (sig4_hi[gv_row*NUM_CPU_MEM + gv_col]);" in out
 
     def test_1d_ref_2d_all_col_and(self):
         out = self._v(_cfg_1d_ref2d_allcol_and())
-        assert "assign sige_hi[gv_row] = (&sig4_hi[gv_row*NUM_CPU_MEM +: NUM_CPU_MEM]);" in out
+        assert "assign sige_hi   [gv_row] = (&sig4_hi[gv_row*NUM_CPU_MEM +: NUM_CPU_MEM]);" in out
