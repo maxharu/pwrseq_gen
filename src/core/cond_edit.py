@@ -185,6 +185,22 @@ class CondEditModel:
     def to_flat_deps(self) -> list[str]:
         return [d for g in self.to_groups() for d in g]
 
+    def apply_to_rail(self, rail: PowerRail, kind: str) -> None:
+        """Write this editor model back to a rail's Hi, Lo, or Force condition fields."""
+        if kind not in ("hi", "lo", "force"):
+            raise ValueError(f"Unknown condition kind: {kind}")
+        setattr(rail, f"depends_on_{kind}", self.to_flat_deps())
+        setattr(rail, f"depends_on_{kind}_groups", self.to_groups())
+        setattr(rail, f"depends_on_{kind}_inv", self.to_inv_flat())
+        setattr(rail, f"depends_on_{kind}_use", self.to_use_flat())
+        setattr(rail, f"depends_on_{kind}_inv_groups", self.to_inv_groups())
+        setattr(rail, f"depends_on_{kind}_use_groups", self.to_use_groups())
+        setattr(rail, f"depends_on_{kind}_take_groups", self.to_take_groups())
+        setattr(rail, f"depends_on_{kind}_group_inv", self.to_group_inv())
+        setattr(rail, f"depends_on_{kind}_intra_op", self.to_group_intra_op())
+        if kind == "hi":
+            rail.depends_on = self.to_flat_deps()
+
     # ---- 載入 ----
     @classmethod
     def from_initial(

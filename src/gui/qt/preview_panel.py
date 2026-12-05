@@ -1,0 +1,623 @@
+from __future__ import annotations
+
+import copy
+import os
+from collections.abc import Callable, Sequence
+
+from PySide6.QtCore import QByteArray, QObject, QRunnable, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtGui import QFont, QImage, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from codegen import generate_c, generate_verilog
+from core.config_models import PowerRail, PowerSeqConfig, build_timing_scenario
+from core.timing_models import norm_hscale
+from core.validator import validate
+from gui.preferences import PREVIEW_FONT_SIZE_DEFAULT, PREVIEW_FONT_SIZES
+from gui.qt.vector_edit import LinkedBitCheckBox
+from timing import (
+    TIMING_EDGE_BOTH,
+    TIMING_EDGE_HI_ONLY,
+    TIMING_EDGE_LO_ONLY,
+    TimingExportOptions,
+    generate_schemdraw_doc,
+    render_schemdraw_svg_bytes,
+)
+
+PREVIEW_FONT_FAMILY = "Consolas"
+PreviewGlobalsEdit = Callable[[int, int], None]
+PreviewFontEdit = Callable[[int], None]
+
+
+class _PreviewSignals(QObject):
+    succeeded = Signal(int, str, object, str)
+    failed = Signal(int, str, str)
+    finished = Signal(object)
+
+
+class _PreviewTask(QRunnable):
+    def __init__(
+        self,
+        generation: int,
+        language: str,
+        config: PowerSeqConfig,
+        project_path: str | None,
+        options: TimingExportOptions,
+    ):
+        super().__init__()
+        self.generation = generation
+        self.language = language
+        self.config = config
+        self.project_path = project_path
+        self.options = options
+        self.signals = _PreviewSignals()
+
+    def run(self) -> None:
+        try:
+            valid, errors = validate(self.config)
+            status = "live" if valid else f"{len(errors)} validation error(s)"
+            if self.language == "C":
+                filename = self._c_filename()
+                content = generate_c(self.config, output_filename=filename)
+            elif self.language == "Verilog":
+                filename = self._verilog_filename()
+                content = generate_verilog(self.config, output_filename=filename)
+            else:
+                if not self.options.include_rails:
+                    raise ValueError("No nodes selected. Choose lanes to preview.")
+                scenario = build_timing_scenario(self.config)
+                doc = generate_schemdraw_doc(
+                    self.config,
+                    scenario,
+                    output_filename="preview",
+                    include_rails=self.options.include_rails,
+                    edge_kinds=self.options.edge_kinds,
+                )
+                content = render_schemdraw_svg_bytes(doc)
+                edge_label = self._edge_label(self.options.edge_kinds)
+                status = (
+                    f"{status} · {len(self.options.include_rails)} nodes, "
+                    f"{edge_label}, {len(doc.get('edge', []))} arrows"
+                )
+            self.signals.succeeded.emit(
+                self.generation,
+                self.language,
+                content,
+                status,
+            )
+        except Exception as error:
+            self.signals.failed.emit(
+                self.generation,
+                self.language,
+                str(error),
+            )
+        finally:
+            self.signals.finished.emit(self)
+
+    @staticmethod
+    def _edge_label(edge_kinds: frozenset[str]) -> str:
+        if edge_kinds == TIMING_EDGE_HI_ONLY:
+            return "Hi arrows"
+        if edge_kinds == TIMING_EDGE_LO_ONLY:
+            return "Lo arrows"
+        return "Hi+Lo arrows"
+
+    def _c_filename(self) -> str:
+        if self.project_path and self.project_path.lower().endswith(".json"):
+            return os.path.splitext(self.project_path)[0] + ".c"
+        return "power.c"
+
+    def _verilog_filename(self) -> str | None:
+        if self.project_path and self.project_path.lower().endswith(".json"):
+            return os.path.splitext(self.project_path)[0] + ".v"
+        return None
+
+
+class _NodeSelectionDialog(QDialog):
+    def __init__(
+        self,
+        rails: Sequence[PowerRail],
+        options: TimingExportOptions,
+        parent: QWidget,
+    ):
+        super().__init__(parent)
+        self.setWindowTitle("Schemdraw Preview — Select Nodes")
+        self.setMinimumSize(420, 480)
+        self._rails = list(rails)
+        self._checks: list[LinkedBitCheckBox] = []
+        self._anchor_index = 0
+        self._edge_buttons: dict[str, QRadioButton] = {}
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Simulation uses all nodes; only diagram lanes are filtered."))
+        layout.addWidget(QLabel("Shift-click selects a range from the most recent unshifted click."))
+
+        filter_row = QHBoxLayout()
+        self.search = QLineEdit(self)
+        self.search.setObjectName("schemdrawNodeSearch")
+        self.search.setPlaceholderText("Search node")
+        self.search.textChanged.connect(self._apply_filter)
+        filter_row.addWidget(self.search, stretch=1)
+        select_all = QPushButton("All", self)
+        select_all.clicked.connect(lambda: self._set_filtered(True))
+        filter_row.addWidget(select_all)
+        select_none = QPushButton("None", self)
+        select_none.clicked.connect(lambda: self._set_filtered(False))
+        filter_row.addWidget(select_none)
+        layout.addLayout(filter_row)
+
+        self.count_label = QLabel(self)
+        layout.addWidget(self.count_label)
+        edge_group = QGroupBox("Condition arrows", self)
+        edge_layout = QHBoxLayout(edge_group)
+        selected_edge = (
+            "hi"
+            if options.edge_kinds == TIMING_EDGE_HI_ONLY
+            else "lo"
+            if options.edge_kinds == TIMING_EDGE_LO_ONLY
+            else "both"
+        )
+        for key, label in (
+            ("both", "Hi and Lo"),
+            ("hi", "Hi only"),
+            ("lo", "Lo only"),
+        ):
+            button = QRadioButton(label, edge_group)
+            button.setObjectName(f"schemdrawEdge-{key}")
+            button.setChecked(key == selected_edge)
+            self._edge_buttons[key] = button
+            edge_layout.addWidget(button)
+        layout.addWidget(edge_group)
+
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        self.rows_host = QWidget()
+        self.rows_layout = QVBoxLayout(self.rows_host)
+        self.rows_layout.setContentsMargins(2, 2, 2, 2)
+        self.scroll.setWidget(self.rows_host)
+        layout.addWidget(self.scroll, stretch=1)
+
+        selected_rails = options.include_rails
+        for rail in self._rails:
+            checkbox = LinkedBitCheckBox(f"[{rail.seq_type}] {rail.name}", self.rows_host)
+            checkbox.setObjectName(f"schemdrawNode-{len(self._checks)}")
+            checkbox.setChecked(rail.name in selected_rails)
+            index = len(self._checks)
+            checkbox.toggled.connect(
+                lambda checked, selected=index:
+                self._node_toggled(selected, checked)
+            )
+            checkbox.shiftClicked.connect(
+                lambda selected=index: self._shift_select_nodes(selected)
+            )
+            self._checks.append(checkbox)
+            self.rows_layout.addWidget(checkbox)
+        self.rows_layout.addStretch(1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Apply
+            | QDialogButtonBox.StandardButton.Cancel,
+            parent=self,
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self._update_count()
+
+    def _node_toggled(self, index: int, checked: bool) -> None:
+        if not 0 <= index < len(self._checks) or checked != self._checks[index].isChecked():
+            return
+        self._anchor_index = index
+        self._update_count()
+
+    def _shift_select_nodes(self, index: int) -> None:
+        if not 0 <= index < len(self._checks):
+            return
+        checked = not self._checks[index].isChecked()
+        low, high = sorted((self._anchor_index, index))
+        for selected in range(low, high + 1):
+            with QSignalBlocker(self._checks[selected]):
+                self._checks[selected].setChecked(checked)
+        self._update_count()
+
+    def _apply_filter(self, query: str) -> None:
+        query = query.strip().casefold()
+        for rail, checkbox in zip(self._rails, self._checks):
+            checkbox.setVisible(
+                not query
+                or query in rail.name.casefold()
+                or query in rail.seq_type.casefold()
+            )
+
+    def _set_filtered(self, selected: bool) -> None:
+        query = self.search.text().strip().casefold()
+        for rail, checkbox in zip(self._rails, self._checks):
+            if (
+                not query
+                or query in rail.name.casefold()
+                or query in rail.seq_type.casefold()
+            ):
+                checkbox.setChecked(selected)
+
+    def _update_count(self) -> None:
+        selected = sum(checkbox.isChecked() for checkbox in self._checks)
+        self.count_label.setText(f"{selected} / {len(self._checks)} nodes selected")
+
+    def export_options(self) -> TimingExportOptions | None:
+        selected = frozenset(
+            rail.name
+            for rail, checkbox in zip(self._rails, self._checks)
+            if checkbox.isChecked()
+        )
+        if not selected:
+            QMessageBox.warning(self, "No Nodes Selected", "Select at least one node.")
+            return None
+        edge_kinds = (
+            TIMING_EDGE_HI_ONLY
+            if self._edge_buttons["hi"].isChecked()
+            else TIMING_EDGE_LO_ONLY
+            if self._edge_buttons["lo"].isChecked()
+            else TIMING_EDGE_BOTH
+        )
+        return TimingExportOptions(include_rails=selected, edge_kinds=edge_kinds)
+
+
+class PreviewPanel(QWidget):
+    """Asynchronous Verilog, C, and Schemdraw preview panel."""
+
+    renderCompleted = Signal(str, str)
+
+    def __init__(
+        self,
+        *,
+        on_timing_globals_changed: PreviewGlobalsEdit,
+        on_font_size_changed: PreviewFontEdit,
+        initial_font_size: int = PREVIEW_FONT_SIZE_DEFAULT,
+        parent: QWidget | None = None,
+    ):
+        super().__init__(parent)
+        self._on_timing_globals_changed = on_timing_globals_changed
+        self._on_font_size_changed = on_font_size_changed
+        self._config: PowerSeqConfig | None = None
+        self._project_path: str | None = None
+        self._selected_rails: frozenset[str] | None = None
+        self._edge_kinds = TIMING_EDGE_BOTH
+        self._generation = 0
+        self._workers: set[_PreviewTask] = set()
+        self._source_image = QPixmap()
+        self._zoom: float | None = None
+        self._pool = QThreadPool(self)
+        self._pool.setMaxThreadCount(2)
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._start_render)
+        self._build_ui(initial_font_size)
+        self._set_view_mode()
+
+    def _build_ui(self, initial_font_size: int) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        header = QHBoxLayout()
+        title = QLabel("Preview", self)
+        title.setObjectName("panelHeading")
+        header.addWidget(title)
+
+        self.language_selector = QComboBox(self)
+        self.language_selector.setObjectName("previewLanguage")
+        self.language_selector.addItems(["Verilog", "C", "Schemdraw"])
+        self.language_selector.currentTextChanged.connect(self._language_changed)
+        header.addWidget(self.language_selector)
+
+        self.font_selector = QComboBox(self)
+        self.font_selector.setObjectName("previewFontSize")
+        self.font_selector.addItems([str(size) for size in PREVIEW_FONT_SIZES])
+        selected_font = (
+            initial_font_size
+            if initial_font_size in PREVIEW_FONT_SIZES
+            else PREVIEW_FONT_SIZE_DEFAULT
+        )
+        self.font_selector.setCurrentText(str(selected_font))
+        header.addWidget(self.font_selector)
+        self.font_selector.currentTextChanged.connect(self._font_size_changed)
+
+        self.timing_options = QWidget(self)
+        timing_layout = QHBoxLayout(self.timing_options)
+        timing_layout.setContentsMargins(0, 0, 0, 0)
+        timing_layout.addWidget(QLabel("Steps"))
+        self.steps_spin = QSpinBox(self.timing_options)
+        self.steps_spin.setObjectName("previewSteps")
+        self.steps_spin.setRange(10, 100000)
+        self.steps_spin.setValue(50)
+        timing_layout.addWidget(self.steps_spin)
+        timing_layout.addWidget(QLabel("hscale"))
+        self.hscale_spin = QSpinBox(self.timing_options)
+        self.hscale_spin.setObjectName("previewHscale")
+        self.hscale_spin.setRange(1, 100)
+        self.hscale_spin.setValue(1)
+        timing_layout.addWidget(self.hscale_spin)
+        self.steps_spin.editingFinished.connect(self._commit_timing_globals)
+        self.hscale_spin.editingFinished.connect(self._commit_timing_globals)
+        header.addWidget(self.timing_options)
+
+        self.nodes_button = QPushButton("Nodes...", self)
+        self.nodes_button.setObjectName("previewNodes")
+        self.nodes_button.clicked.connect(self._select_nodes)
+        header.addWidget(self.nodes_button)
+        self.refresh_button = QPushButton("Refresh", self)
+        self.refresh_button.setObjectName("previewRefresh")
+        self.refresh_button.clicked.connect(self.schedule_preview)
+        header.addWidget(self.refresh_button)
+
+        header.addStretch(1)
+        self.status_label = QLabel(self)
+        self.status_label.setObjectName("previewStatus")
+        header.addWidget(self.status_label)
+        layout.addLayout(header)
+
+        self.code_view = QPlainTextEdit(self)
+        self.code_view.setObjectName("previewCode")
+        self.code_view.setReadOnly(True)
+        self.code_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        layout.addWidget(self.code_view, stretch=1)
+
+        self.image_scroll = QScrollArea(self)
+        self.image_scroll.setObjectName("previewImageScroll")
+        self.image_scroll.setWidgetResizable(False)
+        self.image_scroll.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.image_label = QLabel(self.image_scroll)
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.image_scroll.setWidget(self.image_label)
+        layout.addWidget(self.image_scroll, stretch=1)
+
+        self.zoom_bar = QWidget(self)
+        zoom_layout = QHBoxLayout(self.zoom_bar)
+        zoom_layout.setContentsMargins(0, 0, 0, 0)
+        zoom_layout.addWidget(QLabel("Zoom"))
+        zoom_out = QPushButton("−", self.zoom_bar)
+        zoom_out.setObjectName("previewZoomOut")
+        zoom_out.clicked.connect(lambda: self._zoom_step(-1))
+        zoom_layout.addWidget(zoom_out)
+        self.zoom_label = QLabel("Fit", self.zoom_bar)
+        self.zoom_label.setMinimumWidth(48)
+        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        zoom_layout.addWidget(self.zoom_label)
+        zoom_in = QPushButton("+", self.zoom_bar)
+        zoom_in.setObjectName("previewZoomIn")
+        zoom_in.clicked.connect(lambda: self._zoom_step(1))
+        zoom_layout.addWidget(zoom_in)
+        fit = QPushButton("Fit", self.zoom_bar)
+        fit.clicked.connect(self._zoom_fit)
+        zoom_layout.addWidget(fit)
+        zoom_layout.addStretch(1)
+        layout.insertWidget(1, self.zoom_bar)
+        self._set_font_size(selected_font, persist=False)
+
+    def set_project(
+        self,
+        config: PowerSeqConfig,
+        project_path: str | None,
+        *,
+        sync_timing_globals: bool = False,
+    ) -> None:
+        self._config = copy.deepcopy(config)
+        self._project_path = project_path
+        if sync_timing_globals:
+            scenario = config.timing_scenario or {}
+            steps = max(10, int(scenario.get("steps", 50)))
+            hscale = norm_hscale(scenario.get("hscale", scenario.get("cond_step_delay", 1)))
+            with QSignalBlocker(self.steps_spin), QSignalBlocker(self.hscale_spin):
+                self.steps_spin.setValue(steps)
+                self.hscale_spin.setValue(hscale)
+        self.schedule_preview()
+
+    def schedule_preview(self) -> None:
+        if self._config is None:
+            return
+        self._generation += 1
+        self.status_label.setStyleSheet("")
+        self.status_label.setText("waiting...")
+        self._timer.start(600 if self.language_selector.currentText() == "Schemdraw" else 300)
+
+    def _language_changed(self, _language: str) -> None:
+        self._set_view_mode()
+        self.schedule_preview()
+
+    def _set_view_mode(self) -> None:
+        is_schemdraw = self.language_selector.currentText() == "Schemdraw"
+        self.code_view.setVisible(not is_schemdraw)
+        self.image_scroll.setVisible(is_schemdraw)
+        self.zoom_bar.setVisible(is_schemdraw)
+        self.timing_options.setVisible(is_schemdraw)
+        self.nodes_button.setVisible(is_schemdraw)
+        self.refresh_button.setVisible(is_schemdraw)
+        self.font_selector.setVisible(not is_schemdraw)
+        self.zoom_label.setText("Fit" if self._zoom is None else f"{round(self._zoom * 100)}%")
+
+    def _font_size_changed(self, value: str) -> None:
+        try:
+            size = int(value)
+        except ValueError:
+            return
+        self._set_font_size(size)
+
+    def _set_font_size(self, size: int, *, persist: bool = True) -> None:
+        if size not in PREVIEW_FONT_SIZES:
+            size = PREVIEW_FONT_SIZE_DEFAULT
+        font = QFont(PREVIEW_FONT_FAMILY)
+        font.setStyleHint(QFont.StyleHint.Monospace)
+        font.setPointSize(size)
+        self.code_view.setFont(font)
+        if persist:
+            self._on_font_size_changed(size)
+
+    def _commit_timing_globals(self) -> None:
+        steps = max(10, self.steps_spin.value())
+        hscale = norm_hscale(self.hscale_spin.value())
+        with QSignalBlocker(self.steps_spin), QSignalBlocker(self.hscale_spin):
+            self.steps_spin.setValue(steps)
+            self.hscale_spin.setValue(hscale)
+        self._on_timing_globals_changed(steps, hscale)
+
+    def _select_nodes(self) -> None:
+        config = self._config
+        if config is None:
+            return
+        rails = [
+            rail for rail in config.rails
+            if rail.seq_type in ("input", "output")
+        ]
+        if not rails:
+            QMessageBox.warning(self, "No Nodes", "There are no Input or Output nodes to display.")
+            return
+        options = self._timing_options(config)
+        dialog = _NodeSelectionDialog(rails, options, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected = dialog.export_options()
+        if selected is None:
+            return
+        self._selected_rails = selected.include_rails
+        self._edge_kinds = selected.edge_kinds
+        self.schedule_preview()
+
+    def _timing_options(self, config: PowerSeqConfig) -> TimingExportOptions:
+        exportable = frozenset(
+            rail.name
+            for rail in config.rails
+            if rail.seq_type in ("input", "output")
+        )
+        selected = exportable if self._selected_rails is None else (
+            self._selected_rails & exportable
+        )
+        if not selected:
+            selected = exportable
+        return TimingExportOptions(include_rails=selected, edge_kinds=self._edge_kinds)
+
+    def _start_render(self) -> None:
+        if self._config is None:
+            return
+        generation = self._generation
+        language = self.language_selector.currentText()
+        config = copy.deepcopy(self._config)
+        options = self._timing_options(config)
+        task = _PreviewTask(
+            generation,
+            language,
+            config,
+            self._project_path,
+            options,
+        )
+        task.signals.succeeded.connect(self._render_succeeded)
+        task.signals.failed.connect(self._render_failed)
+        task.signals.finished.connect(self._discard_worker)
+        self._workers.add(task)
+        self.status_label.setText("rendering...")
+        self._pool.start(task)
+
+    def _discard_worker(self, worker: object) -> None:
+        if isinstance(worker, _PreviewTask):
+            self._workers.discard(worker)
+
+    def _render_succeeded(
+        self,
+        generation: int,
+        language: str,
+        payload: object,
+        status: str,
+    ) -> None:
+        if generation != self._generation or language != self.language_selector.currentText():
+            return
+        if language == "Schemdraw":
+            renderer = QSvgRenderer(QByteArray(payload))
+            size = renderer.defaultSize()
+            if not renderer.isValid() or not size.isValid():
+                self._render_failed(generation, language, "Could not decode the generated image.")
+                return
+            image = QImage(size, QImage.Format.Format_ARGB32_Premultiplied)
+            image.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(image)
+            renderer.render(painter)
+            painter.end()
+            if image.isNull():
+                self._render_failed(generation, language, "Could not decode the generated image.")
+                return
+            self._source_image = QPixmap.fromImage(image)
+            self._zoom = None
+            self._refresh_image()
+        else:
+            self.code_view.setPlainText(str(payload))
+        self.status_label.setStyleSheet("")
+        self.status_label.setText(status)
+        self.renderCompleted.emit(language, status)
+
+    def _render_failed(self, generation: int, language: str, message: str) -> None:
+        if generation != self._generation or language != self.language_selector.currentText():
+            return
+        self.status_label.setStyleSheet("color: #cf222e;")
+        self.status_label.setText("error")
+        if language == "Schemdraw":
+            self._source_image = QPixmap()
+            self.image_label.setPixmap(QPixmap())
+            self.image_label.setText(f"無法預覽：\n{message}")
+            self.image_label.adjustSize()
+            self.zoom_label.setText("—")
+        else:
+            self.code_view.setPlainText(f"// 無法預覽：\n// {message}")
+        self.renderCompleted.emit(language, "error")
+
+    def _zoom_step(self, direction: int) -> None:
+        if self._source_image.isNull():
+            return
+        current = self._effective_zoom()
+        factor = 1.2 if direction > 0 else 1 / 1.2
+        self._zoom = max(0.1, min(5.0, current * factor))
+        self._refresh_image()
+
+    def _zoom_fit(self) -> None:
+        self._zoom = None
+        self._refresh_image()
+
+    def _effective_zoom(self) -> float:
+        if self._source_image.isNull():
+            return 1.0
+        if self._zoom is not None:
+            return self._zoom
+        viewport_width = max(1, self.image_scroll.viewport().width() - 8)
+        return min(1.0, viewport_width / self._source_image.width())
+
+    def _refresh_image(self) -> None:
+        if self._source_image.isNull():
+            return
+        zoom = self._effective_zoom()
+        size = self._source_image.size() * zoom
+        scaled = self._source_image.scaled(
+            size,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.image_label.setPixmap(scaled)
+        self.image_label.resize(scaled.size())
+        self.zoom_label.setText(
+            "Fit" if self._zoom is None else f"{round(zoom * 100)}%"
+        )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self._zoom is None and not self._source_image.isNull():
+            self._refresh_image()

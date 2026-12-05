@@ -54,6 +54,7 @@ class TestFrozenPaths:
             )
             assert str(excel_export.VBA_BIN).startswith(str(tmp_path))
         finally:
+            monkeypatch.undo()
             importlib.reload(core.paths)
             import excel.excel_export as excel_export
 

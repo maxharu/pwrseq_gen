@@ -203,6 +203,40 @@ class TestFromInitial:
         assert m.inv == [[False]] and m.use == [["self"]]
 
 
+class TestApplyToRail:
+    def test_writes_current_kind_and_preserves_other_kinds(self):
+        hi_take = {"row": {"kind": "relative", "index": 1}}
+        rail = PowerRail(
+            "OUT",
+            depends_on_hi_groups=[["A", "B"]],
+            depends_on_hi_inv_groups=[[False, True]],
+            depends_on_hi_use_groups=[["self", "lo"]],
+            depends_on_hi_take_groups=[[None, hi_take]],
+            depends_on_hi_group_inv=[True],
+            depends_on_hi_intra_op=["xor"],
+            depends_on_lo_groups=[["C"]],
+        )
+        model = CondEditModel.from_rail(rail, "hi")
+        model.groups[0].append("D")
+        model.inv[0].append(True)
+        model.use[0].append("force")
+        model.take[0].append(None)
+        model.apply_to_rail(rail, "hi")
+
+        assert rail.depends_on == ["A", "B", "D"]
+        assert rail.depends_on_hi_groups == [["A", "B", "D"]]
+        assert rail.depends_on_hi_inv_groups == [[False, True, True]]
+        assert rail.depends_on_hi_use_groups == [["self", "lo", "force"]]
+        assert rail.depends_on_hi_take_groups == [[None, hi_take, None]]
+        assert rail.depends_on_hi_group_inv == [True]
+        assert rail.depends_on_hi_intra_op == ["xor"]
+        assert rail.depends_on_lo_groups == [["C"]]
+
+    def test_rejects_unknown_condition_kind(self):
+        with pytest.raises(ValueError, match="Unknown condition kind"):
+            CondEditModel().apply_to_rail(PowerRail("OUT"), "timing")
+
+
 class TestOperationSequences:
     """任意操作序列之後，形狀不變量仍必須成立。
 

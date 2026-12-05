@@ -4,6 +4,7 @@ from timing.schemdraw_export import (
     export_schemdraw_from_options,
     generate_schemdraw_doc,
     render_schemdraw_png_bytes,
+    render_schemdraw_svg_bytes,
 )
 from timing.timing_export import (
     TIMING_EDGE_BOTH,
@@ -24,5 +25,6 @@ __all__ = [
     "export_schemdraw_from_options",
     "generate_schemdraw_doc",
     "render_schemdraw_png_bytes",
+    "render_schemdraw_svg_bytes",
     "timing_edge_kinds_from_choice",
 ]

@@ -2,7 +2,7 @@
 
 電源時序（Power Sequence）設計工具。以圖形化介面編輯時序節點與條件，並從同一份設定一鍵產生 Verilog／C 程式碼、Draw.io 電路圖、Schemdraw 時序圖，以及 Excel 匯入／匯出範本。
 
-> 平台：Windows（桌面 GUI，使用 CustomTkinter）。
+> 平台：Windows（PySide6 桌面 GUI）。
 
 ## 功能
 
@@ -64,9 +64,11 @@
 
 直接執行 `run.bat`，它會檢查 Python、必要時自動安裝相依套件，並啟動程式。
 
+主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取／批次操作與重排、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take、Undo/Redo、驗證導覽、最近專案、預覽與主題設定。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
+
 ### 手動
 
-需要 Python 3.8 以上。
+需要 Python 3.10 以上。
 
 ```bash
 pip install -r requirements.txt
@@ -122,7 +124,7 @@ Verilog／C／Draw.io／Schemdraw 的匯出一律經 `pipeline.export`：先 `va
 
 ```
 src/
-  main.py                  進入點（設定 DPI 後啟動 GUI）
+  main.py                  正式 PySide6 GUI 進入點
   core/                    資料模型與共用基礎
     config_models.py         PowerSeqConfig / PowerRail / ConditionConfig / VectorNode / Parameter、pulse 名稱解析
     param_expr.py            width 公式求值（eval_width，ast 白名單；整數或引用 parameter）
@@ -149,12 +151,10 @@ src/
     vba/                     VBA 嵌入（COM 需 Excel／zip 注入不需）
   pipeline/                匯出應用服務層：validate → 產生 → 寫檔
     export.py                export() / ExportResult（verilog / c / drawio / schemdraw）
-  gui/                     CustomTkinter GUI
-    app.py / app_preview.py / app_project*.py  主視窗與預覽、專案流程
-    panels.py / panels_preview.py              面板與預覽面板
-    widgets.py                                 相容匯出入口
-    widgets_*.py                               條件、編輯器、共用元件與切片 UI
-    dialogs.py / settings.py / theme.py        對話框、設定與主題
+  gui/                     PySide6 GUI
+    qt/                      主視窗、節點／條件／時序／脈衝編輯與預覽
+    settings.py              最近專案與 GUI 設定
+    app_project_io.py        JSON／Excel 專案寫入
   tools/                   json2drawio.py / build.py / build_onedir.py
   reference/               PSEQCELL 版面等匯出資產
 ci.bat                   本地 CI（ruff + pytest；GitHub workflow 也呼叫這支）

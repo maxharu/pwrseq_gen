@@ -1,4 +1,6 @@
 """Power Sequence GUI package."""
-from gui.app import run_gui
 
-__all__ = ["run_gui"]
+from gui.qt import QtMainWindow
+from gui.qt import run_qt_gui as run_gui
+
+__all__ = ["QtMainWindow", "run_gui"]

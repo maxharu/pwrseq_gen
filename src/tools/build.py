@@ -17,16 +17,8 @@ BUILD_ONEDIR_DIR = os.path.join(PROJECT_ROOT, "build-onedir")
 EXCEL_TEMPLATE = "powerseq_nodes_template.xlsm"
 
 
-def get_customtkinter_path() -> str:
-    """取得 customtkinter 套件安裝路徑"""
-    import customtkinter
-
-    return os.path.dirname(customtkinter.__file__)
-
-
 def build_command(*, onefile: bool) -> list[str]:
     """組出 PyInstaller 指令。獨立成純函式以便測試打包內容（tests/test_packaging.py）。"""
-    ctk_path = get_customtkinter_path()
     reference_dir = os.path.join(SRC_DIR, "reference")
     templates_dir = os.path.join(PROJECT_ROOT, "templates")
     workpath = BUILD_DIR if onefile else BUILD_ONEDIR_DIR
@@ -46,8 +38,6 @@ def build_command(*, onefile: bool) -> list[str]:
         PROJECT_ROOT,
         "--name",
         OUTPUT_NAME,
-        "--add-data",
-        f"{ctk_path}{os.pathsep}customtkinter",
         "--add-data",
         f"{reference_dir}{os.pathsep}reference",
         # Excel 匯出需要的資源。templates/ 含未追蹤的客戶檔案，只能逐一指名，不可整包帶入。

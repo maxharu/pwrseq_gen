@@ -6,8 +6,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Haru" }]
 dependencies = [
-    "customtkinter>=5.2.0",
+    "PySide6-Essentials>=6.8,<7",
     "openpyxl>=3.1.0",
+    "xlrd>=2.0.1",
     "schemdraw>=0.19",
     "Pillow>=10.0.0",
     "matplotlib>=3.7.0",
@@ -37,8 +38,6 @@ src = ["src"]
 select = ["F", "E9", "I", "RUF100"]
 
 [tool.ruff.lint.per-file-ignores]
-# GUI 用 `from gui.theme import *` 匯入配色常數，星號 import 無法靜態追蹤
-"src/gui/*.py" = ["F403", "F405"]
 # __init__.py 宣告對外介面，re-export 就是它的用途
 "src/*/__init__.py" = ["F401"]
 "src/*/*/__init__.py" = ["F401"]

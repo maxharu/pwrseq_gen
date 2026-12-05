@@ -1,8 +1,7 @@
 """Pytest fixtures for Power Sequence Generator tests."""
 import pytest
 
-# 強制非互動式後端：headless 環境下渲染 PNG 不需要 Tk 視窗，
-# 避免某些測試先 import tkinter 後 matplotlib 自動選 TkAgg 而失敗。
+# 強制使用非互動式後端，headless 環境下渲染 PNG 不需要 GUI 視窗。
 try:
     import matplotlib
     matplotlib.use("Agg")
@@ -11,26 +10,6 @@ except Exception:
 
 # src/ 由 pyproject.toml 的 [tool.pytest.ini_options] pythonpath 加入 sys.path
 from core.config_models import PowerRail, PowerSeqConfig
-
-
-@pytest.fixture(scope="session")
-def ctk_root():
-    """整個 session 共用唯一的 Tk root；Tk 不可用時跳過該測試。
-
-    這個環境下反覆建立／銷毀 Tk root 會偶發
-    `couldn't read file ".../init.tcl": No error`（檔案其實存在，原因欄是 "No error"），
-    所以 root 只建一次、由需要的測試共用，widget 各自建在它底下。
-    """
-    ctk = pytest.importorskip("customtkinter")
-    try:
-        root = ctk.CTk()
-    except Exception as e:
-        pytest.skip(f"CustomTkinter/display unavailable: {e}")
-    root.withdraw()
-    try:
-        yield root
-    finally:
-        root.destroy()
 
 
 @pytest.fixture
