@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QStatusBar,
     QTabWidget,
@@ -55,7 +56,7 @@ from core.version import APP_AUTHOR, APP_NAME, APP_VERSION
 from gui.app_project_io import _write_config_file
 from gui.qt.condition_editor import ScalarConditionEditor
 from gui.qt.dimension_editor import DimensionEditor
-from gui.qt.input_timing_editor import InputTimingEditor
+from gui.qt.input_timing_editor import InputTimingEditor, InputWaveEditor
 from gui.qt.preview_panel import PreviewPanel
 from gui.qt.pulse_editor import PulseEditor
 from gui.qt.theme import apply_semantic_colors
@@ -240,13 +241,6 @@ class QtMainWindow(QMainWindow):
 
         self.pulse_editor = PulseEditor(self._apply_pulses)
         layout.addWidget(self.pulse_editor)
-
-        timing_group = QGroupBox("Input Timing")
-        timing_layout = QVBoxLayout(timing_group)
-        timing_layout.addWidget(
-            QLabel("Configure an Input node in Node Editor / Timing.")
-        )
-        layout.addWidget(timing_group)
         return panel
 
     def _build_editor(self) -> QWidget:
@@ -260,8 +254,12 @@ class QtMainWindow(QMainWindow):
 
         self.node_tabs = QTabWidget()
         self.node_tabs.setObjectName("nodeEditorTabs")
-        properties_page = QWidget()
-        properties_layout = QVBoxLayout(properties_page)
+        # Properties 頁用單一捲動區，Node Properties 下方接 Timing 區塊（input/output/internal 共用）。
+        properties_page = QScrollArea()
+        properties_page.setWidgetResizable(True)
+        properties_page.setFrameShape(QScrollArea.Shape.NoFrame)
+        properties_content = QWidget()
+        properties_layout = QVBoxLayout(properties_content)
         self.editor_group = QGroupBox("Node Properties")
         form = QFormLayout(self.editor_group)
         self.name_edit = QLineEdit()
@@ -292,23 +290,34 @@ class QtMainWindow(QMainWindow):
         self.editor_notice = QLabel("Select a node to edit its basic properties.")
         self.editor_notice.setWordWrap(True)
         properties_layout.addWidget(self.editor_notice)
+
+        # 無框容器：讓內部的 Debounce／Signal Timing／Power Cell 框直接當作 Node Properties
+        # 下方的同層區塊，避免框中框；此容器只作為整段 timing 的顯示／隱藏把手。
+        self.timing_group = QWidget()
+        self.timing_group.setObjectName("nodeTimingGroup")
+        timing_layout = QVBoxLayout(self.timing_group)
+        timing_layout.setContentsMargins(0, 0, 0, 0)
+        self.input_timing_editor = InputTimingEditor(self._apply_input_timing_edit)
+        timing_layout.addWidget(self.input_timing_editor)
+        properties_layout.addWidget(self.timing_group)
         properties_layout.addStretch(1)
+
+        properties_page.setWidget(properties_content)
         self.node_tabs.addTab(properties_page, "Properties")
 
+        # Conditions 分頁：output/internal 用 ScalarConditionEditor（Hi/Lo/Force）；
+        # input 用 InputWaveEditor（Signal Timing 模擬激勵），兩者依節點型別切換顯示。
+        conditions_page = QWidget()
+        conditions_layout = QVBoxLayout(conditions_page)
+        conditions_layout.setContentsMargins(0, 0, 0, 0)
         self.condition_editor = ScalarConditionEditor(
             self._apply_condition_edit,
             on_slice_edit=self._apply_slice_edit,
         )
-        self.node_tabs.addTab(self.condition_editor, "Conditions")
-
-        timing_page = QWidget()
-        timing_layout = QVBoxLayout(timing_page)
-        self.input_timing_editor = InputTimingEditor(
-            self._apply_input_timing_edit,
-            parent=timing_page,
-        )
-        timing_layout.addWidget(self.input_timing_editor)
-        self.node_tabs.addTab(timing_page, "Timing")
+        conditions_layout.addWidget(self.condition_editor)
+        self.input_wave_editor = InputWaveEditor(self._apply_input_timing_edit)
+        conditions_layout.addWidget(self.input_wave_editor)
+        self.node_tabs.addTab(conditions_page, "Conditions")
         layout.addWidget(self.node_tabs)
         return panel
 
@@ -634,7 +643,11 @@ class QtMainWindow(QMainWindow):
                 self.name_edit.clear()
             self._render_node_dimension_controls([])
             self.condition_editor.set_node(None, self.config.rails)
+            self.input_wave_editor.set_node(None, self.config.rails)
+            self.condition_editor.setVisible(True)
+            self.input_wave_editor.setVisible(False)
             self.input_timing_editor.set_node(None, self.config.rails, self.config.pulses)
+            self.timing_group.setVisible(False)
             return
 
         self.node_tabs.setEnabled(True)
@@ -647,18 +660,32 @@ class QtMainWindow(QMainWindow):
             type_index = self.type_selector.findData(head.seq_type)
             self.type_selector.setCurrentIndex(type_index)
         self._render_node_dimension_controls(node)
-        self.condition_editor.set_node(
-            head,
+        is_input = head.seq_type == "input"
+        # Conditions 分頁：input 顯示 Signal Timing（InputWaveEditor），其餘顯示 Hi/Lo/Force。
+        if is_input:
+            self.condition_editor.set_node(None, self.config.rails)
+        else:
+            self.condition_editor.set_node(
+                head,
+                self.config.rails,
+                node_rails=node if head.group_base is not None else None,
+                parameters=self.config.parameters,
+            )
+        self.input_wave_editor.set_node(
+            node if is_input else None,
             self.config.rails,
-            node_rails=node if head.group_base is not None else None,
-            parameters=self.config.parameters,
+            self.config.parameters,
         )
+        self.condition_editor.setVisible(not is_input)
+        self.input_wave_editor.setVisible(is_input)
         self.input_timing_editor.set_node(
             node,
             self.config.rails,
             self.config.pulses,
             self.config.parameters,
         )
+        # internal 是純組合 wire，無 debounce／Power Cell，整個 Timing 區塊隱藏。
+        self.timing_group.setVisible(head.seq_type != "internal")
 
     def _render_node_dimension_controls(self, node: list[PowerRail]) -> None:
         while self.dimension_rows_layout.count():

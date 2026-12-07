@@ -446,7 +446,7 @@ class ScalarConditionEditor(QWidget):
         self._message = None
 
         if rail.seq_type == "input":
-            self._show_message("Configure input signal timing in the Timing tab.")
+            self._show_message("Configure input signal timing in the Properties tab.")
             return
 
         kinds = ("hi",) if rail.seq_type == "internal" or not rail.cell_enable else (

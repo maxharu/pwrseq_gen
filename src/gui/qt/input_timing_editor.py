@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QScrollArea,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -44,30 +43,24 @@ _CONDITION_FIELDS = (
 
 
 class InputTimingEditor(QWidget):
-    """Edit input debounce and timing-simulation waveforms."""
+    """Node Properties 下方的 timing 設定：input 的 Debounce 與 output 的 Power Cell。
+
+    input 的 Signal Timing（模擬激勵）語意上是 input 的條件，改由 Conditions 分頁的
+    InputWaveEditor 負責，不在這裡。
+    """
 
     def __init__(self, on_edit: InputTimingEdit, parent: QWidget | None = None):
         super().__init__(parent)
         self._on_edit = on_edit
+        # 外層已由 Properties 頁的單一捲動區負責，這裡不再自帶 QScrollArea，避免雙層捲動。
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.scroll = QScrollArea(self)
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.content = QWidget()
+        self.content = QWidget(self)
         self.content_layout = QVBoxLayout(self.content)
         self.content_layout.setContentsMargins(4, 4, 4, 4)
-        self.scroll.setWidget(self.content)
-        layout.addWidget(self.scroll)
-        self._rail: PowerRail | None = None
-        self._active_rail: PowerRail | None = None
+        layout.addWidget(self.content)
         self._node_rails: list[PowerRail] = []
-        self._bit_checks: list[LinkedBitCheckBox] = []
-        self._bit_anchor = 0
-        self._all_rails: Sequence[PowerRail] = ()
-        self._parameters: Sequence[Parameter] = ()
-        self.side_editors: dict[str, InputWaveSideWidget] = {}
-        self._show_message("Select an Input node to configure debounce and signal timing.")
+        self._show_message("Select a node to configure timing.")
 
     def set_node(
         self,
@@ -77,27 +70,18 @@ class InputTimingEditor(QWidget):
         parameters: Sequence[Parameter] = (),
     ) -> None:
         self._clear()
-        self._rail = None
-        self._active_rail = None
         self._node_rails = list(node or [])
-        self._bit_checks = []
-        self._bit_anchor = 0
-        self._all_rails = rails
-        self._parameters = parameters
-        self.side_editors = {}
         if not self._node_rails:
-            self._show_message("Select an Input node to configure debounce and signal timing.")
+            self._show_message("Select a node to configure timing.")
             return
         rail = self._node_rails[0]
-        if rail.group_base is not None and rail.seq_type != "input":
-            self._show_message("Vector timing will be migrated in a later step.")
-            return
-        if rail.seq_type != "input":
-            self._show_message("Select an Input node to configure debounce and signal timing.")
-            return
+        if rail.seq_type == "input":
+            self._build_input_timing(rail, pulses)
+        elif rail.seq_type == "output":
+            self._build_output_timing(rail, pulses)
+        # internal 節點無 timing 設定；外層（Properties 頁）會把 Timing 區塊整個隱藏。
 
-        self._rail = rail
-        self._active_rail = rail
+    def _build_input_timing(self, rail: PowerRail, pulses: Sequence[str]) -> None:
         debounce = QGroupBox("Debounce", self.content)
         debounce.setObjectName("inputDebounce")
         form = QFormLayout(debounce)
@@ -150,7 +134,150 @@ class InputTimingEditor(QWidget):
         self.debounce_pulse.currentTextChanged.connect(
             lambda value: self._set_debounce_field("deb_pulse", value)
         )
+        self.content_layout.addStretch(1)
 
+    def _set_debounce_enabled(self, enabled: bool) -> None:
+        self.debounce_parameters.setVisible(enabled)
+        self._set_debounce_field("deb_enable", enabled)
+
+    def _set_debounce_field(self, field: str, value: object) -> None:
+        self._set_shared_field(field, value)
+
+    def _build_output_timing(self, rail: PowerRail, pulses: Sequence[str]) -> None:
+        """Output 的 Power Cell 設定：Enable Cell 與 Hi/Lo/Force 三個取樣 pulse。
+
+        vector 時全 bit 共用（寫入所有 _node_rails），與 Input Debounce 一致。
+        """
+        cell = QGroupBox("Power Cell", self.content)
+        cell.setObjectName("outputCell")
+        form = QFormLayout(cell)
+        self.cell_enabled = QCheckBox("Enable Cell", cell)
+        self.cell_enabled.setObjectName("outputCellEnable")
+        self.cell_enabled.setChecked(rail.cell_enable)
+        form.addRow(self.cell_enabled)
+
+        self.cell_parameters = QWidget(cell)
+        pulse_form = QFormLayout(self.cell_parameters)
+        self.pulse_hi = self._pulse_combo("outputPulseHi", rail.pulse_hi, pulses)
+        self.pulse_lo = self._pulse_combo("outputPulseLo", rail.pulse_lo, pulses)
+        self.pulse_force = self._pulse_combo("outputPulseForce", rail.pulse_force, pulses)
+        pulse_form.addRow("Pulse_Hi", self.pulse_hi)
+        pulse_form.addRow("Pulse_Lo", self.pulse_lo)
+        pulse_form.addRow("Pulse_Force", self.pulse_force)
+        form.addRow(self.cell_parameters)
+        self.cell_parameters.setVisible(rail.cell_enable)
+        self.content_layout.addWidget(cell)
+        self.content_layout.addStretch(1)
+
+        self.cell_enabled.toggled.connect(self._set_cell_enabled)
+        self.pulse_hi.currentTextChanged.connect(
+            lambda value: self._set_shared_field("pulse_hi", value)
+        )
+        self.pulse_lo.currentTextChanged.connect(
+            lambda value: self._set_shared_field("pulse_lo", value)
+        )
+        self.pulse_force.currentTextChanged.connect(
+            lambda value: self._set_shared_field("pulse_force", value)
+        )
+
+    def _pulse_combo(self, object_name: str, current: str, pulses: Sequence[str]) -> QComboBox:
+        combo = QComboBox(self.cell_parameters)
+        combo.setObjectName(object_name)
+        values = list(pulses) + ["High"]
+        current = current or DEFAULT_PULSE
+        if current not in values:
+            values.append(current)
+        combo.addItems(values)
+        combo.setCurrentText(current)
+        return combo
+
+    def _set_cell_enabled(self, enabled: bool) -> None:
+        self.cell_parameters.setVisible(enabled)
+        self._set_shared_field("cell_enable", enabled)
+
+    def _set_shared_field(self, field: str, value: object) -> None:
+        """把欄位值寫入節點所有 bit（純量＝單一 rail）；值未變則不動。"""
+        if not self._node_rails or all(getattr(rail, field) == value for rail in self._node_rails):
+            return
+
+        def apply() -> None:
+            for rail in self._node_rails:
+                setattr(rail, field, value)
+
+        self._on_edit(self._node_rails[0], apply)
+
+    @staticmethod
+    def _spinbox(object_name: str, value: int) -> QSpinBox:
+        spinbox = QSpinBox()
+        spinbox.setObjectName(object_name)
+        spinbox.setRange(-2_147_483_648, 2_147_483_647)
+        spinbox.setValue(value)
+        return spinbox
+
+    def _show_message(self, text: str) -> None:
+        label = QLabel(text, self.content)
+        label.setObjectName("inputTimingNotice")
+        label.setWordWrap(True)
+        self.content_layout.addWidget(label)
+        self.content_layout.addStretch(1)
+
+    def _clear(self) -> None:
+        while self.content_layout.count():
+            item = self.content_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+
+class InputWaveEditor(QWidget):
+    """Conditions 分頁中 input 的 Signal Timing（Hi/Lo 模擬激勵）：bit 選擇器 + Hi/Lo 分頁。
+
+    屬 timing-only 模擬激勵，不進 Verilog 條件；但語意上是 input 的「條件」，故與 output
+    的 Hi/Lo/Force 並列在 Conditions 分頁。
+    """
+
+    def __init__(self, on_edit: InputTimingEdit, parent: QWidget | None = None):
+        super().__init__(parent)
+        self._on_edit = on_edit
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.content = QWidget(self)
+        self.content_layout = QVBoxLayout(self.content)
+        self.content_layout.setContentsMargins(4, 4, 4, 4)
+        layout.addWidget(self.content)
+        self._active_rail: PowerRail | None = None
+        self._node_rails: list[PowerRail] = []
+        self._bit_checks: list[LinkedBitCheckBox] = []
+        self._bit_anchor = 0
+        self._all_rails: Sequence[PowerRail] = ()
+        self._parameters: Sequence[Parameter] = ()
+        self.side_editors: dict[str, InputWaveSideWidget] = {}
+        self._wave_layout: QVBoxLayout | None = None
+        self._wave_group: QWidget | None = None
+        self.wave_tabs: QTabWidget | None = None
+
+    def set_node(
+        self,
+        node: Sequence[PowerRail] | None,
+        rails: Sequence[PowerRail],
+        parameters: Sequence[Parameter] = (),
+    ) -> None:
+        self._clear()
+        self._node_rails = list(node or [])
+        self._bit_checks = []
+        self._bit_anchor = 0
+        self._all_rails = rails
+        self._parameters = parameters
+        self.side_editors = {}
+        # _clear() 已把上一個 wave_group（連同 wave_tabs）排入 deleteLater；
+        # 舊參照可能已失效，先清掉，避免 _build_wave_tabs 對已刪物件呼叫 removeWidget。
+        self._wave_layout = None
+        self._wave_group = None
+        self.wave_tabs = None
+        self._active_rail = self._node_rails[0] if self._node_rails else None
+        if not self._node_rails:
+            return
+        rail = self._node_rails[0]
         wave_group = QGroupBox("Signal Timing", self.content)
         self._wave_group = wave_group
         wave_layout = QVBoxLayout(wave_group)
@@ -165,20 +292,6 @@ class InputTimingEditor(QWidget):
         self._build_wave_tabs(options, rails)
         self.content_layout.addWidget(wave_group)
         self.content_layout.addStretch(1)
-
-    def _set_debounce_enabled(self, enabled: bool) -> None:
-        self.debounce_parameters.setVisible(enabled)
-        self._set_debounce_field("deb_enable", enabled)
-
-    def _set_debounce_field(self, field: str, value: object) -> None:
-        if not self._node_rails or all(getattr(rail, field) == value for rail in self._node_rails):
-            return
-
-        def apply() -> None:
-            for rail in self._node_rails:
-                setattr(rail, field, value)
-
-        self._on_edit(self._node_rails[0], apply)
 
     def _select_bit(self, index: int) -> None:
         if not 0 <= index < len(self._node_rails):
@@ -280,9 +393,10 @@ class InputTimingEditor(QWidget):
     ) -> None:
         self._wave_options = options
         self._all_rails = rails
-        if self._wave_layout is not None and hasattr(self, "wave_tabs"):
+        if self._wave_layout is not None and self.wave_tabs is not None:
             self._wave_layout.removeWidget(self.wave_tabs)
             self.wave_tabs.deleteLater()
+            self.wave_tabs = None
         if self._active_rail is None:
             return
         self.side_editors = {}
@@ -299,21 +413,6 @@ class InputTimingEditor(QWidget):
             self.side_editors[side] = editor
             self.wave_tabs.addTab(editor, side.upper())
         self._wave_layout.addWidget(self.wave_tabs)
-
-    @staticmethod
-    def _spinbox(object_name: str, value: int) -> QSpinBox:
-        spinbox = QSpinBox()
-        spinbox.setObjectName(object_name)
-        spinbox.setRange(-2_147_483_648, 2_147_483_647)
-        spinbox.setValue(value)
-        return spinbox
-
-    def _show_message(self, text: str) -> None:
-        label = QLabel(text, self.content)
-        label.setObjectName("inputTimingNotice")
-        label.setWordWrap(True)
-        self.content_layout.addWidget(label)
-        self.content_layout.addStretch(1)
 
     def _clear(self) -> None:
         while self.content_layout.count():

@@ -8,12 +8,13 @@ import sys
 import time
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QGroupBox,
     QSpinBox,
     QSplitter,
     QTabWidget,
@@ -520,9 +521,10 @@ def test_condition_sections_follow_node_type(window):
     window.node_list.setCurrentRow(2)
     assert list(window.condition_editor.sections) == ["hi"]
     window.node_list.setCurrentRow(3)
-    assert window.condition_editor.sections == {}
-    assert "Configure input signal timing" in window.condition_editor._message.text()
-    assert set(window.input_timing_editor.side_editors) == {"hi", "lo"}
+    # input 的條件在 Conditions 分頁改由 InputWaveEditor（Signal Timing）呈現。
+    assert window.condition_editor.isHidden()
+    assert not window.input_wave_editor.isHidden()
+    assert set(window.input_wave_editor.side_editors) == {"hi", "lo"}
 
 
 def test_input_timing_edits_wave_debounce_and_undo(window, tmp_path):
@@ -552,19 +554,20 @@ def test_input_timing_edits_wave_debounce_and_undo(window, tmp_path):
         encoding="utf-8",
     )
     window.open_project(str(source_path))
-    window.node_tabs.setCurrentIndex(2)
+    window.node_list.setCurrentRow(0)
 
-    editor = window.input_timing_editor
-    assert set(editor.side_editors) == {"hi", "lo"}
-    assert editor.debounce_enabled.isChecked()
-    assert editor.debounce_init.currentText() == "1"
-    assert editor.debounce_cycle_hi.value() == 4
-    assert editor.debounce_pulse.currentText() == "Pulse_10us"
+    timing = window.input_timing_editor
+    wave = window.input_wave_editor
+    assert set(wave.side_editors) == {"hi", "lo"}
+    assert timing.debounce_enabled.isChecked()
+    assert timing.debounce_init.currentText() == "1"
+    assert timing.debounce_cycle_hi.value() == 4
+    assert timing.debounce_pulse.currentText() == "Pulse_10us"
 
-    editor.side_editors["hi"].wave_edit.setText("1{3}0")
-    editor.side_editors["hi"].wave_edit.editingFinished.emit()
-    editor.debounce_cycle_hi.setValue(8)
-    lo_section = editor.side_editors["lo"].condition_section
+    wave.side_editors["hi"].wave_edit.setText("1{3}0")
+    wave.side_editors["hi"].wave_edit.editingFinished.emit()
+    timing.debounce_cycle_hi.setValue(8)
+    lo_section = wave.side_editors["lo"].condition_section
     invert = lo_section.findChild(QCheckBox, "conditionInvert-0-0")
     assert invert is not None
     invert.setChecked(True)
@@ -584,7 +587,7 @@ def test_input_timing_edits_wave_debounce_and_undo(window, tmp_path):
     assert saved_rail["lo_inv_groups"] == [[True]]
     assert saved_rail["lo_take_groups"] == [[take]]
 
-    lo_mode = editor.side_editors["lo"].mode_selector
+    lo_mode = wave.side_editors["lo"].mode_selector
     lo_mode.setCurrentIndex(lo_mode.findData("constant_1"))
     assert input_rail.lo_mode == "constant_1"
     assert input_rail.lo_groups == []
@@ -793,12 +796,12 @@ def test_input_vector_timing_edits_wave_per_bit_and_debounce_shared(window, tmp_
     )
     window.open_project(str(source_path))
 
-    editor = window.input_timing_editor
-    editor._bit_checks[1].setChecked(True)
-    assert editor.side_editors["hi"].wave_edit.text() == "101"
-    editor.side_editors["hi"].wave_edit.setText("1{4}0")
-    editor.side_editors["hi"].wave_edit.editingFinished.emit()
-    editor.debounce_cycle_hi.setValue(6)
+    wave = window.input_wave_editor
+    wave._bit_checks[1].setChecked(True)
+    assert wave.side_editors["hi"].wave_edit.text() == "101"
+    wave.side_editors["hi"].wave_edit.setText("1{4}0")
+    wave.side_editors["hi"].wave_edit.editingFinished.emit()
+    window.input_timing_editor.debounce_cycle_hi.setValue(6)
 
     assert window.config.rails[0].hi_wave == "1{4}0"
     assert window.config.rails[1].hi_wave == "1{4}0"
@@ -829,19 +832,20 @@ def test_two_dimensional_input_timing_grid_and_linked_wave_edit(window, tmp_path
     source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
     window.open_project(str(source_path))
 
-    editor = window.input_timing_editor
-    bit_checkbox = editor._bit_checks[5]
+    wave = window.input_wave_editor
+    bit_checkbox = wave._bit_checks[5]
     assert bit_checkbox.toolTip() == "row 1, col 2"
+    window.node_tabs.setCurrentIndex(1)
     window.show()
     QTest.mouseClick(
         bit_checkbox,
         Qt.MouseButton.LeftButton,
         Qt.KeyboardModifier.ShiftModifier,
     )
-    assert all(checkbox.isChecked() for checkbox in editor._bit_checks)
-    assert editor.side_editors["hi"].wave_edit.text() == "bit5"
-    editor.side_editors["hi"].wave_edit.setText("111")
-    editor.side_editors["hi"].wave_edit.editingFinished.emit()
+    assert all(checkbox.isChecked() for checkbox in wave._bit_checks)
+    assert wave.side_editors["hi"].wave_edit.text() == "bit5"
+    wave.side_editors["hi"].wave_edit.setText("111")
+    wave.side_editors["hi"].wave_edit.editingFinished.emit()
 
     assert all(rail.hi_wave == "111" for rail in window.config.rails)
     window.undo()
@@ -874,9 +878,9 @@ def test_input_vector_timing_take_is_editable_and_serialized(window, tmp_path):
     source_path = tmp_path / "input-vector-take.json"
     source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
     window.open_project(str(source_path))
-    window.node_tabs.setCurrentIndex(2)
+    window.node_tabs.setCurrentIndex(1)
 
-    section = window.input_timing_editor.side_editors["hi"].condition_section
+    section = window.input_wave_editor.side_editors["hi"].condition_section
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     assert selector is not None
     selector.setCurrentIndex(selector.findData(ABS_ROW))
@@ -938,3 +942,96 @@ def test_dimensions_resize_rename_and_collapse_vector_nodes(window):
     )
     assert [rail.name for rail in window.config.rails[:1]] == ["BUS_RENAMED"]
     assert window.config.rails[0].group_base is None
+
+
+def test_node_editor_merges_timing_into_properties(window):
+    window.config.rails = [PowerRail("OUT", seq_type="output")]
+    window._refresh_nodes(0)
+    tabs = window.node_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Properties", "Conditions"]
+    # 外層 Timing 不再是有框有標題的 GroupBox，避免與內部的 Power Cell／Debounce 框雙層巢狀。
+    assert not isinstance(window.timing_group, QGroupBox)
+
+
+def test_output_timing_edits_cell_and_pulses_and_undo(window, tmp_path):
+    rails = [PowerRail("OUT", seq_type="output", cell_enable=True, pulse_hi="Pulse_1us")]
+    source_path = tmp_path / "output-timing.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(rails=rails, pulses=["Pulse_1us", "Pulse_10us"]).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(0)
+
+    assert not window.timing_group.isHidden()
+    editor = window.input_timing_editor
+    assert editor.cell_enabled.isChecked()
+    assert not editor.cell_parameters.isHidden()
+
+    editor.pulse_hi.setCurrentText("Pulse_10us")
+    assert window.config.rails[0].pulse_hi == "Pulse_10us"
+    window.undo()
+    assert window.config.rails[0].pulse_hi == "Pulse_1us"
+
+    editor.cell_enabled.setChecked(False)
+    assert window.config.rails[0].cell_enable is False
+    assert editor.cell_parameters.isHidden()
+
+
+def test_output_vector_timing_cell_and_pulse_shared(window, tmp_path):
+    vector_rails = VectorNode(base="VOUT", seq_type="output", width_expr="2").elaborate()
+    for rail in vector_rails:
+        rail.pulse_hi = "Pulse_1us"
+    set_group_metadata(vector_rails, "VOUT", "2")
+    source_path = tmp_path / "output-vector-timing.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(
+                rails=vector_rails, pulses=["Pulse_1us", "Pulse_10us"]
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(0)
+
+    editor = window.input_timing_editor
+    editor.pulse_hi.setCurrentText("Pulse_10us")
+    assert [rail.pulse_hi for rail in window.config.rails] == ["Pulse_10us", "Pulse_10us"]
+
+    editor.cell_enabled.setChecked(False)
+    assert [rail.cell_enable for rail in window.config.rails] == [False, False]
+
+
+def test_internal_node_hides_timing_block(window):
+    window.config.rails = [PowerRail("SIG", seq_type="internal")]
+    window._refresh_nodes(0)
+    assert window.timing_group.isHidden()
+
+
+def test_switch_input_output_input_rebuilds_timing(window):
+    # input→output→input：舊的 Signal Timing wave_tabs 被 deleteLater 回收後，
+    # 再選 input 不可打到已刪物件（RuntimeError），否則 _show_node_editor 會中斷、
+    # 導致 input 的 Properties 殘留上一個 output 的 Power Cell 框。
+    window.config.rails = [
+        PowerRail("IN", seq_type="input"),
+        PowerRail("OUT", seq_type="output"),
+    ]
+    window._refresh_nodes(0)
+    window.node_list.setCurrentRow(1)
+    # 強制處理 deleteLater（真實事件迴圈會做），讓上一輪的 wave_tabs C++ 物件真的被刪，
+    # 重現使用者遇到的 "already deleted" 狀況。
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    window.node_list.setCurrentRow(0)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    timing = window.input_timing_editor
+    group_names = [
+        timing.content_layout.itemAt(i).widget().objectName()
+        for i in range(timing.content_layout.count())
+        if isinstance(timing.content_layout.itemAt(i).widget(), QGroupBox)
+    ]
+    assert group_names == ["inputDebounce"]
+    assert set(window.input_wave_editor.side_editors) == {"hi", "lo"}

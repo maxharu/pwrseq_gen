@@ -660,6 +660,14 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   不改 Constant／Custom wave、Schemdraw 箭頭或 Verilog/C；Excel 不支援保存 input take，因此含此設定的匯出明確拒絕。
   測試：`test_gui_take.py::TestInputTakeEditor`、`test_timing_sim.py::TestVectorTakeInInputWaveSpec`、
   `test_timing_scenario_io.py`、`test_config_models.py`、`test_excel_export.py::TestExcelTakeGuard`。
+- **Node Editor timing 版面合併（已完成，PySide6）**：移除獨立的 `Timing` 分頁，Node Editor 只剩
+  `Properties`／`Conditions` 兩頁。timing 設定併入 `Properties`（`Node Properties` 下方無框容器，避免框中框）：
+  input 顯示 `Debounce`、output 顯示 `Power Cell`（`Enable Cell` ＋ `Pulse_Hi/Lo/Force` 下拉，vector 全 bit 共用，
+  與 Debounce 一致），internal 整段隱藏。output 的 Enable Cell／pulse 原本只有 Excel 能設，現補上 GUI 控制項。
+  input 的 `Signal Timing`（Hi/Lo 模擬激勵）語意上是 input 的條件，移到 `Conditions` 分頁（由新的 `InputWaveEditor`
+  承接，與 output 的 Hi/Lo/Force 依型別切換）。另修 input→output→input 切換時 `_build_wave_tabs` 對已被
+  `deleteLater` 回收的 `wave_tabs` 呼叫 `removeWidget` 的 `RuntimeError`（守衛改 `is not None` 並在 set_node 重設參照）。
+  測試：`tests/test_qt_shell.py`（分頁數、output cell/pulse 編輯與 undo、vector 共用、internal 隱藏、切換重建）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
