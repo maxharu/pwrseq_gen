@@ -290,6 +290,19 @@ class SliceGroup:
     cond: ConditionConfig = field(default_factory=ConditionConfig)
 
 
+@dataclass
+class InputWaveSlice:
+    """單一非 else 的 input 條件切片（timing-only；與 SliceGroup 平行，但 payload 不同）。
+
+    rows：被指派到本組的具體索引（axis="row" 為 row 索引、"col" 為 col 索引）。
+    axis：切片軸 "row"（預設）或 "col"；col 僅 2D 有意義。只有 col 才序列化 axis 鍵。
+    wave：本組一整份 InputWaveSpec（Hi/Lo 模擬激勵）；扁平 hi_*/lo_* 即 else 組。
+    """
+    rows: list[int] = field(default_factory=list)
+    axis: str = "row"
+    wave: InputWaveSpec = field(default_factory=InputWaveSpec)
+
+
 # ConditionConfig 的欄位名（委派用）；委派迴圈與退化測試都以此為準。
 _COND_FIELDS: tuple[str, ...] = tuple(f.name for f in fields(ConditionConfig))
 
@@ -375,6 +388,8 @@ class PowerRail:
     dim_params: list[str] = field(default_factory=list)  # 所選 0~2 維名（row=dim_params[0]、col=dim_params[1]），供 take/slice 認得幾何
     hi_take_groups: list[list[dict | None]] = field(default_factory=list)
     lo_take_groups: list[list[dict | None]] = field(default_factory=list)
+    # input 條件切片（timing-only）：只存在 head（bit0），扁平 hi_*/lo_* 為 else 組。
+    wave_slices: list["InputWaveSlice"] = field(default_factory=list)
 
     def __post_init__(
         self,
@@ -586,6 +601,18 @@ def input_wave_to_dict(rail: PowerRail) -> dict:
         normed = [normalize_intra_op(o) for o in rail.lo_intra_op]
         if any(o != "and" for o in normed):
             d["lo_intra_op"] = normed
+    # wave_slices 只在非空時輸出（不切片 byte 不變）；扁平欄位即 else 組。
+    if rail.wave_slices:
+        d["wave_slices"] = [_wave_slice_to_dict(sg) for sg in rail.wave_slices]
+    return d
+
+
+def _wave_slice_to_dict(sg: "InputWaveSlice") -> dict:
+    """單一 input 條件切片 → dict：rows + axis（僅 col）+ 整份 InputWaveSpec。"""
+    d: dict = {"rows": list(sg.rows)}
+    if sg.axis == "col":
+        d["axis"] = "col"
+    d.update(sg.wave.to_dict())
     return d
 
 
@@ -644,13 +671,41 @@ def rail_input_wave_spec(rail: PowerRail) -> InputWaveSpec:
     )
 
 
+def _effective_input_wave_spec(rail: PowerRail, head_by_base: dict, parameters) -> InputWaveSpec:
+    """單一 input bit 的有效 InputWaveSpec：有 wave_slices 時依座標命中組，否則扁平（byte 相容）。
+
+    切片存在 head（bit0）；bit 命中某組 → 該組 wave，否則落 else（head 扁平）。無切片 →
+    rail 自己的逐 bit 欄位（維持舊行為、byte 不變）。
+    """
+    head = head_by_base.get(rail.group_base) if rail.group_base else None
+    slices = head.wave_slices if head is not None else []
+    if not slices:
+        return rail_input_wave_spec(rail)
+    dims = head.dim_params or []
+    if len(dims) >= 2:
+        m = eval_width(dims[1], parameters)
+        gv_row, gv_col = divmod(rail.bit_index, m) if m > 0 else (rail.bit_index, 0)
+    else:
+        gv_row, gv_col = rail.bit_index, None
+    for sg in slices:
+        idx = gv_row if sg.axis == "row" else gv_col
+        if idx is not None and idx in sg.rows:
+            return sg.wave
+    return rail_input_wave_spec(head)
+
+
 def build_timing_scenario(config: "PowerSeqConfig") -> TimingScenario:
     """由 config（rails + 全域 timing_scenario）組出 TimingScenario。"""
     wd = config.timing_scenario or {}
     steps = int(wd.get("steps", 50))
     hscale = norm_hscale(int(wd.get("hscale", wd.get("cond_step_delay", 1))))
+    head_by_base = {
+        r.group_base: r
+        for r in config.rails
+        if r.seq_type == "input" and r.group_base is not None and r.bit_index == 0
+    }
     inputs = {
-        r.name: rail_input_wave_spec(r)
+        r.name: _effective_input_wave_spec(r, head_by_base, config.parameters)
         for r in config.rails
         if r.seq_type == "input"
     }
@@ -880,6 +935,19 @@ def _slices_from_dict(raw) -> list[SliceGroup]:
     return out
 
 
+def _wave_slices_from_dict(raw) -> list[InputWaveSlice]:
+    """wave_slices 原始清單 → list[InputWaveSlice]；非 dict 項與非整數 row 略過。"""
+    out: list[InputWaveSlice] = []
+    for g in raw or []:
+        if not isinstance(g, dict):
+            continue
+        rows = [int(x) for x in (g.get("rows") or [])
+                if isinstance(x, int) and not isinstance(x, bool)]
+        axis = "col" if g.get("axis") == "col" else "row"
+        out.append(InputWaveSlice(rows=rows, axis=axis, wave=InputWaveSpec.from_dict(g)))
+    return out
+
+
 def _build_rail_from_dict(name: str, seq_type: str, r: dict) -> PowerRail:
     """由單筆 dict 欄位建一個 PowerRail（條件 + 物理），並做載入後正規化。
 
@@ -954,6 +1022,9 @@ def _build_rail_from_dict(name: str, seq_type: str, r: dict) -> PowerRail:
     slices = _slices_from_dict(r.get("slices"))
     if slices:
         rail.cond.slices = slices
+    wave_slices = _wave_slices_from_dict(r.get("wave_slices"))
+    if wave_slices:
+        rail.wave_slices = wave_slices
     return rail
 
 

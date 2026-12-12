@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QSignalBlocker
@@ -19,7 +20,14 @@ from PySide6.QtWidgets import (
 )
 
 from core.cond_edit import CondEditModel
-from core.config_models import DEFAULT_PULSE, Parameter, PowerRail
+from core.config_models import (
+    DEFAULT_PULSE,
+    InputWaveSlice,
+    Parameter,
+    PowerRail,
+    apply_input_wave_dict,
+    rail_input_wave_spec,
+)
 from core.constants import DEP_HIGH, DEP_LOW
 from gui.qt.condition_editor import ConditionSectionWidget
 from gui.qt.vector_edit import LinkedBitCheckBox, copy_input_timing
@@ -230,10 +238,11 @@ class InputTimingEditor(QWidget):
 
 
 class InputWaveEditor(QWidget):
-    """Conditions 分頁中 input 的 Signal Timing（Hi/Lo 模擬激勵）：bit 選擇器 + Hi/Lo 分頁。
+    """Conditions 分頁中 input 的 Signal Timing（Hi/Lo 模擬激勵）。
 
-    屬 timing-only 模擬激勵，不進 Verilog 條件；但語意上是 input 的「條件」，故與 output
-    的 Hi/Lo/Force 並列在 Conditions 分頁。
+    純量 input：直接編輯該 rail 的 Hi/Lo。維度向量 input：改用與 output 相同的 slice 版面
+    （軸選擇 + 群組 + 索引指派），每組一整份 Hi/Lo（扁平 hi_*/lo_* 即 else 組）。切片存在
+    head（bit0）的 wave_slices，屬 timing-only 模擬激勵、不進 Verilog。
     """
 
     def __init__(self, on_edit: InputTimingEdit, parent: QWidget | None = None):
@@ -245,16 +254,30 @@ class InputWaveEditor(QWidget):
         self.content_layout = QVBoxLayout(self.content)
         self.content_layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(self.content)
-        self._active_rail: PowerRail | None = None
         self._node_rails: list[PowerRail] = []
-        self._bit_checks: list[LinkedBitCheckBox] = []
-        self._bit_anchor = 0
         self._all_rails: Sequence[PowerRail] = ()
         self._parameters: Sequence[Parameter] = ()
         self.side_editors: dict[str, InputWaveSideWidget] = {}
-        self._wave_layout: QVBoxLayout | None = None
         self._wave_group: QWidget | None = None
         self.wave_tabs: QTabWidget | None = None
+        # legacy 向量（無 dim_params）用的逐 bit 選擇器狀態。
+        self._active_rail: PowerRail | None = None
+        self._bit_checks: list[LinkedBitCheckBox] = []
+        self._bit_anchor = 0
+        self._wave_layout: QVBoxLayout | None = None
+        # slice 狀態（維度向量用；鏡射 ScalarConditionEditor 的 slice 機制）。
+        self._slice_owner: PowerRail | None = None
+        self._slice_rails: dict[int, PowerRail] = {}
+        self._slice_rows: list[int] = []
+        self._slice_axis = "row"
+        self._slice_active_group = 0
+        self._slice_next_group = 1
+        self._slice_controls: QWidget | None = None
+        self._slice_assignments: QVBoxLayout | None = None
+        self._slice_group_selector: QComboBox | None = None
+        self._slice_axis_selector: QComboBox | None = None
+        self._slice_condition_host: QWidget | None = None
+        self._slice_condition_layout: QVBoxLayout | None = None
 
     def set_node(
         self,
@@ -264,17 +287,17 @@ class InputWaveEditor(QWidget):
     ) -> None:
         self._clear()
         self._node_rails = list(node or [])
-        self._bit_checks = []
-        self._bit_anchor = 0
         self._all_rails = rails
         self._parameters = parameters
         self.side_editors = {}
-        # _clear() 已把上一個 wave_group（連同 wave_tabs）排入 deleteLater；
-        # 舊參照可能已失效，先清掉，避免 _build_wave_tabs 對已刪物件呼叫 removeWidget。
-        self._wave_layout = None
         self._wave_group = None
         self.wave_tabs = None
+        self._wave_layout = None
+        self._bit_checks = []
+        self._bit_anchor = 0
         self._active_rail = self._node_rails[0] if self._node_rails else None
+        self._slice_owner = None
+        self._slice_rails = {}
         if not self._node_rails:
             return
         rail = self._node_rails[0]
@@ -284,21 +307,61 @@ class InputWaveEditor(QWidget):
         wave_layout.addWidget(
             QLabel("Timing simulation only; these settings do not change Verilog conditions.")
         )
-        options = [(candidate.name, candidate.name) for candidate in rails]
-        options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
-        if rail.group_base is not None:
-            self._build_bit_selector(wave_layout, wave_group)
-        self._wave_layout = wave_layout
-        self._build_wave_tabs(options, rails)
         self.content_layout.addWidget(wave_group)
         self.content_layout.addStretch(1)
+        if rail.group_base is not None and rail.dim_params:
+            # dimensioned 向量：slice 版面（比照 output）。
+            self._show_slice_editor(rail, wave_layout)
+        elif rail.group_base is not None:
+            # legacy 向量（無維度）：維持逐 bit 選擇器 + linked 編輯。
+            self._build_bit_selector(wave_layout, wave_group)
+            self._wave_layout = wave_layout
+            self._build_wave_tabs()
+        else:
+            self._show_scalar_wave(rail, wave_layout)
+
+    def _wave_options(self) -> list[tuple[str, str]]:
+        options = [(candidate.name, candidate.name) for candidate in self._all_rails]
+        options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
+        return options
+
+    def _build_side_tabs(
+        self,
+        rail: PowerRail,
+        layout: QVBoxLayout,
+        on_edit: InputTimingEdit,
+    ) -> None:
+        """在 layout 內建 Hi/Lo 兩個 InputWaveSideWidget（純量與 slice 群組共用）。"""
+        self.side_editors = {}
+        self.wave_tabs = QTabWidget(self._wave_group)
+        options = self._wave_options()
+        for side in ("hi", "lo"):
+            editor = InputWaveSideWidget(
+                rail, side, options, self._all_rails, on_edit, parent=self.wave_tabs,
+            )
+            self.side_editors[side] = editor
+            self.wave_tabs.addTab(editor, side.upper())
+        layout.addWidget(self.wave_tabs)
+
+    def _show_scalar_wave(self, rail: PowerRail, layout: QVBoxLayout) -> None:
+        self._build_side_tabs(rail, layout, self._on_edit)
+
+    # --- legacy 向量（無維度）：逐 bit 選擇器 + linked 編輯 ---
+
+    def _build_wave_tabs(self) -> None:
+        if self._wave_layout is not None and self.wave_tabs is not None:
+            self._wave_layout.removeWidget(self.wave_tabs)
+            self.wave_tabs.deleteLater()
+            self.wave_tabs = None
+        if self._active_rail is None or self._wave_layout is None:
+            return
+        self._build_side_tabs(self._active_rail, self._wave_layout, self._apply_linked_edit)
 
     def _select_bit(self, index: int) -> None:
         if not 0 <= index < len(self._node_rails):
             return
         self._active_rail = self._node_rails[index]
-        if hasattr(self, "_wave_options"):
-            self._build_wave_tabs(self._wave_options, self._all_rails)
+        self._build_wave_tabs()
 
     def _build_bit_selector(self, layout: QVBoxLayout, parent: QWidget) -> None:
         row = QHBoxLayout()
@@ -306,8 +369,7 @@ class InputWaveEditor(QWidget):
         columns = self._input_grid_columns()
         if columns is None:
             for index, bit in enumerate(self._node_rails):
-                checkbox = self._make_bit_checkbox(index, bit, parent)
-                row.addWidget(checkbox)
+                row.addWidget(self._make_bit_checkbox(index, bit, parent))
         else:
             grid_host = QWidget(parent)
             grid = QGridLayout(grid_host)
@@ -323,18 +385,12 @@ class InputWaveEditor(QWidget):
         row.addStretch(1)
         layout.addLayout(row)
 
-    def _make_bit_checkbox(
-        self,
-        index: int,
-        bit: PowerRail,
-        parent: QWidget,
-    ) -> LinkedBitCheckBox:
+    def _make_bit_checkbox(self, index: int, bit: PowerRail, parent: QWidget) -> LinkedBitCheckBox:
         checkbox = LinkedBitCheckBox(str(bit.bit_index), parent)
         checkbox.setObjectName(f"inputTimingBit-{index}")
         checkbox.setChecked(index == 0)
         checkbox.toggled.connect(
-            lambda checked, selected=index:
-            self._on_bit_toggled(selected, checked)
+            lambda checked, selected=index: self._on_bit_toggled(selected, checked)
         )
         checkbox.shiftClicked.connect(
             lambda selected=index: self._shift_select_bits(selected)
@@ -377,42 +433,258 @@ class InputWaveEditor(QWidget):
                 target = self._node_rails[index]
                 if checkbox.isChecked() and target is not rail:
                     copy_input_timing(
-                        rail,
-                        target,
-                        rail.bit_index,
-                        target.bit_index,
-                        self._all_rails,
+                        rail, target, rail.bit_index, target.bit_index, self._all_rails,
                     )
 
         self._on_edit(rail, apply)
 
-    def _build_wave_tabs(
-        self,
-        options: Sequence[tuple[str, str]],
-        rails: Sequence[PowerRail],
-    ) -> None:
-        self._wave_options = options
-        self._all_rails = rails
-        if self._wave_layout is not None and self.wave_tabs is not None:
-            self._wave_layout.removeWidget(self.wave_tabs)
-            self.wave_tabs.deleteLater()
-            self.wave_tabs = None
-        if self._active_rail is None:
+    # --- 維度向量 slice（鏡射 ScalarConditionEditor，payload 換成 InputWaveSpec）---
+
+    def _show_slice_editor(self, rail: PowerRail, layout: QVBoxLayout) -> None:
+        self._slice_owner = rail
+        self._load_slice_state()
+
+        self._slice_controls = QWidget(self._wave_group)
+        controls_layout = QVBoxLayout(self._slice_controls)
+        controls_layout.setContentsMargins(0, 0, 0, 0)
+
+        axis_row = QHBoxLayout()
+        axis_row.addWidget(QLabel("Slice axis"))
+        self._slice_axis_selector = QComboBox(self._slice_controls)
+        self._slice_axis_selector.setObjectName("waveSliceAxisSelector")
+        self._slice_axis_selector.addItem("Row", "row")
+        if len(rail.dim_params or []) > 1:
+            self._slice_axis_selector.addItem("Col", "col")
+        self._slice_axis_selector.setCurrentIndex(
+            max(0, self._slice_axis_selector.findData(self._slice_axis))
+        )
+        self._slice_axis_selector.currentIndexChanged.connect(
+            lambda index: self._change_slice_axis(self._slice_axis_selector.itemData(index))
+        )
+        axis_row.addWidget(self._slice_axis_selector)
+        axis_row.addStretch(1)
+        controls_layout.addLayout(axis_row)
+
+        group_row = QHBoxLayout()
+        group_row.addWidget(QLabel("Edit group"))
+        self._slice_group_selector = QComboBox(self._slice_controls)
+        self._slice_group_selector.setObjectName("waveSliceGroupSelector")
+        self._slice_group_selector.currentIndexChanged.connect(
+            lambda index: self._select_slice_group(self._slice_group_selector.itemData(index))
+        )
+        group_row.addWidget(self._slice_group_selector)
+        group_row.addStretch(1)
+        controls_layout.addLayout(group_row)
+
+        assignment_host = QWidget(self._slice_controls)
+        self._slice_assignments = QVBoxLayout(assignment_host)
+        self._slice_assignments.setContentsMargins(0, 0, 0, 0)
+        controls_layout.addWidget(assignment_host)
+        layout.addWidget(self._slice_controls)
+
+        self._slice_condition_host = QWidget(self._wave_group)
+        self._slice_condition_layout = QVBoxLayout(self._slice_condition_host)
+        self._slice_condition_layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._slice_condition_host)
+
+        self._render_slice_controls()
+        self._render_slice_group()
+
+    def _slice_axis_size(self, axis: str | None = None) -> int:
+        if self._slice_owner is None:
+            return 1
+        dims = self._slice_owner.dim_params or []
+        axis_index = 1 if (axis or self._slice_axis) == "col" else 0
+        if axis_index >= len(dims):
+            return 1
+        name = dims[axis_index]
+        parameter = next((p for p in self._parameters if p.name == name), None)
+        return max(1, int(parameter.value)) if parameter is not None else 1
+
+    def _load_slice_state(self) -> None:
+        owner = self._slice_owner
+        if owner is None:
             return
-        self.side_editors = {}
-        self.wave_tabs = QTabWidget(self._wave_group)
-        for side in ("hi", "lo"):
-            editor = InputWaveSideWidget(
-                self._active_rail,
-                side,
-                options,
-                rails,
-                self._apply_linked_edit,
-                parent=self.wave_tabs,
+        stored = owner.wave_slices or []
+        self._slice_axis = (
+            "col" if stored and getattr(stored[0], "axis", "row") == "col" else "row"
+        )
+        else_rail = self._new_slice_rail(0)
+        apply_input_wave_dict(else_rail, rail_input_wave_spec(owner).to_dict())
+        self._slice_rails = {0: else_rail}
+        self._slice_rows = [0] * self._slice_axis_size()
+        self._slice_next_group = 1
+        for slice_group in stored:
+            group_id = self._slice_next_group
+            self._slice_next_group += 1
+            group_rail = self._new_slice_rail(group_id)
+            apply_input_wave_dict(group_rail, copy.deepcopy(slice_group.wave).to_dict())
+            self._slice_rails[group_id] = group_rail
+            for row in slice_group.rows:
+                if 0 <= row < len(self._slice_rows):
+                    self._slice_rows[row] = group_id
+        self._slice_active_group = 0
+
+    def _new_slice_rail(self, group_id: int) -> PowerRail:
+        owner = self._slice_owner
+        base = (owner.group_base or owner.name) if owner is not None else "wave"
+        rail = PowerRail(name=f"{base}~wg{group_id}", seq_type="input")
+        if owner is not None:
+            rail.dim_params = list(owner.dim_params or [])
+        return rail
+
+    def _present_slice_groups(self) -> list[int]:
+        return sorted({group_id for group_id in self._slice_rows if group_id != 0})
+
+    def _slice_group_labels(self) -> dict[int, str]:
+        labels = {0: "else"}
+        for index, group_id in enumerate(self._present_slice_groups()):
+            labels[group_id] = chr(ord("A") + index) if index < 26 else f"G{group_id}"
+        return labels
+
+    def _sync_slice_model(self) -> None:
+        owner = self._slice_owner
+        else_rail = self._slice_rails.get(0)
+        if owner is None or else_rail is None:
+            return
+        # else（扁平）回寫 owner 的 hi_*/lo_*；非 else 群組 → wave_slices。
+        apply_input_wave_dict(owner, rail_input_wave_spec(else_rail).to_dict())
+        owner.wave_slices = [
+            InputWaveSlice(
+                rows=[
+                    index
+                    for index, assigned_group in enumerate(self._slice_rows)
+                    if assigned_group == group_id
+                ],
+                axis=self._slice_axis,
+                wave=rail_input_wave_spec(self._slice_rails[group_id]),
             )
-            self.side_editors[side] = editor
-            self.wave_tabs.addTab(editor, side.upper())
-        self._wave_layout.addWidget(self.wave_tabs)
+            for group_id in self._present_slice_groups()
+        ]
+
+    def _slice_edit(self, mutation: Callable[[], object]) -> None:
+        owner = self._slice_owner
+        if owner is None:
+            return
+        self._on_edit(owner, mutation)
+
+    def _slice_wave_edit(self, rail: PowerRail, mutation: Callable[[], object]) -> None:
+        """InputWaveSideWidget 的編輯：改群組暫存 rail → 同步回 owner.wave_slices/扁平。"""
+        def apply() -> None:
+            mutation()
+            self._sync_slice_model()
+
+        self._slice_edit(apply)
+
+    def _change_slice_axis(self, axis: str | None) -> None:
+        if axis not in ("row", "col") or axis == self._slice_axis:
+            return
+        else_rail = self._slice_rails.get(0)
+        if else_rail is None:
+            return
+
+        def apply() -> None:
+            self._slice_axis = axis
+            self._slice_rails = {0: else_rail}
+            self._slice_rows = [0] * self._slice_axis_size(axis)
+            self._slice_active_group = 0
+            self._slice_next_group = 1
+            self._sync_slice_model()
+
+        self._slice_edit(apply)
+        self._render_slice_controls()
+        self._render_slice_group()
+
+    def _select_slice_group(self, group_id: object) -> None:
+        if not isinstance(group_id, int) or group_id == self._slice_active_group:
+            return
+        if group_id not in self._slice_rails:
+            return
+        self._slice_active_group = group_id
+        self._render_slice_group()
+
+    def _render_slice_controls(self) -> None:
+        if (
+            self._slice_assignments is None
+            or self._slice_group_selector is None
+            or self._slice_axis_selector is None
+        ):
+            return
+        while self._slice_assignments.count():
+            item = self._slice_assignments.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        labels = self._slice_group_labels()
+        present = self._present_slice_groups()
+        row_values = [(labels[group_id], group_id) for group_id in present]
+        row_values.extend((("else", 0), ("Add...", -1)))
+        for row_index, assigned_group in enumerate(self._slice_rows):
+            row_widget = QWidget()
+            row_layout = QHBoxLayout(row_widget)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.addWidget(QLabel(f"{self._slice_axis}{row_index}"))
+            selector = QComboBox(row_widget)
+            selector.setObjectName(f"waveSliceAssignment-{row_index}")
+            for label, group_id in row_values:
+                selector.addItem(label, group_id)
+            selector.setCurrentIndex(max(0, selector.findData(assigned_group)))
+            selector.currentIndexChanged.connect(
+                lambda index, selected_row=row_index, combo=selector:
+                self._assign_slice_row(selected_row, combo.itemData(index))
+            )
+            row_layout.addWidget(selector)
+            self._slice_assignments.addWidget(row_widget)
+
+        with QSignalBlocker(self._slice_group_selector):
+            self._slice_group_selector.clear()
+            for group_id in [*present, 0]:
+                self._slice_group_selector.addItem(labels[group_id], group_id)
+            index = self._slice_group_selector.findData(self._slice_active_group)
+            self._slice_group_selector.setCurrentIndex(max(0, index))
+        self._slice_axis_selector.setCurrentIndex(
+            max(0, self._slice_axis_selector.findData(self._slice_axis))
+        )
+
+    def _assign_slice_row(self, row: int, selected_group: object) -> None:
+        if not isinstance(selected_group, int) or not 0 <= row < len(self._slice_rows):
+            return
+
+        def apply() -> None:
+            if selected_group == -1:
+                group_id = self._slice_next_group
+                self._slice_next_group += 1
+                self._slice_rails[group_id] = self._new_slice_rail(group_id)
+            else:
+                group_id = selected_group
+            self._slice_rows[row] = group_id
+            present = set(self._present_slice_groups())
+            for existing in list(self._slice_rails):
+                if existing != 0 and existing not in present:
+                    del self._slice_rails[existing]
+            if self._slice_active_group not in self._slice_rails:
+                self._slice_active_group = 0
+            self._sync_slice_model()
+
+        self._slice_edit(apply)
+        self._render_slice_controls()
+        self._render_slice_group()
+
+    def _render_slice_group(self) -> None:
+        if self._slice_condition_layout is None:
+            return
+        while self._slice_condition_layout.count():
+            item = self._slice_condition_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self.side_editors = {}
+        self.wave_tabs = None
+        group_rail = self._slice_rails.get(self._slice_active_group)
+        if group_rail is None:
+            return
+        self._build_side_tabs(group_rail, self._slice_condition_layout, self._slice_wave_edit)
 
     def _clear(self) -> None:
         while self.content_layout.count():

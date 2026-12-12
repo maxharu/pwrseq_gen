@@ -668,6 +668,18 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   承接，與 output 的 Hi/Lo/Force 依型別切換）。另修 input→output→input 切換時 `_build_wave_tabs` 對已被
   `deleteLater` 回收的 `wave_tabs` 呼叫 `removeWidget` 的 `RuntimeError`（守衛改 `is not None` 並在 set_node 重設參照）。
   測試：`tests/test_qt_shell.py`（分頁數、output cell/pulse 編輯與 undo、vector 共用、internal 隱藏、切換重建）。
+- **Input 條件 slice（已完成，timing-only）**：1D/2D **dimensioned** input 的 Signal Timing 改用與 output 相同的
+  slice 版面（軸選擇＋群組＋索引指派），每組一整份 Hi/Lo `InputWaveSpec`（扁平 `hi_*/lo_*` 即 else 組）。因
+  input Signal Timing 是模擬激勵、不進 Verilog，**不影響 golden**，比 output slice 便宜。資料模型
+  （[src/core/config_models.py](src/core/config_models.py)）：新 `InputWaveSlice{rows, axis, wave: InputWaveSpec}`，
+  切片存 head（bit0）的 `PowerRail.wave_slices`；序列化 `wave_slices` **非空才輸出**（只有 col 才輸出 `axis` 鍵），
+  舊檔／無切片 byte 不變。降解（`build_timing_scenario` → `_effective_input_wave_spec`）：有切片時依 bit 的
+  row/col 座標命中組、否則落 else（head 扁平）；**無切片維持逐 bit（byte 相容）**。validator：`check_slice_reachability`
+  與「axis=col 但非 2D → 報錯」一般化成也讀 `wave_slices`（input 不做 Verilog 迴路檢查）。GUI：`InputWaveEditor`
+  對 dimensioned 向量走 slice 版面、組內重用 `InputWaveSideWidget`（Hi/Lo）；**legacy（無維度）向量維持逐 bit
+  編輯器**（比照 output 的兩路並存）。遷移：舊逐 bit 設定原樣載入、不自動轉換；Excel 不支援 input slice（與
+  output slice 一致只存 JSON/GUI）。`tests/test_input_slice.py`（12 支：模型／序列化／降解／validator）、
+  `tests/test_qt_shell.py`（2D col 群組 + 降解 + undo）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

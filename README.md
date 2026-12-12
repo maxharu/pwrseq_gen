@@ -48,6 +48,12 @@
   `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），其餘後端遇 slice 報 `NotImplementedError`；不可達索引
   （row 比 `NUM_ROW`、col 比 `NUM_COL`）出警告不阻擋匯出，col 軸用在非 2D 訊號則由 `validate()` 擋下。
   col／兩者軸尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
+- **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing（Conditions 分頁）也可用同一套 slice 版面
+  （軸選擇＋群組＋索引指派），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
+  `PowerRail.wave_slices`（`InputWaveSlice{rows, axis, wave: InputWaveSpec}`，**非空才序列化**、只有 col 才輸出
+  `axis` 鍵 → 舊檔／無切片 byte 不變）。因 input Signal Timing 僅供時序模擬、不進 Verilog，slice **不影響 golden**：
+  `build_timing_scenario` 依每個 bit 的 row/col 座標命中組、否則落 else；無切片則維持逐 bit（相容）。**legacy（無維度）
+  向量**仍用逐 bit 編輯器（比照 output 兩路並存）；Excel 不支援 input slice（只存 JSON/GUI）。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
   - C（`c_generator.py`）

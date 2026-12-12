@@ -9,7 +9,6 @@ import time
 
 import pytest
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -21,7 +20,14 @@ from PySide6.QtWidgets import (
 )
 
 from core.config_edit import set_group_metadata
-from core.config_models import DEFAULT_PULSE, Parameter, PowerRail, PowerSeqConfig, VectorNode
+from core.config_models import (
+    DEFAULT_PULSE,
+    Parameter,
+    PowerRail,
+    PowerSeqConfig,
+    VectorNode,
+    build_timing_scenario,
+)
 from core.constants import DEP_HIGH
 from core.take_rules import ABS_ROW
 from gui.qt.main_window import QtMainWindow
@@ -813,7 +819,18 @@ def test_input_vector_timing_edits_wave_per_bit_and_debounce_shared(window, tmp_
     assert saved_group["deb_cycle_hi"] == 6
 
 
-def test_two_dimensional_input_timing_grid_and_linked_wave_edit(window, tmp_path):
+def _select_wave_slice_group(wave, label: str) -> None:
+    """在 InputWaveEditor 的 slice 群組選擇器中選 label（如 "A"/"else"）。"""
+    selector = wave._slice_group_selector
+    for index in range(selector.count()):
+        if selector.itemText(index) == label:
+            selector.setCurrentIndex(index)
+            return
+    raise AssertionError(f"slice group {label!r} not found")
+
+
+def test_two_dimensional_input_slice_col_group_and_lowering(window, tmp_path):
+    """2D input 改用 slice：col 軸把 col0 指成一組，組內 Hi 套用到該 col 的所有 row。"""
     input_bits = VectorNode(
         base="VIN",
         seq_type="input",
@@ -828,30 +845,43 @@ def test_two_dimensional_input_timing_grid_and_linked_wave_edit(window, tmp_path
         parameters=[Parameter("ROWS", 2), Parameter("COLS", 3)],
         dimensions=["ROWS", "COLS"],
     )
-    source_path = tmp_path / "input-2d-grid.json"
+    source_path = tmp_path / "input-2d-slice.json"
     source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
     window.open_project(str(source_path))
+    window.node_tabs.setCurrentIndex(1)
 
     wave = window.input_wave_editor
-    bit_checkbox = wave._bit_checks[5]
-    assert bit_checkbox.toolTip() == "row 1, col 2"
-    window.node_tabs.setCurrentIndex(1)
-    window.show()
-    QTest.mouseClick(
-        bit_checkbox,
-        Qt.MouseButton.LeftButton,
-        Qt.KeyboardModifier.ShiftModifier,
-    )
-    assert all(checkbox.isChecked() for checkbox in wave._bit_checks)
-    assert wave.side_editors["hi"].wave_edit.text() == "bit5"
-    wave.side_editors["hi"].wave_edit.setText("111")
-    wave.side_editors["hi"].wave_edit.editingFinished.emit()
+    # 切到 col 軸，再把 col0 指派到新群組 A。
+    axis = wave._slice_axis_selector
+    axis.setCurrentIndex(axis.findData("col"))
+    assign0 = wave._slice_controls.findChild(QComboBox, "waveSliceAssignment-0")
+    assert assign0 is not None
+    assign0.setCurrentIndex(assign0.findData(-1))  # Add...
+    # 編輯群組 A 的 Hi（custom 波形）。
+    _select_wave_slice_group(wave, "A")
+    hi = wave.side_editors["hi"]
+    hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("custom"))
+    hi.wave_edit.setText("111")
+    hi.wave_edit.editingFinished.emit()
 
-    assert all(rail.hi_wave == "111" for rail in window.config.rails)
+    head = window.config.rails[0]
+    assert len(head.wave_slices) == 1
+    sg = head.wave_slices[0]
+    assert sg.axis == "col"
+    assert sg.rows == [0]
+    assert sg.wave.hi_wave == "111"
+    # else（扁平）仍是 head 原波形。
+    assert head.hi_wave == "bit0"
+
+    # 降解：col0 橫跨兩 row（bit0=r0c0、bit3=r1c0）都套群組；其餘落 else。
+    scenario = build_timing_scenario(window.config)
+    assert scenario.inputs["VIN[0]"].hi_wave == "111"
+    assert scenario.inputs["VIN[3]"].hi_wave == "111"
+    assert scenario.inputs["VIN[1]"].hi_wave == "bit0"
+
+    # 單次 undo 只回退最後一步（輸入 "111"），波形回到群組建立時的 "0"。
     window.undo()
-    assert window.config.rails[0].hi_wave == "bit0"
-    assert window.config.rails[1].hi_wave == "bit1"
-    assert window.config.rails[5].hi_wave == "bit5"
+    assert window.config.rails[0].wave_slices[0].wave.hi_wave == "0"
 
 
 def test_input_vector_timing_take_is_editable_and_serialized(window, tmp_path):
