@@ -19,8 +19,9 @@ from core.config_models import (
     PowerRail,
     PowerSeqConfig,
     build_timing_scenario,
+    merge_scenario_for_config,
 )
-from core.timing_models import InputWaveSpec
+from core.timing_models import InputWaveSpec, TimingScenario
 from core.validator import check_slice_reachability, validate
 
 
@@ -142,6 +143,38 @@ class TestInputSliceLowering:
         scenario = build_timing_scenario(config)
         assert scenario.inputs["VIN[0]"].hi_mode == "constant_1"
         assert scenario.inputs["VIN[1]"].hi_mode == "constant_0"
+
+
+class TestInputSliceScenarioMerge:
+    """載入外部/內嵌 scenario 合併時，slice 不得被攤平（else 扁平不被覆蓋）。"""
+
+    def test_merge_without_loaded_entry_keeps_slice_resolved(self):
+        config = _sliced_1d_input_config()
+        # 外部 scenario 沒有 VIN 的任何 entry（只有不相干的 input）。
+        loaded = TimingScenario(steps=30, inputs={})
+        merged = merge_scenario_for_config(loaded, config)
+        # 回傳的 scenario 仍 slice 解析正確。
+        assert merged.inputs["VIN[0]"].hi_mode == "constant_1"
+        assert merged.inputs["VIN[2]"].hi_mode == "constant_0"
+        # 關鍵：head 的 wave_slices 與 else 扁平不被寫回覆蓋。
+        head = config.rails[0]
+        assert len(head.wave_slices) == 1
+        assert head.hi_mode == "constant_0"
+
+    def test_merge_loaded_entry_overrides_that_bit(self):
+        config = _sliced_1d_input_config()
+        loaded = TimingScenario(
+            steps=30,
+            inputs={"VIN[2]": InputWaveSpec(hi_mode="custom", hi_wave="1{3}0")},
+        )
+        merged = merge_scenario_for_config(loaded, config)
+        # 外部明確給的 bit 以外部為準。
+        assert merged.inputs["VIN[2]"].hi_mode == "custom"
+        assert merged.inputs["VIN[2]"].hi_wave == "1{3}0"
+        # 其餘仍走 slice 解析，head slice/else 不被破壞。
+        assert merged.inputs["VIN[0]"].hi_mode == "constant_1"
+        assert len(config.rails[0].wave_slices) == 1
+        assert config.rails[0].hi_mode == "constant_0"
 
 
 class TestInputSliceValidation:

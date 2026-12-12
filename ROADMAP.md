@@ -678,7 +678,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   與「axis=col 但非 2D → 報錯」一般化成也讀 `wave_slices`（input 不做 Verilog 迴路檢查）。GUI：`InputWaveEditor`
   對 dimensioned 向量走 slice 版面、組內重用 `InputWaveSideWidget`（Hi/Lo）；**legacy（無維度）向量維持逐 bit
   編輯器**（比照 output 的兩路並存）。遷移：舊逐 bit 設定原樣載入、不自動轉換；Excel 不支援 input slice（與
-  output slice 一致只存 JSON/GUI）。`tests/test_input_slice.py`（12 支：模型／序列化／降解／validator）、
+  output slice 一致只存 JSON/GUI）。載入外部／內嵌 scenario 的次要路徑 `merge_scenario_for_config` 也認 slice：
+  只有外部**確實提供**的 input 才覆蓋並寫回 rail，其餘走 slice 解析預設且不寫回（否則 bit0 解析結果會蓋掉 head
+  的 else 扁平、攤平 slice）。`tests/test_input_slice.py`（14 支：模型／序列化／降解／scenario 合併／validator）、
   `tests/test_qt_shell.py`（2D col 群組 + 降解 + undo）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的

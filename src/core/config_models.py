@@ -715,17 +715,23 @@ def build_timing_scenario(config: "PowerSeqConfig") -> TimingScenario:
 def merge_scenario_for_config(
     loaded: TimingScenario, config: "PowerSeqConfig",
 ) -> TimingScenario:
-    """Keep only input nodes that exist in the current project."""
+    """Keep only input nodes that exist in the current project.
+
+    外部 scenario（`loaded`）是扁平的 `名稱→InputWaveSpec`、不含 slice。只有外部**確實提供**的
+    input 才以其為準並寫回 rail（持久化外部覆蓋）；其餘用 `build_timing_scenario` 的 slice 解析
+    預設且**不寫回**——否則把 bit0 解析出的（可能是群組）波形寫回 head 扁平會蓋掉 else、攤平 slice。
+    """
     defaults = build_timing_scenario(config)
     inputs: dict[str, InputWaveSpec] = {}
     for r in config.rails:
         if r.seq_type != "input":
             continue
-        spec = loaded.inputs.get(r.name) or defaults.inputs.get(
-            r.name, InputWaveSpec(),
-        )
-        inputs[r.name] = spec
-        apply_input_wave_dict(r, spec.to_dict())
+        loaded_spec = loaded.inputs.get(r.name)
+        if loaded_spec is not None:
+            inputs[r.name] = loaded_spec
+            apply_input_wave_dict(r, loaded_spec.to_dict())  # 外部覆蓋 → 持久化到 rail
+        else:
+            inputs[r.name] = defaults.inputs.get(r.name, InputWaveSpec())  # slice 解析，不寫回
     return TimingScenario(
         steps=loaded.steps,
         inputs=inputs,
