@@ -314,9 +314,9 @@ class QtMainWindow(QMainWindow):
             self._apply_condition_edit,
             on_slice_edit=self._apply_slice_edit,
         )
-        conditions_layout.addWidget(self.condition_editor)
+        conditions_layout.addWidget(self.condition_editor, stretch=1)
         self.input_wave_editor = InputWaveEditor(self._apply_input_timing_edit)
-        conditions_layout.addWidget(self.input_wave_editor)
+        conditions_layout.addWidget(self.input_wave_editor, stretch=1)
         self.node_tabs.addTab(conditions_page, "Conditions")
         layout.addWidget(self.node_tabs)
         return panel

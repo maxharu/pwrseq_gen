@@ -682,6 +682,11 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   只有外部**確實提供**的 input 才覆蓋並寫回 rail，其餘走 slice 解析預設且不寫回（否則 bit0 解析結果會蓋掉 head
   的 else 扁平、攤平 slice）。`tests/test_input_slice.py`（14 支：模型／序列化／降解／scenario 合併／validator）、
   `tests/test_qt_shell.py`（2D col 群組 + 降解 + undo）。
+- **條件編輯 GUI 收斂（已完成）**：output／internal／input 條件頁一致——1D 維度的 slice 軸列隱藏（只有 2D 顯示 row／col）；
+  Input 條件區改為吃滿剩餘高度（移除尾端 `addStretch`，與 output 同高）；已保存的 Take 設定以訊號名稱 tooltip 標示，
+  取代 More 按鈕（編輯器仍屬 vector migration）；移除所有 Up／Down 按鈕，訊號列與群組卡片改整列拖曳（`gui/qt/row_reorder.py`，
+  手感同 Node 清單，放開即生效、一步 undo，拖曳只從標籤或空白處啟動、不跨群組）。`tests/test_qt_shell.py`（6 支紅→綠）。
+  Hi 標籤對非 Cell 輸出／internal 改名為 Output 另案處理。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

@@ -253,7 +253,7 @@ class InputWaveEditor(QWidget):
         self.content = QWidget(self)
         self.content_layout = QVBoxLayout(self.content)
         self.content_layout.setContentsMargins(4, 4, 4, 4)
-        layout.addWidget(self.content)
+        layout.addWidget(self.content, stretch=1)
         self._node_rails: list[PowerRail] = []
         self._all_rails: Sequence[PowerRail] = ()
         self._parameters: Sequence[Parameter] = ()
@@ -307,8 +307,7 @@ class InputWaveEditor(QWidget):
         wave_layout.addWidget(
             QLabel("Timing simulation only; these settings do not change Verilog conditions.")
         )
-        self.content_layout.addWidget(wave_group)
-        self.content_layout.addStretch(1)
+        self.content_layout.addWidget(wave_group, stretch=1)
         if rail.group_base is not None and rail.dim_params:
             # dimensioned 向量：slice 版面（比照 output）。
             self._show_slice_editor(rail, wave_layout)
@@ -341,7 +340,7 @@ class InputWaveEditor(QWidget):
             )
             self.side_editors[side] = editor
             self.wave_tabs.addTab(editor, side.upper())
-        layout.addWidget(self.wave_tabs)
+        layout.addWidget(self.wave_tabs, stretch=1)
 
     def _show_scalar_wave(self, rail: PowerRail, layout: QVBoxLayout) -> None:
         self._build_side_tabs(rail, layout, self._on_edit)
@@ -448,7 +447,9 @@ class InputWaveEditor(QWidget):
         controls_layout = QVBoxLayout(self._slice_controls)
         controls_layout.setContentsMargins(0, 0, 0, 0)
 
-        axis_row = QHBoxLayout()
+        axis_host = QWidget(self._slice_controls)
+        axis_row = QHBoxLayout(axis_host)
+        axis_row.setContentsMargins(0, 0, 0, 0)
         axis_row.addWidget(QLabel("Slice axis"))
         self._slice_axis_selector = QComboBox(self._slice_controls)
         self._slice_axis_selector.setObjectName("waveSliceAxisSelector")
@@ -463,7 +464,8 @@ class InputWaveEditor(QWidget):
         )
         axis_row.addWidget(self._slice_axis_selector)
         axis_row.addStretch(1)
-        controls_layout.addLayout(axis_row)
+        axis_host.setVisible(len(rail.dim_params or []) > 1)
+        controls_layout.addWidget(axis_host)
 
         group_row = QHBoxLayout()
         group_row.addWidget(QLabel("Edit group"))
@@ -485,7 +487,7 @@ class InputWaveEditor(QWidget):
         self._slice_condition_host = QWidget(self._wave_group)
         self._slice_condition_layout = QVBoxLayout(self._slice_condition_host)
         self._slice_condition_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self._slice_condition_host)
+        layout.addWidget(self._slice_condition_host, stretch=1)
 
         self._render_slice_controls()
         self._render_slice_group()
@@ -749,7 +751,7 @@ class InputWaveSideWidget(QWidget):
             parent=self,
             model=model,
         )
-        layout.addWidget(self.condition_section)
+        layout.addWidget(self.condition_section, stretch=1)
 
         self.mode_selector.currentIndexChanged.connect(self._change_mode)
         self.wave_edit.editingFinished.connect(self._commit_wave)

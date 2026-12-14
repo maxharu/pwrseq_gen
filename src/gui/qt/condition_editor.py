@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QTabWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -23,6 +22,7 @@ from core.cond_edit import CondEditModel, is_const_dep
 from core.config_models import Parameter, PowerRail, SliceGroup
 from core.constants import DEP_HIGH, DEP_LOW
 from core.take_rules import default_form, form_to_take, take_forms, take_to_form
+from gui.qt.row_reorder import RowReorder
 from gui.qt.vector_edit import LinkedBitCheckBox, copy_output_conditions
 
 ConditionEdit = Callable[[PowerRail, str, CondEditModel, Callable[[], object]], None]
@@ -157,7 +157,9 @@ class ScalarConditionEditor(QWidget):
         controls_layout = QVBoxLayout(self._slice_controls)
         controls_layout.setContentsMargins(0, 0, 0, 0)
 
-        axis_row = QHBoxLayout()
+        axis_host = QWidget(self._slice_controls)
+        axis_row = QHBoxLayout(axis_host)
+        axis_row.setContentsMargins(0, 0, 0, 0)
         axis_row.addWidget(QLabel("Slice axis"))
         self._slice_axis_selector = QComboBox(self._slice_controls)
         self._slice_axis_selector.setObjectName("sliceAxisSelector")
@@ -174,7 +176,8 @@ class ScalarConditionEditor(QWidget):
         )
         axis_row.addWidget(self._slice_axis_selector)
         axis_row.addStretch(1)
-        controls_layout.addLayout(axis_row)
+        axis_host.setVisible(len(rail.dim_params or []) > 1)
+        controls_layout.addWidget(axis_host)
 
         group_row = QHBoxLayout()
         group_row.addWidget(QLabel("Edit group"))
@@ -589,6 +592,7 @@ class ConditionSectionWidget(QWidget):
         self.group_layout.setSpacing(8)
         self.scroll.setWidget(self.group_host)
         layout.addWidget(self.scroll, stretch=1)
+        self._group_reorder = RowReorder(self.group_host, self._move_group)
         self._render_groups()
 
     def _edit(self, mutation: Callable[[], object], *, rebuild: bool = False) -> None:
@@ -603,6 +607,7 @@ class ConditionSectionWidget(QWidget):
             if widget is not None:
                 widget.deleteLater()
         self.group_cards.clear()
+        cards: list[QWidget] = []
 
         for gi, group in enumerate(self.model.groups):
             card = QGroupBox(f"{_KIND_LABELS[self.kind]} Group {gi + 1}", self.group_host)
@@ -674,29 +679,24 @@ class ConditionSectionWidget(QWidget):
             controls.addWidget(group_inv)
             controls.addStretch(1)
 
-            move_up = QPushButton("Up", card)
-            move_up.setEnabled(gi > 0)
-            move_up.clicked.connect(
-                lambda _, group_index=gi:
-                self._move_group(group_index, group_index - 1)
-            )
-            move_down = QPushButton("Down", card)
-            move_down.setEnabled(gi < len(self.model.groups) - 1)
-            move_down.clicked.connect(
-                lambda _, group_index=gi:
-                self._move_group(group_index, group_index + 1)
-            )
             remove_group = QPushButton("Delete Group", card)
             remove_group.clicked.connect(
                 lambda _, group_index=gi: self._remove_group(group_index)
             )
-            controls.addWidget(move_up)
-            controls.addWidget(move_down)
             controls.addWidget(remove_group)
             card_layout.addLayout(controls)
 
+            dependency_rows: list[QWidget] = []
             for ii, name in enumerate(group):
-                card_layout.addWidget(self._build_condition_row(card, gi, ii, name))
+                row = self._build_condition_row(card, gi, ii, name)
+                card_layout.addWidget(row)
+                dependency_rows.append(row)
+            RowReorder(
+                card,
+                lambda source, target, group_index=gi:
+                self._move_dependency(group_index, source, target),
+            ).set_rows(dependency_rows)
+            cards.append(card)
             self.group_layout.addWidget(card)
             self.group_cards.append(
                 {
@@ -708,6 +708,7 @@ class ConditionSectionWidget(QWidget):
                     "invert": group_inv,
                 }
             )
+        self._group_reorder.set_rows(cards)
         self.group_layout.addStretch(1)
 
     def _update_picker_state(
@@ -729,7 +730,10 @@ class ConditionSectionWidget(QWidget):
         row_layout.addLayout(controls)
 
         display_name = "High" if name == DEP_HIGH else "Low" if name == DEP_LOW else name
-        controls.addWidget(QLabel(display_name, row), stretch=1)
+        name_label = QLabel(display_name, row)
+        if self.model.take[gi][ii] is not None:
+            name_label.setToolTip("Has saved Take settings (preserved)")
+        controls.addWidget(name_label, stretch=1)
 
         if not is_const_dep(name):
             invert = QCheckBox("Inv", row)
@@ -760,40 +764,11 @@ class ConditionSectionWidget(QWidget):
                 )
                 controls.addWidget(use)
 
-        if self.model.take[gi][ii] is not None:
-            more = QToolButton(row)
-            more.setText("More")
-            more.setCheckable(True)
-            more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            details = QLabel(
-                "Saved Take settings are preserved; their editor is part of the vector migration.",
-                row,
-            )
-            details.setWordWrap(True)
-            details.setVisible(False)
-            more.toggled.connect(details.setVisible)
-            controls.addWidget(more)
-            row_layout.addWidget(details)
-
         remove = QPushButton("Delete", row)
         remove.clicked.connect(
             lambda _, group_index=gi, item_index=ii:
             self._remove_dependency(group_index, item_index)
         )
-        up = QPushButton("Up", row)
-        up.setEnabled(ii > 0)
-        up.clicked.connect(
-            lambda _, group_index=gi, item_index=ii:
-            self._move_dependency(group_index, item_index, item_index - 1)
-        )
-        down = QPushButton("Down", row)
-        down.setEnabled(ii < len(self.model.groups[gi]) - 1)
-        down.clicked.connect(
-            lambda _, group_index=gi, item_index=ii:
-            self._move_dependency(group_index, item_index, item_index + 1)
-        )
-        controls.addWidget(up)
-        controls.addWidget(down)
         controls.addWidget(remove)
         take_editor = self._build_take_editor(row, gi, ii, name)
         if take_editor is not None:

@@ -8,15 +8,20 @@ import sys
 import time
 
 import pytest
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QGroupBox,
+    QLabel,
+    QPushButton,
     QSpinBox,
     QSplitter,
     QTabWidget,
+    QToolButton,
+    QWidget,
 )
 
 from core.config_edit import set_group_metadata
@@ -1065,3 +1070,160 @@ def test_switch_input_output_input_rebuilds_timing(window):
     ]
     assert group_names == ["inputDebounce"]
     assert set(window.input_wave_editor.side_editors) == {"hi", "lo"}
+
+
+def _open_output_with_dep_groups(window, tmp_path, name="condition-rows.json"):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input"),
+        PowerRail("C", seq_type="input"),
+        PowerRail(
+            "OUT",
+            seq_type="output",
+            depends_on_hi_groups=[["A", "B", "C"], ["A"]],
+            depends_on_hi_inv_groups=[[False, False, False], [False]],
+            depends_on_hi_use_groups=[["self", "self", "self"], ["self"]],
+        ),
+    ]
+    path = tmp_path / name
+    path.write_text(json.dumps(PowerSeqConfig(rails=rails).to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(3)
+    window.node_tabs.setCurrentIndex(1)
+    return window.condition_editor.sections["hi"]
+
+
+def _row_label(section, group_index, text):
+    row = section.findChild(QWidget, f"conditionRow-{group_index}-0")
+    return next(label for label in row.findChildren(QLabel) if label.text() == text)
+
+
+def test_condition_rows_and_groups_have_no_up_down_buttons(window, tmp_path):
+    section = _open_output_with_dep_groups(window, tmp_path)
+    texts = [button.text() for button in section.findChildren(QPushButton)]
+    assert "Up" not in texts
+    assert "Down" not in texts
+    assert "Delete Group" in texts
+
+
+def test_saved_take_is_marked_by_tooltip_instead_of_more_button(window, tmp_path):
+    take = {"row": {"kind": "specific", "index": "1"}}
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail(
+            "OUT",
+            seq_type="output",
+            depends_on_hi_groups=[["A"]],
+            depends_on_hi_inv_groups=[[False]],
+            depends_on_hi_use_groups=[["self"]],
+            depends_on_hi_take_groups=[[take]],
+        ),
+    ]
+    path = tmp_path / "saved-take.json"
+    path.write_text(json.dumps(PowerSeqConfig(rails=rails).to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    section = window.condition_editor.sections["hi"]
+
+    assert [b for b in section.findChildren(QToolButton) if b.text() == "More"] == []
+    assert section.model.take[0][0] is not None
+    assert "Take" in _row_label(section, 0, "A").toolTip()
+
+
+def test_one_dimensional_slice_axis_row_is_hidden_for_output_and_input(window, tmp_path):
+    output_bits = VectorNode(base="FOO", seq_type="output", width_expr="2").elaborate()
+    input_bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+    for rail in [*output_bits, *input_bits]:
+        rail.dim_params = ["NUM"]
+    config = PowerSeqConfig(
+        rails=[*input_bits, *output_bits],
+        parameters=[Parameter("NUM", 2)],
+        dimensions=["NUM"],
+    )
+    path = tmp_path / "one-dim-slices.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+
+    window.node_list.setCurrentRow(window.node_list.count() - 1)
+    window.node_tabs.setCurrentIndex(1)
+    axis = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    assert not axis.isVisibleTo(window.condition_editor)
+
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    wave = window.input_wave_editor
+    assert not wave._slice_axis_selector.isVisibleTo(wave)
+
+
+def test_two_dimensional_slice_axis_row_stays_visible(window, tmp_path):
+    bits = VectorNode(base="FOO", seq_type="output", width_expr="4").elaborate()
+    for rail in bits:
+        rail.dim_params = ["ROWS", "COLS"]
+    config = PowerSeqConfig(
+        rails=bits,
+        parameters=[Parameter("ROWS", 2), Parameter("COLS", 2)],
+        dimensions=["ROWS", "COLS"],
+    )
+    path = tmp_path / "two-dim-slices.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    axis = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    assert axis.isVisibleTo(window.condition_editor)
+
+
+def test_input_condition_area_stretches_like_output(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input", depends_on_hi_groups=[["A"]], depends_on_hi_inv_groups=[[False]], depends_on_hi_use_groups=[["self"]]),
+    ]
+    path = tmp_path / "input-stretch.json"
+    path.write_text(json.dumps(PowerSeqConfig(rails=rails).to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+
+    wave = window.input_wave_editor
+    layout = wave.content_layout
+    assert layout.itemAt(layout.count() - 1).spacerItem() is None
+    assert layout.stretch(layout.indexOf(wave._wave_group)) == 1
+    hi_side = wave.side_editors["hi"]
+    side_layout = hi_side.layout()
+    assert side_layout.stretch(side_layout.indexOf(hi_side.condition_section)) == 1
+
+
+def test_drag_dependency_row_reorders_with_single_undo(window, tmp_path):
+    section = _open_output_with_dep_groups(window, tmp_path)
+    window.show()
+    QApplication.processEvents()
+    row_a = section.findChild(QWidget, "conditionRow-0-0")
+    row_c = section.findChild(QWidget, "conditionRow-0-2")
+
+    QTest.mousePress(_row_label(section, 0, "A"), Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    QTest.mouseMove(row_c, QPoint(4, row_c.height() - 2))
+    QTest.mouseRelease(row_c, Qt.MouseButton.LeftButton, pos=QPoint(4, row_c.height() - 2))
+
+    assert section.model.groups[0] == ["B", "C", "A"]
+    assert row_a is not None
+    window.undo()
+    restored = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert restored.depends_on_hi_groups[0] == ["A", "B", "C"]
+
+
+def test_drag_group_card_reorders_with_single_undo(window, tmp_path):
+    section = _open_output_with_dep_groups(window, tmp_path)
+    window.show()
+    QApplication.processEvents()
+    first_card = section.group_cards[0]["card"]
+    second_card = section.group_cards[1]["card"]
+
+    QTest.mousePress(first_card, Qt.MouseButton.LeftButton, pos=QPoint(30, 5))
+    QTest.mouseMove(second_card, QPoint(30, second_card.height() - 3))
+    QTest.mouseRelease(second_card, Qt.MouseButton.LeftButton, pos=QPoint(30, second_card.height() - 3))
+
+    assert section.model.groups == [["A"], ["A", "B", "C"]]
+    window.undo()
+    restored = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert restored.depends_on_hi_groups == [["A", "B", "C"], ["A"]]

@@ -54,6 +54,7 @@
   `axis` 鍵 → 舊檔／無切片 byte 不變）。因 input Signal Timing 僅供時序模擬、不進 Verilog，slice **不影響 golden**：
   `build_timing_scenario` 依每個 bit 的 row/col 座標命中組、否則落 else；無切片則維持逐 bit（相容）。**legacy（無維度）
   向量**仍用逐 bit 編輯器（比照 output 兩路並存）；Excel 不支援 input slice（只存 JSON/GUI）。
+- **條件列拖曳排序**：Conditions 分頁的訊號列與群組卡片可直接拖曳重排（手感同 Node 清單，放開即生效、一步 undo；從標籤或空白處拖曳，下拉／勾選等控制項照常運作），已取代 Up/Down 按鈕。已保存的 Take 設定改以訊號名稱的 tooltip 標示（取代 More）；1D 維度的 slice 軸列隱藏。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
   - C（`c_generator.py`）
