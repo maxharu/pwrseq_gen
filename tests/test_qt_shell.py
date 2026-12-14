@@ -1036,6 +1036,33 @@ def test_node_editor_merges_timing_into_properties(window):
     assert not isinstance(window.timing_group, QGroupBox)
 
 
+def test_timing_boxes_share_node_properties_edges(window, tmp_path):
+    # Debounce／Power Cell 框的左右邊界須與 Node Properties 相同，不可再內縮（否則寬度較窄、邊界對不齊）。
+    rails = [PowerRail("IN", seq_type="input"), PowerRail("OUT", seq_type="output", cell_enable=True)]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "timing-edges.json")
+    page = window.editor_group.parentWidget()
+
+    def settle():
+        # 版面需多輪事件迴圈才穩定（單次 processEvents 會量到舊寬度）。
+        for _ in range(5):
+            QApplication.processEvents()
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def horizontal_span(widget):
+        left = widget.mapTo(page, QPoint(0, 0)).x()
+        return left, left + widget.width()
+
+    window.node_list.setCurrentRow(0)
+    settle()
+    debounce = window.input_timing_editor.findChild(QGroupBox, "inputDebounce")
+    assert horizontal_span(debounce) == horizontal_span(window.editor_group)
+
+    window.node_list.setCurrentRow(1)
+    settle()
+    cell = window.input_timing_editor.findChild(QGroupBox, "outputCell")
+    assert horizontal_span(cell) == horizontal_span(window.editor_group)
+
+
 def test_output_timing_edits_cell_and_pulses_and_undo(window, tmp_path):
     rails = [PowerRail("OUT", seq_type="output", cell_enable=True, pulse_hi="Pulse_1us")]
     source_path = tmp_path / "output-timing.json"

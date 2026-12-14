@@ -67,7 +67,8 @@ class InputTimingEditor(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.content = QWidget(self)
         self.content_layout = QVBoxLayout(self.content)
-        self.content_layout.setContentsMargins(4, 4, 4, 4)
+        # 左右不內縮，讓 Debounce／Power Cell 框與 Node Properties 同寬、邊界對齊；上下保留間距。
+        self.content_layout.setContentsMargins(0, 4, 0, 4)
         layout.addWidget(self.content)
         self._node_rails: list[PowerRail] = []
         self._show_message("Select a node to configure timing.")

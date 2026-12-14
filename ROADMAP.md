@@ -691,6 +691,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   實作以 `InputWaveEditor._sync_fill` 依目前分頁的 Mode 切換垂直 size policy，分頁上限改為目前分頁高度（`QTabWidget`
   的 sizeHint 會取被隱藏的 Lo 條件區，否則 Hi 仍被撐高）；Mode 變更與分頁切換即時重算。貼頂時以 `AlignTop` 頂對齊，
   避免 box layout 把不撐滿的 Signal Timing 區置中（純量與維度皆然）。`tests/test_qt_shell.py`（5 支紅→綠）。
+- **Timing 框與 Node Properties 同寬（已完成）**：Properties 頁的 Debounce／Power Cell 框原本因 `InputTimingEditor`
+  內容區左右各 4px 內距，比上方 Node Properties 窄 8px、邊界對不齊。現改為左右不內縮（上下 4px 保留），兩者邊界一致。
+  `tests/test_qt_shell.py::test_timing_boxes_share_node_properties_edges`（紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
