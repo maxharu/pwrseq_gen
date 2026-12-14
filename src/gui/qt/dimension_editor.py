@@ -50,6 +50,7 @@ class DimensionEditor(QGroupBox):
         self.error_label.setWordWrap(True)
         layout.addWidget(self.error_label)
         self.count_selector.currentIndexChanged.connect(self._change_count)
+        self._set_error("")
         self._render_rows()
 
     def set_from_config(self, parameters: Sequence[Parameter], dimensions: Sequence[str]) -> None:
@@ -62,8 +63,12 @@ class DimensionEditor(QGroupBox):
             self.count_selector.setCurrentIndex(
                 max(0, self.count_selector.findData(len(self._parameters)))
             )
-        self.error_label.clear()
+        self._set_error("")
         self._render_rows()
+
+    def _set_error(self, text: str) -> None:
+        self.error_label.setText(text)
+        self.error_label.setVisible(bool(text))
 
     def _render_rows(self) -> None:
         while self.rows_layout.count():
@@ -75,7 +80,9 @@ class DimensionEditor(QGroupBox):
         self._value_edits = []
 
         for index, parameter in enumerate(self._parameters):
-            row = QHBoxLayout()
+            row_host = QWidget(self.rows_host)
+            row = QHBoxLayout(row_host)
+            row.setContentsMargins(0, 0, 0, 0)
             row.addWidget(QLabel(f"{_AXES[index].title()}"))
             name_edit = QLineEdit(parameter.name, self.rows_host)
             name_edit.setObjectName(f"dimensionName-{index}")
@@ -87,7 +94,7 @@ class DimensionEditor(QGroupBox):
             value_edit.setPrefix("Max ")
             row.addWidget(name_edit, stretch=1)
             row.addWidget(value_edit)
-            self.rows_layout.addLayout(row)
+            self.rows_layout.addWidget(row_host)
             name_edit.editingFinished.connect(self._commit_rows)
             value_edit.editingFinished.connect(self._commit_rows)
             self._name_edits.append(name_edit)
@@ -99,7 +106,7 @@ class DimensionEditor(QGroupBox):
         for index, existing in enumerate(self._parameters):
             name = self._name_edits[index].text().strip() or existing.name
             if name in names:
-                self.error_label.setText(f"Dimension name already exists: {name}")
+                self._set_error(f"Dimension name already exists: {name}")
                 return None
             names.add(name)
             parameters.append(Parameter(name=name, value=self._value_edits[index].value()))
@@ -109,7 +116,7 @@ class DimensionEditor(QGroupBox):
         parameters = self._read_rows()
         if parameters is None:
             return
-        self.error_label.clear()
+        self._set_error("")
         if parameters != self._parameters:
             self._emit(parameters)
 
@@ -131,7 +138,7 @@ class DimensionEditor(QGroupBox):
                 continue
             taken.add(name)
             parameters.append(Parameter(name=name, value=2))
-        self.error_label.clear()
+        self._set_error("")
         if parameters != self._parameters:
             self._emit(parameters)
 

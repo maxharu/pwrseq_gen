@@ -204,7 +204,7 @@ class QtMainWindow(QMainWindow):
         )
         self.node_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.node_list.currentRowChanged.connect(self._select_node)
-        self.node_list.itemSelectionChanged.connect(self._update_batch_controls)
+        self.node_list.itemSelectionChanged.connect(self._update_delete_label)
         self.node_list.orderChanged.connect(self._reorder_nodes)
         node_layout.addWidget(self.node_list)
 
@@ -216,24 +216,6 @@ class QtMainWindow(QMainWindow):
         buttons.addWidget(self.add_node_button)
         buttons.addWidget(self.delete_node_button)
         node_layout.addLayout(buttons)
-        batch_row = QHBoxLayout()
-        self.batch_delete_button = QPushButton("Delete selected")
-        self.batch_delete_button.setObjectName("batchDelete")
-        self.batch_delete_button.clicked.connect(self.delete_selected_node)
-        batch_row.addWidget(self.batch_delete_button)
-        self.batch_type = QComboBox()
-        for label, value in self.SEQ_TYPES:
-            self.batch_type.addItem(label, value)
-        self.batch_type.setObjectName("batchNodeType")
-        batch_row.addWidget(self.batch_type)
-        self.batch_apply_button = QPushButton("Apply to selected")
-        self.batch_apply_button.setObjectName("batchApply")
-        self.batch_apply_button.clicked.connect(self._batch_set_type)
-        batch_row.addWidget(self.batch_apply_button)
-        node_layout.addLayout(batch_row)
-        self.batch_delete_button.setEnabled(False)
-        self.batch_type.setEnabled(False)
-        self.batch_apply_button.setEnabled(False)
         layout.addWidget(node_group, stretch=1)
 
         self.dimension_editor = DimensionEditor(self._apply_dimension_edit)
@@ -543,11 +525,9 @@ class QtMainWindow(QMainWindow):
             item = self.node_list.item(index)
             item.setHidden(normalized not in item.text().casefold())
 
-    def _update_batch_controls(self) -> None:
+    def _update_delete_label(self) -> None:
         multiple = len(self.node_list.selectedItems()) > 1
-        self.batch_delete_button.setEnabled(multiple)
-        self.batch_type.setEnabled(multiple)
-        self.batch_apply_button.setEnabled(multiple)
+        self.delete_node_button.setText("Delete selected" if multiple else "Delete")
 
     def _reorder_nodes(self, order: list) -> None:
         nodes = group_rails_into_nodes(self.config.rails)
@@ -572,24 +552,6 @@ class QtMainWindow(QMainWindow):
         self._refresh_nodes(new_index)
         self._status_label.setText("Reordered nodes")
 
-    def _batch_set_type(self) -> None:
-        selected = {
-            int(item.data(Qt.ItemDataRole.UserRole))
-            for item in self.node_list.selectedItems()
-        }
-        new_type = self.batch_type.currentData()
-        nodes = group_rails_into_nodes(self.config.rails)
-        if len(selected) < 2 or new_type not in {"input", "output", "internal"}:
-            return
-        if all(nodes[index][0].seq_type == new_type for index in selected):
-            return
-        self._session.push_undo(self.config)
-        for index in selected:
-            for rail in nodes[index]:
-                rail.seq_type = new_type
-        self._mark_edited(f"Changed {len(selected)} nodes to {new_type}")
-        self._refresh_nodes(self._selected_node)
-
     def _refresh_nodes(self, selected: int | None = None) -> None:
         self._update_validation()
         self._update_stats()
@@ -608,7 +570,7 @@ class QtMainWindow(QMainWindow):
             self.node_list.addItem(item)
         del blocker
         self._filter_nodes(self.node_search.text())
-        self._update_batch_controls()
+        self._update_delete_label()
 
         if nodes:
             index = selected if selected is not None else min(self._selected_node, len(nodes) - 1)

@@ -711,6 +711,15 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   現在重新渲染時依「行內容」對應：記下最上方可見行與游標／選取的（行內容, 欄位），渲染後找內容相同且最接近的行還原，
   行數變動（例如上方插入幾行）時仍停在同一段程式碼。Schemdraw 圖片預覽不在此範圍。
   `tests/test_qt_shell.py::test_code_view_keeps_top_line_and_selection_when_lines_shift`（紅→綠）。
+- **左欄高度收斂（已完成）**：Timing Signals 清單原本固定約 192px，訊號只有 2 個也佔滿，擠壓 Nodes。現改為依訊號數
+  動態調整高度，上限 3 列，超過即出現捲軸。Dimensions 與 Timing Signals 的錯誤訊息標籤平常隱藏，有錯誤才顯示，
+  省下兩個群組內的空白列，把空間讓給 Nodes。`tests/test_qt_shell.py`（清單高度 1／2／3／5 訊號、錯誤標籤預設隱藏，紅→綠）。
+- **Dimensions 殘影（已完成）**：Dimension count 設為 2 後開啟無維度檔，Row／Col 輸入框仍留在畫面上。原因是重繪時
+  `takeAt(0)` 取出的是每列的 `QHBoxLayout`（無 widget），舊輸入框無法刪除。現每列改包成一個 `row_host` QWidget，清空時一併刪除。
+  `tests/test_qt_shell.py::test_dimension_rows_are_removed_when_count_changes_or_a_file_opens`（紅→綠）。
+- **移除批次改類型（已完成）**：Nodes 框底部的「Delete selected／類型下拉／Apply to selected」一列移除（批次改類型不是使用者
+  需求，遷移 PySide6 時隨附，且下拉無標籤、預設 Output 易誤觸）。多選刪除改由原本的 Delete 按鈕負責，多選時按鈕文字
+  顯示為 Delete selected。`tests/test_qt_shell.py::test_delete_button_becomes_delete_selected_for_multiple_nodes`（紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
