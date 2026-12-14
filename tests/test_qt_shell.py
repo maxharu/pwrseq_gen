@@ -9,7 +9,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QTextCursor, QWheelEvent
+from PySide6.QtGui import QFont, QTextCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QGroupBox,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -36,6 +37,7 @@ from core.config_models import (
 )
 from core.constants import DEP_HIGH
 from core.take_rules import ABS_ROW
+from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.main_window import QtMainWindow
 from gui.settings import GuiSettings, RecentFiles
 
@@ -1030,6 +1032,55 @@ def test_input_vector_timing_take_is_editable_and_serialized(window, tmp_path):
     ]
 
 
+def test_dimension_max_spin_fits_two_digits_at_larger_font(window):
+    # 寬度以 Qt 自己的兩位數自然寬度為下限（字型變大也不切字）；範圍仍是 1..2147483647。
+    app = QApplication.instance()
+    original_font = app.font()
+    larger = QFont(original_font)
+    larger.setPointSize(14)
+    app.setFont(larger)
+    try:
+        _settle_layout()
+        dimension_editor = DimensionEditor(lambda parameters, names: None)
+        dimension_editor.set_from_config(
+            [Parameter("R", 2), Parameter("C", 2)], ["R", "C"]
+        )
+        dimension_editor.show()
+        _settle_layout()
+        probe = QSpinBox()
+        probe.setFont(larger)
+        probe.setPrefix("Max ")
+        probe.setRange(1, 99)
+        natural_two_digit = probe.sizeHint().width()
+        assert len(dimension_editor._value_edits) == 2
+        for spin in dimension_editor._value_edits:
+            assert spin.width() >= natural_two_digit
+            assert spin.maximum() == 2_147_483_647
+    finally:
+        app.setFont(original_font)
+        _settle_layout()
+
+
+def test_dimension_name_fields_align_when_axis_labels_differ_in_width(window):
+    # 模擬 Col 標籤比 Row 寬（字型不同）：兩列的名稱欄左緣仍須對齊。
+    editor = DimensionEditor(lambda parameters, names: None)
+    editor.set_from_config([Parameter("R", 2), Parameter("C", 2)], ["R", "C"])
+    wide_label = editor.findChild(QLabel, "dimensionAxis-1")
+    wide_font = QFont(wide_label.font())
+    wide_font.setBold(True)
+    wide_font.setPointSize(wide_font.pointSize() + 6)
+    wide_label.setFont(wide_font)
+    editor.resize(400, 200)
+    editor.show()
+    _settle_layout()
+    name_x = [
+        editor.findChild(QLineEdit, f"dimensionName-{index}").mapTo(editor, QPoint(0, 0)).x()
+        for index in range(2)
+    ]
+    assert name_x[0] == name_x[1]
+    editor.close()
+
+
 def test_dimension_rows_are_removed_when_count_changes_or_a_file_opens(window, tmp_path):
     # 步驟：把 Dimension count 設為 2 → 開啟無維度檔 → 舊 Row/Col 列不得殘留；
     # 再由 2 維檔開成 1 維檔，也只剩一列。
@@ -1066,8 +1117,7 @@ def test_dimension_rows_are_removed_when_count_changes_or_a_file_opens(window, t
     window.open_project(str(path))
     _settle_layout()
     assert len(rows_host.findChildren(QSpinBox)) == 1
-    row_hosts = [w for w in rows_host.findChildren(QWidget) if w.parent() is rows_host]
-    assert len(row_hosts) == 1
+    assert len(rows_host.findChildren(QLabel)) == 1
 
 
 def test_dimensions_resize_rename_and_collapse_vector_nodes(window):

@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (
     QComboBox,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -18,6 +19,17 @@ from core.config_models import Parameter
 
 DimensionEdit = Callable[[list[Parameter], list[str]], None]
 _AXES = ("row", "col")
+
+
+def _two_digit_spin_width(parent: QWidget) -> int:
+    # 讓 Qt 依目前字型與樣式量測「Max 99」的自然寬度（含箭頭與框線）；
+    # 數值範圍（1 到 2147483647）不變，寬度只為兩位數顯示。
+    probe = QSpinBox(parent)
+    probe.setPrefix("Max ")
+    probe.setRange(1, 99)
+    width = probe.sizeHint().width()
+    probe.deleteLater()
+    return width
 
 
 class DimensionEditor(QGroupBox):
@@ -42,8 +54,9 @@ class DimensionEditor(QGroupBox):
         layout.addLayout(count_row)
 
         self.rows_host = QWidget(self)
-        self.rows_layout = QVBoxLayout(self.rows_host)
+        self.rows_layout = QGridLayout(self.rows_host)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setColumnStretch(1, 1)
         layout.addWidget(self.rows_host)
         self.error_label = QLabel(self)
         self.error_label.setObjectName("dimensionError")
@@ -80,10 +93,8 @@ class DimensionEditor(QGroupBox):
         self._value_edits = []
 
         for index, parameter in enumerate(self._parameters):
-            row_host = QWidget(self.rows_host)
-            row = QHBoxLayout(row_host)
-            row.setContentsMargins(0, 0, 0, 0)
-            row.addWidget(QLabel(f"{_AXES[index].title()}"))
+            axis_label = QLabel(f"{_AXES[index].title()}", self.rows_host)
+            axis_label.setObjectName(f"dimensionAxis-{index}")
             name_edit = QLineEdit(parameter.name, self.rows_host)
             name_edit.setObjectName(f"dimensionName-{index}")
             name_edit.setPlaceholderText("Name")
@@ -92,9 +103,10 @@ class DimensionEditor(QGroupBox):
             value_edit.setRange(1, 2_147_483_647)
             value_edit.setValue(parameter.value)
             value_edit.setPrefix("Max ")
-            row.addWidget(name_edit, stretch=1)
-            row.addWidget(value_edit)
-            self.rows_layout.addWidget(row_host)
+            value_edit.setFixedWidth(_two_digit_spin_width(self.rows_host))
+            self.rows_layout.addWidget(axis_label, index, 0)
+            self.rows_layout.addWidget(name_edit, index, 1)
+            self.rows_layout.addWidget(value_edit, index, 2)
             name_edit.editingFinished.connect(self._commit_rows)
             value_edit.editingFinished.connect(self._commit_rows)
             self._name_edits.append(name_edit)

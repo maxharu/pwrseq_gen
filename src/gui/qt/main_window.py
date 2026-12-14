@@ -138,9 +138,6 @@ class QtMainWindow(QMainWindow):
         splitter.setObjectName("workspaceSplitter")
         self.workspace_splitter = splitter
         splitter.setChildrenCollapsible(True)
-        splitter.setCollapsible(0, False)
-        splitter.setCollapsible(1, False)
-        splitter.setCollapsible(2, True)
         self.setCentralWidget(splitter)
 
         splitter.addWidget(self._build_navigator())

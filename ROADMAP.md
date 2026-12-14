@@ -720,6 +720,15 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - **移除批次改類型（已完成）**：Nodes 框底部的「Delete selected／類型下拉／Apply to selected」一列移除（批次改類型不是使用者
   需求，遷移 PySide6 時隨附，且下拉無標籤、預設 Output 易誤觸）。多選刪除改由原本的 Delete 按鈕負責，多選時按鈕文字
   顯示為 Delete selected。`tests/test_qt_shell.py::test_delete_button_becomes_delete_selected_for_multiple_nodes`（紅→綠）。
+- **Dimensions 數值框寬度（已完成）**：Max 數值框原本依範圍上限（2147483647）決定寬度，約 204px，太寬。
+  後來改為寫死「文字寬度＋36px 餘量」，但字型或 DPI 較大時會比 Qt 的兩位數自然寬度窄而切字。現改為讓 Qt 量測
+  兩位數（`Max 99`）的自然寬度（含箭頭與框線）後固定，隨字型與樣式變化。數值範圍仍為 1 到 2147483647。
+  `tests/test_qt_shell.py::test_dimension_max_spin_fits_two_digits_at_larger_font`（14pt 下紅→綠）。
+- **Dimensions 各列欄位對齊（已完成）**：每列原本是獨立的 `QHBoxLayout`，名稱欄的位置隨該列軸標籤（Row／Col）的寬度浮動，
+  字型讓 Col 比 Row 寬時名稱欄錯位。改為 `QGridLayout` 三欄（軸標籤、名稱、Max），同一欄寬度由 Qt 統一，不再依字型量測。
+  `tests/test_qt_shell.py::test_dimension_name_fields_align_when_axis_labels_differ_in_width`（Col 標籤加粗放大後仍對齊，舊寫法紅）。
+- **移除無效的 splitter 收合設定**：`setCollapsible` 原本在 `addWidget` 之前呼叫，啟動時印出 `Index out of range` 警告，
+  且三個面板都沒有生效。已移除，收合行為維持原狀（三欄皆可收合）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
