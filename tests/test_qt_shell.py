@@ -9,7 +9,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QFont, QTextCursor, QWheelEvent
+from PySide6.QtGui import QFont, QMouseEvent, QTextCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -208,6 +208,122 @@ def test_schemdraw_ctrl_wheel_zooms_and_plain_wheel_only_scrolls(window, tmp_pat
     _send_wheel(viewport, Qt.KeyboardModifier.ShiftModifier, -120)
     _send_wheel(viewport, Qt.KeyboardModifier.AltModifier, -120)
     assert window.preview._zoom == pytest.approx(1.0)
+
+
+def _send_mouse(widget, event_type, pos, button, buttons):
+    event = QMouseEvent(
+        event_type,
+        QPointF(pos),
+        QPointF(widget.mapToGlobal(pos)),
+        button,
+        buttons,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+def _open_schemdraw_preview(window, tmp_path, name):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    source_path = tmp_path / name
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.resize(1100, 820)
+    window.show()
+    window.preview.language_selector.setCurrentText("Schemdraw")
+    _wait_for_preview(
+        window.preview,
+        lambda: not window.preview._source_image.isNull()
+        or window.preview.status_label.text() == "error",
+        timeout_ms=15000,
+    )
+    QApplication.processEvents()
+
+
+def test_schemdraw_left_drag_pans_when_zoomed_in(window, tmp_path):
+    _open_schemdraw_preview(window, tmp_path, "schemdraw-pan.json")
+    preview = window.preview
+    preview._zoom = 10.0
+    preview._refresh_image()
+    QApplication.processEvents()
+    hbar = preview.image_scroll.horizontalScrollBar()
+    vbar = preview.image_scroll.verticalScrollBar()
+    assert hbar.maximum() >= 30 and vbar.maximum() >= 30
+    hbar.setValue(0)
+    vbar.setValue(0)
+
+    # 拖曳時內容跟著滑鼠走：往左上拖 → 捲軸往右下前進（反向位移）。
+    _send_mouse(preview.image_label, QEvent.Type.MouseButtonPress, QPoint(100, 100), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton)
+    _send_mouse(preview.image_label, QEvent.Type.MouseMove, QPoint(80, 70), Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton)
+    assert hbar.value() == 20
+    assert vbar.value() == 30
+    _send_mouse(preview.image_label, QEvent.Type.MouseButtonRelease, QPoint(80, 70), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton)
+
+    # 放開後移動不再平移。
+    _send_mouse(preview.image_label, QEvent.Type.MouseMove, QPoint(10, 10), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton)
+    assert hbar.value() == 20
+    assert vbar.value() == 30
+
+
+def test_schemdraw_drag_is_ignored_for_middle_button_and_when_fitting(window, tmp_path):
+    _open_schemdraw_preview(window, tmp_path, "schemdraw-pan-fit.json")
+    preview = window.preview
+    hbar = preview.image_scroll.horizontalScrollBar()
+    vbar = preview.image_scroll.verticalScrollBar()
+
+    # Fit 模式圖完整顯示，拖曳沒有作用。
+    assert preview._zoom is None
+    _send_mouse(preview.image_label, QEvent.Type.MouseButtonPress, QPoint(100, 100), Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton)
+    _send_mouse(preview.image_label, QEvent.Type.MouseMove, QPoint(60, 60), Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton)
+    _send_mouse(preview.image_label, QEvent.Type.MouseButtonRelease, QPoint(60, 60), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton)
+    assert hbar.value() == 0 and vbar.value() == 0
+
+    # 放大後改用中鍵拖曳：不平移（Q3 只用左鍵）。
+    preview._zoom = 10.0
+    preview._refresh_image()
+    QApplication.processEvents()
+    _send_mouse(preview.image_label, QEvent.Type.MouseButtonPress, QPoint(100, 100), Qt.MouseButton.MiddleButton, Qt.MouseButton.MiddleButton)
+    _send_mouse(preview.image_label, QEvent.Type.MouseMove, QPoint(60, 60), Qt.MouseButton.NoButton, Qt.MouseButton.MiddleButton)
+    _send_mouse(preview.image_label, QEvent.Type.MouseButtonRelease, QPoint(60, 60), Qt.MouseButton.MiddleButton, Qt.MouseButton.NoButton)
+    assert hbar.value() == 0 and vbar.value() == 0
+
+
+def test_schemdraw_hand_cursor_only_when_image_overflows(window, tmp_path):
+    _open_schemdraw_preview(window, tmp_path, "schemdraw-pan-cursor.json")
+    preview = window.preview
+    viewport = preview.image_scroll.viewport()
+    assert viewport.cursor().shape() != Qt.CursorShape.OpenHandCursor
+
+    preview._zoom = 10.0
+    preview._refresh_image()
+    QApplication.processEvents()
+    assert viewport.cursor().shape() == Qt.CursorShape.OpenHandCursor
+
+    preview._zoom_fit()
+    QApplication.processEvents()
+    assert viewport.cursor().shape() != Qt.CursorShape.OpenHandCursor
+
+
+def test_schemdraw_rerender_keeps_scroll_position_when_still_overflowing(window, tmp_path):
+    _open_schemdraw_preview(window, tmp_path, "schemdraw-pan-keep.json")
+    preview = window.preview
+    preview._zoom = 10.0
+    preview._refresh_image()
+    QApplication.processEvents()
+    hbar = preview.image_scroll.horizontalScrollBar()
+    vbar = preview.image_scroll.verticalScrollBar()
+    hbar.setValue(30)
+    vbar.setValue(30)
+
+    # Q5 (a)：重新渲染不主動重設捲動位置。
+    preview._refresh_image()
+    QApplication.processEvents()
+    assert hbar.value() == 30
+    assert vbar.value() == 30
 
 
 def test_qt_package_import_does_not_load_tk():
@@ -1679,6 +1795,74 @@ def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
     assert pos(in_side.wave_edit, page).x() == out_card_x
 
 
+def _visible_label(root, text):
+    return next(
+        (label for label in root.findChildren(QLabel) if label.text() == text and label.isVisible()),
+        None,
+    )
+
+
+def _page_pos(widget, page):
+    return widget.mapTo(page, QPoint(0, 0))
+
+
+def _slice_config(kind):
+    dims = ["NUM"] if kind == "1D" else ["ROWS", "COLS"]
+    params = [Parameter("NUM", 2)] if kind == "1D" else [Parameter("ROWS", 2), Parameter("COLS", 2)]
+    width = "2" if kind == "1D" else "4"
+    vin = VectorNode(base="VIN", seq_type="input", width_expr=width).elaborate()
+    vout = VectorNode(base="VOUT", seq_type="output", width_expr=width).elaborate()
+    for rail in vin + vout:
+        rail.dim_params = list(dims)
+    for rail in vin:
+        rail.hi_mode = "depends"
+        rail.depends_on_hi_groups = [["A"]]
+        rail.depends_on_hi_inv_groups = [[False]]
+        rail.depends_on_hi_use_groups = [["self"]]
+    for rail in vout:
+        rail.depends_on_hi_groups = [["A"]]
+        rail.depends_on_hi_inv_groups = [[False]]
+        rail.depends_on_hi_use_groups = [["self"]]
+    return PowerSeqConfig(
+        rails=[PowerRail("A", seq_type="input")] + vin + vout,
+        parameters=params,
+        dimensions=dims,
+    )
+
+
+@pytest.mark.parametrize("kind", ["1D", "2D"])
+@pytest.mark.parametrize("side", ["output", "input"])
+def test_slice_controls_put_edit_group_first_and_hug_row_selectors(window, tmp_path, kind, side):
+    # Edit group 在左、Slice axis 同列接在右（1D 隱藏）；rowX 下拉緊接標籤，且左緣對齊。
+    _open_input_signal_timing(window, tmp_path, _slice_config(kind), f"slice-controls-{side}-{kind}.json")
+    window.resize(1500, 860)
+    window.node_list.setCurrentRow(2 if side == "output" else 1)
+    window.node_tabs.setCurrentIndex(1)
+    page = window.node_tabs.widget(1)
+    _settle_layout()
+
+    assignment_name = "sliceAssignment" if side == "output" else "waveSliceAssignment"
+    group = _visible_label(page, "Edit group")
+    axis = _visible_label(page, "Slice axis")
+    row0 = _visible_label(page, "row0")
+    row1 = _visible_label(page, "row1")
+    sel0 = _visible_in(page, QComboBox, f"{assignment_name}-0")
+    sel1 = _visible_in(page, QComboBox, f"{assignment_name}-1")
+    assert group is not None and row0 is not None and row1 is not None
+
+    if kind == "1D":
+        assert axis is None
+    else:
+        assert axis is not None
+        assert _page_pos(group, page).y() == _page_pos(axis, page).y()
+        assert _page_pos(group, page).x() < _page_pos(axis, page).x()
+
+    assert _page_pos(sel0, page).x() == _page_pos(sel1, page).x()
+    # 標籤不得被撐寬（多餘寬度會變成標籤與下拉之間的空白）。
+    assert row0.width() == row0.sizeHint().width()
+    assert _page_pos(sel0, page).x() - (_page_pos(row0, page).x() + row0.width()) <= 8
+
+
 def _slice_edge_positions(root, page):
     # 控制區頂端（Slice axis／Edit group 中最上方的可見列）與分頁頂端，皆為 page 座標。
     tabs = next(t for t in root.findChildren(QTabWidget) if t.isVisible())
@@ -1765,3 +1949,54 @@ def test_code_view_keeps_top_line_and_selection_when_lines_shift(window):
     QApplication.processEvents()
     assert view.firstVisibleBlock().blockNumber() == 55
     assert view.textCursor().selectedText() == "line52"
+
+
+def _long_code_lines(count, width):
+    return [f"wire w{i} = " + "x" * width + ";" for i in range(count)]
+
+
+@pytest.mark.parametrize("language", ["Verilog", "C"])
+def test_code_view_keeps_horizontal_scroll_when_rerendering(window, language):
+    # 條件調整後重新渲染：水平捲動位置須保留，不可因游標在行首而跳回最左邊（Q1 a、Q2）。
+    window.resize(1100, 500)
+    window.show()
+    QApplication.processEvents()
+    preview = window.preview
+    preview.language_selector.setCurrentText(language)
+    view = preview.code_view
+    old_lines = _long_code_lines(100, 200)
+    preview._render_succeeded(preview._generation, language, "\n".join(old_lines), "live")
+    QApplication.processEvents()
+
+    horizontal = view.horizontalScrollBar()
+    assert horizontal.maximum() >= 120
+    horizontal.setValue(120)
+    view.verticalScrollBar().setValue(50)
+    QApplication.processEvents()
+    assert horizontal.value() == 120
+
+    shifted = ["// condition changed"] + old_lines
+    preview._render_succeeded(preview._generation, language, "\n".join(shifted), "live")
+    QApplication.processEvents()
+    assert horizontal.value() == 120
+
+
+def test_code_view_horizontal_scroll_clamps_when_new_text_is_narrower(window):
+    # 新文字變窄、原位置捲不到時，停在最右可捲範圍（Q1 a）。
+    window.resize(1100, 500)
+    window.show()
+    QApplication.processEvents()
+    preview = window.preview
+    preview.language_selector.setCurrentText("Verilog")
+    view = preview.code_view
+    preview._render_succeeded(preview._generation, "Verilog", "\n".join(_long_code_lines(100, 400)), "live")
+    QApplication.processEvents()
+
+    horizontal = view.horizontalScrollBar()
+    horizontal.setValue(horizontal.maximum())
+    QApplication.processEvents()
+    narrow = _long_code_lines(100, 150)
+    preview._render_succeeded(preview._generation, "Verilog", "\n".join(narrow), "live")
+    QApplication.processEvents()
+    assert horizontal.maximum() > 0
+    assert horizontal.value() == horizontal.maximum()

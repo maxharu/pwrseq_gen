@@ -150,6 +150,36 @@ def test_verilog_1d_internal_generate_for():
     assert "wire [(N)-1:0] w;" in v
 
 
+def test_verilog_genvar_declared_last_in_internal_signal_section():
+    # genvar 集中宣告在 Internal Signal Declare 區段最後（PSEQCELL 條件 wire 之後、Task Define 之前），
+    # 頂格、與前面的 wire 之間隔一空行；Design 區段內不再有 genvar（Q1 Yes、Q2 b、Q3 Yes）。
+    from codegen.verilog_generator import generate_verilog
+    cfg = _cfg(
+        [
+            {"name": "A", "seq_type": "Input"},
+            {"name": "W", "seq_type": "Internal", "width_expr": "N",
+             "dim_params": ["N"], "bits": [{"depends_on_hi_groups": [["A"]]}] + [{}, {}]},
+            {"name": "OUT", "seq_type": "Output", "width_expr": "N",
+             "dim_params": ["N"], "bits": [{"depends_on_hi_groups": [["W"]]}] + [{}, {}]},
+        ],
+        parameters=[{"name": "N", "value": 3}],
+        dimensions=["N"],
+    )
+    lines = generate_verilog(cfg).splitlines()
+    internal_idx = next(i for i, line in enumerate(lines) if "Internal Signal Declare" in line)
+    task_idx = next(i for i, line in enumerate(lines) if "Task Define" in line)
+    design_idx = next(i for i, line in enumerate(lines) if line.startswith("// Design"))
+    genvar_idx = [i for i, line in enumerate(lines) if line.startswith("genvar ")]
+
+    assert [lines[i] for i in genvar_idx] == ["genvar gv_row;"]
+    assert internal_idx < genvar_idx[0] < task_idx - 1
+    assert all(i < design_idx for i in genvar_idx)
+    assert not any(line.startswith("    genvar ") for line in lines)
+    # genvar 之後到 Task Define 區段的分隔線之前只允許空行。
+    assert all(line == "" for line in lines[genvar_idx[-1] + 1 : task_idx - 1])
+    assert lines[genvar_idx[0] - 1] == ""
+
+
 # ---- 增量 4：Sim（internal 組合求值、供依賴者讀取） ----
 def test_sim_output_gated_by_internal_follows_input():
     from core.timing_models import InputWaveSpec, TimingScenario

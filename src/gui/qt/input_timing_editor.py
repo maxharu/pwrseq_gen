@@ -279,7 +279,7 @@ class InputWaveEditor(QWidget):
         self._slice_active_group = 0
         self._slice_next_group = 1
         self._slice_controls: QWidget | None = None
-        self._slice_assignments: QVBoxLayout | None = None
+        self._slice_assignments: QGridLayout | None = None
         self._slice_group_selector: QComboBox | None = None
         self._slice_axis_selector: QComboBox | None = None
         self._slice_condition_host: QWidget | None = None
@@ -477,6 +477,15 @@ class InputWaveEditor(QWidget):
         controls_layout = QVBoxLayout(self._slice_controls)
         controls_layout.setContentsMargins(0, 0, 0, 0)
 
+        selector_row = QHBoxLayout()
+        selector_row.setContentsMargins(0, 0, 0, 0)
+        selector_row.addWidget(QLabel("Edit group"))
+        self._slice_group_selector = QComboBox(self._slice_controls)
+        self._slice_group_selector.setObjectName("waveSliceGroupSelector")
+        self._slice_group_selector.currentIndexChanged.connect(
+            lambda index: self._select_slice_group(self._slice_group_selector.itemData(index))
+        )
+        selector_row.addWidget(self._slice_group_selector)
         axis_host = QWidget(self._slice_controls)
         axis_row = QHBoxLayout(axis_host)
         axis_row.setContentsMargins(0, 0, 0, 0)
@@ -493,24 +502,15 @@ class InputWaveEditor(QWidget):
             lambda index: self._change_slice_axis(self._slice_axis_selector.itemData(index))
         )
         axis_row.addWidget(self._slice_axis_selector)
-        axis_row.addStretch(1)
         axis_host.setVisible(len(rail.dim_params or []) > 1)
-        controls_layout.addWidget(axis_host)
-
-        group_row = QHBoxLayout()
-        group_row.addWidget(QLabel("Edit group"))
-        self._slice_group_selector = QComboBox(self._slice_controls)
-        self._slice_group_selector.setObjectName("waveSliceGroupSelector")
-        self._slice_group_selector.currentIndexChanged.connect(
-            lambda index: self._select_slice_group(self._slice_group_selector.itemData(index))
-        )
-        group_row.addWidget(self._slice_group_selector)
-        group_row.addStretch(1)
-        controls_layout.addLayout(group_row)
+        selector_row.addWidget(axis_host)
+        selector_row.addStretch(1)
+        controls_layout.addLayout(selector_row)
 
         assignment_host = QWidget(self._slice_controls)
-        self._slice_assignments = QVBoxLayout(assignment_host)
+        self._slice_assignments = QGridLayout(assignment_host)
         self._slice_assignments.setContentsMargins(0, 0, 0, 0)
+        self._slice_assignments.setColumnStretch(1, 1)
         controls_layout.addWidget(assignment_host)
         layout.addWidget(self._slice_controls)
 
@@ -653,11 +653,10 @@ class InputWaveEditor(QWidget):
         row_values = [(labels[group_id], group_id) for group_id in present]
         row_values.extend((("else", 0), ("Add...", -1)))
         for row_index, assigned_group in enumerate(self._slice_rows):
-            row_widget = QWidget()
-            row_layout = QHBoxLayout(row_widget)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.addWidget(QLabel(f"{self._slice_axis}{row_index}"))
-            selector = QComboBox(row_widget)
+            self._slice_assignments.addWidget(
+                QLabel(f"{self._slice_axis}{row_index}"), row_index, 0
+            )
+            selector = QComboBox(self._slice_controls)
             selector.setObjectName(f"waveSliceAssignment-{row_index}")
             for label, group_id in row_values:
                 selector.addItem(label, group_id)
@@ -666,8 +665,7 @@ class InputWaveEditor(QWidget):
                 lambda index, selected_row=row_index, combo=selector:
                 self._assign_slice_row(selected_row, combo.itemData(index))
             )
-            row_layout.addWidget(selector)
-            self._slice_assignments.addWidget(row_widget)
+            self._slice_assignments.addWidget(selector, row_index, 1)
 
         with QSignalBlocker(self._slice_group_selector):
             self._slice_group_selector.clear()
