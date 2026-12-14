@@ -55,6 +55,7 @@
   `build_timing_scenario` 依每個 bit 的 row/col 座標命中組、否則落 else；無切片則維持逐 bit（相容）。**legacy（無維度）
   向量**仍用逐 bit 編輯器（比照 output 兩路並存）；Excel 不支援 input slice（只存 JSON/GUI）。
 - **條件列拖曳排序**：Conditions 分頁的訊號列與群組卡片可直接拖曳重排（手感同 Node 清單，放開即生效、一步 undo；從標籤或空白處拖曳，下拉／勾選等控制項照常運作），已取代 Up/Down 按鈕。已保存的 Take 設定改以訊號名稱的 tooltip 標示（取代 More）；1D 維度的 slice 軸列隱藏。
+- **左欄高度**：Timing Signals 清單依訊號數動態調整，最多顯示 3 列，超過以捲軸查看；Dimensions 與 Timing Signals 的錯誤訊息平常隱藏，有錯誤才顯示，把空間讓給 Nodes。
 - **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
 - **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
   頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量、legacy 向量、dimensioned slice 一致）。
@@ -75,7 +76,7 @@
 
 直接執行 `run.bat`，它會檢查 Python、必要時自動安裝相依套件，並啟動程式。
 
-主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取／批次操作與重排、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take、Undo/Redo、驗證導覽、最近專案、預覽與主題設定。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
+主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取、多選刪除（多選時 Delete 按鈕改為 Delete selected）與重排、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take、Undo/Redo、驗證導覽、最近專案、預覽與主題設定。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
 
 ### 手動
 

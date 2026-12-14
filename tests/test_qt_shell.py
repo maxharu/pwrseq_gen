@@ -9,7 +9,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QTextCursor, QWheelEvent
+from PySide6.QtGui import QFont, QTextCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QGroupBox,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSpinBox,
     QSplitter,
@@ -36,6 +37,7 @@ from core.config_models import (
 )
 from core.constants import DEP_HIGH
 from core.take_rules import ABS_ROW
+from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.main_window import QtMainWindow
 from gui.settings import GuiSettings, RecentFiles
 
@@ -258,7 +260,7 @@ def test_qt_launch_blocks_expired_trial(qapp, monkeypatch):
     assert messages and messages[0][0] == "Trial Expired"
 
 
-def test_node_search_batch_type_reorder_and_undo(window, tmp_path):
+def test_node_search_and_reorder(window, tmp_path):
     config = PowerSeqConfig(
         rails=[
             PowerRail("A", seq_type="input"),
@@ -275,25 +277,33 @@ def test_node_search_batch_type_reorder_and_undo(window, tmp_path):
     assert not window.node_list.item(1).isHidden()
     window.node_search.clear()
 
-    window.node_list.item(0).setSelected(True)
-    window.node_list.item(1).setSelected(True)
-    assert window.batch_apply_button.isEnabled()
-    window.batch_type.setCurrentIndex(window.batch_type.findData("internal"))
-    window._batch_set_type()
-    assert [rail.seq_type for rail in window.config.rails] == [
-        "internal",
-        "internal",
-        "output",
-    ]
-
-    window.undo()
-    assert [rail.seq_type for rail in window.config.rails] == [
-        "input",
-        "output",
-        "output",
-    ]
     window._reorder_nodes([2, 0, 1])
     assert [rail.name for rail in window.config.rails] == ["C", "A", "B"]
+
+
+def test_delete_button_becomes_delete_selected_for_multiple_nodes(window, tmp_path):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("A", seq_type="input"),
+            PowerRail("B", seq_type="output"),
+            PowerRail("C", seq_type="output"),
+        ]
+    )
+    source_path = tmp_path / "delete-selected.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+
+    for name in ("batchDelete", "batchNodeType", "batchApply"):
+        assert window.findChild(QWidget, name) is None
+    assert window.delete_node_button.text() == "Delete"
+
+    window.node_list.item(0).setSelected(True)
+    window.node_list.item(1).setSelected(True)
+    assert window.delete_node_button.text() == "Delete selected"
+
+    window.delete_node_button.click()
+    assert [rail.name for rail in window.config.rails] == ["C"]
+    assert window.delete_node_button.text() == "Delete"
 
 
 def test_export_action_uses_validated_pipeline(window, tmp_path, monkeypatch):
@@ -391,6 +401,45 @@ def test_pulse_editor_updates_project_and_remaps_deleted_signal(window):
     window.undo()
     assert window.config.pulses == [DEFAULT_PULSE, "clk", "sync"]
     assert window.config.rails[0].pulse_lo == "clk"
+
+
+def test_timing_signal_list_grows_with_count_and_caps_at_three_rows(window):
+    editor = window.pulse_editor
+    heights = {}
+    for count in (1, 2, 3, 5):
+        editor.set_pulses([f"S{index}" for index in range(count)])
+        _settle_layout()
+        heights[count] = editor.signal_list.height()
+    row = editor.signal_list.sizeHintForRow(0)
+    frame = editor.signal_list.frameWidth() * 2
+    assert heights[1] == row + frame
+    assert heights[2] == 2 * row + frame
+    assert heights[3] == 3 * row + frame
+    assert heights[5] == 3 * row + frame
+    window._refresh_nodes()
+
+
+def test_empty_error_labels_are_hidden_until_an_error_appears(window):
+    pulse_editor = window.pulse_editor
+    dimension_editor = window.dimension_editor
+    window._refresh_nodes()
+    assert pulse_editor.error_label.isHidden()
+    assert dimension_editor.error_label.isHidden()
+
+    pulse_editor.name_edit.setText("High")
+    pulse_editor._add()
+    assert not pulse_editor.error_label.isHidden()
+    pulse_editor.set_pulses(window.config.pulses)
+    assert pulse_editor.error_label.isHidden()
+
+    dimension_editor.set_from_config(
+        [Parameter("A", 2), Parameter("B", 2)], ["A", "B"]
+    )
+    dimension_editor._name_edits[1].setText("A")
+    dimension_editor._commit_rows()
+    assert not dimension_editor.error_label.isHidden()
+    window._refresh_nodes()
+    assert dimension_editor.error_label.isHidden()
 
 
 def test_validation_dock_links_errors_to_nodes(window):
@@ -981,6 +1030,94 @@ def test_input_vector_timing_take_is_editable_and_serialized(window, tmp_path):
     assert saved_group["bits"][0]["hi_take_groups"] == [
         [{"row": {"kind": "specific", "index": "1"}}]
     ]
+
+
+def test_dimension_max_spin_fits_two_digits_at_larger_font(window):
+    # 寬度以 Qt 自己的兩位數自然寬度為下限（字型變大也不切字）；範圍仍是 1..2147483647。
+    app = QApplication.instance()
+    original_font = app.font()
+    larger = QFont(original_font)
+    larger.setPointSize(14)
+    app.setFont(larger)
+    try:
+        _settle_layout()
+        dimension_editor = DimensionEditor(lambda parameters, names: None)
+        dimension_editor.set_from_config(
+            [Parameter("R", 2), Parameter("C", 2)], ["R", "C"]
+        )
+        dimension_editor.show()
+        _settle_layout()
+        probe = QSpinBox()
+        probe.setFont(larger)
+        probe.setPrefix("Max ")
+        probe.setRange(1, 99)
+        natural_two_digit = probe.sizeHint().width()
+        assert len(dimension_editor._value_edits) == 2
+        for spin in dimension_editor._value_edits:
+            assert spin.width() >= natural_two_digit
+            assert spin.maximum() == 2_147_483_647
+    finally:
+        app.setFont(original_font)
+        _settle_layout()
+
+
+def test_dimension_name_fields_align_when_axis_labels_differ_in_width(window):
+    # 模擬 Col 標籤比 Row 寬（字型不同）：兩列的名稱欄左緣仍須對齊。
+    editor = DimensionEditor(lambda parameters, names: None)
+    editor.set_from_config([Parameter("R", 2), Parameter("C", 2)], ["R", "C"])
+    wide_label = editor.findChild(QLabel, "dimensionAxis-1")
+    wide_font = QFont(wide_label.font())
+    wide_font.setBold(True)
+    wide_font.setPointSize(wide_font.pointSize() + 6)
+    wide_label.setFont(wide_font)
+    editor.resize(400, 200)
+    editor.show()
+    _settle_layout()
+    name_x = [
+        editor.findChild(QLineEdit, f"dimensionName-{index}").mapTo(editor, QPoint(0, 0)).x()
+        for index in range(2)
+    ]
+    assert name_x[0] == name_x[1]
+    editor.close()
+
+
+def test_dimension_rows_are_removed_when_count_changes_or_a_file_opens(window, tmp_path):
+    # 步驟：把 Dimension count 設為 2 → 開啟無維度檔 → 舊 Row/Col 列不得殘留；
+    # 再由 2 維檔開成 1 維檔，也只剩一列。
+    rows_host = window.dimension_editor.rows_host
+    window.dimension_editor.count_selector.setCurrentIndex(2)
+    _settle_layout()
+    assert len(rows_host.findChildren(QSpinBox)) == 2
+
+    no_dims = PowerSeqConfig(rails=[PowerRail("A", seq_type="input")])
+    path = tmp_path / "no-dims-dimension-rows.json"
+    path.write_text(json.dumps(no_dims.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    _settle_layout()
+    assert rows_host.findChildren(QWidget) == []
+
+    two_dims = PowerSeqConfig(
+        rails=[PowerRail("A", seq_type="input")],
+        parameters=[Parameter("R", 2), Parameter("C", 2)],
+        dimensions=["R", "C"],
+    )
+    path = tmp_path / "two-dims-dimension-rows.json"
+    path.write_text(json.dumps(two_dims.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    _settle_layout()
+    assert len(rows_host.findChildren(QSpinBox)) == 2
+
+    one_dim = PowerSeqConfig(
+        rails=[PowerRail("A", seq_type="input")],
+        parameters=[Parameter("R", 2)],
+        dimensions=["R"],
+    )
+    path = tmp_path / "one-dim-dimension-rows.json"
+    path.write_text(json.dumps(one_dim.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    _settle_layout()
+    assert len(rows_host.findChildren(QSpinBox)) == 1
+    assert len(rows_host.findChildren(QLabel)) == 1
 
 
 def test_dimensions_resize_rename_and_collapse_vector_nodes(window):

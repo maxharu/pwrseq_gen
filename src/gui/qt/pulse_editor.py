@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 
 from core.config_models import DEFAULT_PULSE, normalize_pulse_name
 
+_VISIBLE_ROWS = 3
+
 
 class PulseEditor(QGroupBox):
     def __init__(
@@ -54,7 +56,18 @@ class PulseEditor(QGroupBox):
             self.signal_list.clear()
             self.signal_list.addItems(values)
         self.delete_button.setEnabled(len(values) > 1)
-        self.error_label.clear()
+        self._set_error("")
+        self._fit_list_height()
+
+    def _fit_list_height(self) -> None:
+        rows = min(self.signal_list.count(), _VISIBLE_ROWS)
+        row_height = self.signal_list.sizeHintForRow(0)
+        frame = self.signal_list.frameWidth() * 2
+        self.signal_list.setFixedHeight(rows * row_height + frame)
+
+    def _set_error(self, text: str) -> None:
+        self.error_label.setText(text)
+        self.error_label.setVisible(bool(text))
 
     def _add(self) -> None:
         name = normalize_pulse_name(self.name_edit.text().strip())
@@ -63,10 +76,10 @@ class PulseEditor(QGroupBox):
             for index in range(self.signal_list.count())
         ]
         if not name or name == "High":
-            self.error_label.setText("Enter a valid signal name.")
+            self._set_error("Enter a valid signal name.")
             return
         if name in current:
-            self.error_label.setText(f"Signal already exists: {name}")
+            self._set_error(f"Signal already exists: {name}")
             return
         self._on_edit(current + [name])
         self.name_edit.clear()
@@ -74,13 +87,13 @@ class PulseEditor(QGroupBox):
     def _delete(self) -> None:
         row = self.signal_list.currentRow()
         if row < 0:
-            self.error_label.setText("Select a signal to delete.")
+            self._set_error("Select a signal to delete.")
             return
         current = [
             self.signal_list.item(index).text()
             for index in range(self.signal_list.count())
         ]
         if len(current) <= 1:
-            self.error_label.setText("At least one signal is required.")
+            self._set_error("At least one signal is required.")
             return
         self._on_edit(current[:row] + current[row + 1:])
