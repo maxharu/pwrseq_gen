@@ -702,6 +702,11 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `InputWaveSideWidget` 又吃 Qt 預設 9px，條件卡片左緣落在 x=25，output 為 x=12。現外層與側邊 layout 邊距皆為 0，
   條件區直接與 output 同層；Mode 列與 wave 輸入框收進子 layout，左右內縮 10px（對齊卡片左緣）、上方 8px，不影響條件區。
   `tests/test_qt_shell.py::test_input_conditions_align_with_output_edges`（純量／dimensioned 各一支，紅→綠）。
+- **條件頁切片控制區與 input 同高（已完成）**：output 的 0D／1D／2D 條件頁，切片控制區（Slice axis／Edit group）
+  比 input 低 6px。原因是 `ScalarConditionEditor` 在每次 `set_node` 都先加入一個 `_details_host`，切片模式下它是空的
+  （高 0），之後 layout 的預設 spacing 6px 就夾在它與控制區之間。現切片路徑隱藏該空 widget，控制區頂端與分頁頂端
+  與 input 一致（以 input 為準）；0D 純量路徑不受影響。`tests/test_qt_shell.py::test_output_and_input_conditions_share_top_edge`
+  （0D／1D／2D 參數化，1D／2D 紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

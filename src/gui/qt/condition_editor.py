@@ -202,6 +202,8 @@ class ScalarConditionEditor(QWidget):
         self._slice_condition_layout = QVBoxLayout(self._slice_condition_host)
         self._slice_condition_layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._slice_condition_host, stretch=1)
+        # 切片模式不使用 _details_host（空的 0 高度 widget）；隱藏它，避免 layout spacing 把控制區往下推。
+        self._details_host.setVisible(False)
         self._layout.addWidget(host)
         self._render_slice_controls()
         self._render_slice_group()
