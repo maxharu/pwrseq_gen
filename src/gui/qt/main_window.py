@@ -287,10 +287,6 @@ class QtMainWindow(QMainWindow):
         self.dimension_selectors: list[QComboBox] = []
         properties_layout.addWidget(self.editor_group)
 
-        self.editor_notice = QLabel("Select a node to edit its basic properties.")
-        self.editor_notice.setWordWrap(True)
-        properties_layout.addWidget(self.editor_notice)
-
         # 無框容器：讓內部的 Debounce／Signal Timing／Power Cell 框直接當作 Node Properties
         # 下方的同層區塊，避免框中框；此容器只作為整段 timing 的顯示／隱藏把手。
         self.timing_group = QWidget()
@@ -638,7 +634,6 @@ class QtMainWindow(QMainWindow):
         if not node:
             self.node_tabs.setEnabled(False)
             self.editor_group.setEnabled(False)
-            self.editor_notice.setText("Select a node to edit its basic properties.")
             with QSignalBlocker(self.name_edit):
                 self.name_edit.clear()
             self._render_node_dimension_controls([])
@@ -653,7 +648,6 @@ class QtMainWindow(QMainWindow):
         self.node_tabs.setEnabled(True)
         head = node[0]
         self.editor_group.setEnabled(True)
-        self.editor_notice.setText("")
         with QSignalBlocker(self.name_edit):
             self.name_edit.setText(head.group_base or head.name)
         with QSignalBlocker(self.type_selector):
