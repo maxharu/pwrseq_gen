@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -357,6 +357,10 @@ class InputWaveEditor(QWidget):
         for widget in (self._wave_group, tabs, self._slice_condition_host):
             if widget is not None:
                 widget.setSizePolicy(QSizePolicy.Policy.Preferred, policy)
+        if self._wave_group is not None:
+            # 貼頂時必須頂對齊；否則 box layout 會把不肯長大的 widget 置中，上下都留白。
+            alignment = Qt.AlignmentFlag(0) if fill else Qt.AlignmentFlag.AlignTop
+            self.content_layout.setAlignment(self._wave_group, alignment)
         if tabs is None:
             return
         # QTabWidget 的 sizeHint 取所有分頁的最大值，隱藏中的 Lo 條件區會撐大 Hi；貼頂時上限改為目前分頁。

@@ -1291,6 +1291,38 @@ def test_input_signal_timing_follows_mode_change(window, tmp_path):
     assert box.height() < compact * 2
 
 
+def test_compact_scalar_signal_timing_sits_at_top(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input", hi_mode="constant_0", lo_mode="constant_0"),
+    ]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "input-top.json")
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
+    assert top <= wave.content_layout.contentsMargins().top()
+
+
+def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
+    bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+    for rail in bits:
+        rail.dim_params = ["NUM"]
+    bits[0].hi_mode = "constant_0"
+    bits[0].lo_mode = "constant_0"
+    config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+    _open_input_signal_timing(window, tmp_path, config, "input-slice-top.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
+    assert top <= wave.content_layout.contentsMargins().top()
+
+
 def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp_path):
     bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
     for rail in bits:
