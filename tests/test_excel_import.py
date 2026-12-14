@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from core.config_models import PowerRail, PowerSeqConfig
 from core.constants import DEP_HIGH, DEP_LOW
 from excel.excel_import import (
+    _open_excel_workbook,
     _parse_input_cond_meta,
     _parse_output_cond_meta,
     build_signal_dropdown_entries,
@@ -20,6 +21,46 @@ from excel.excel_import import (
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE_XLSX = os.path.join(ROOT, "templates", "powerseq_nodes_template.xlsx")
 HAS_TEMPLATE = os.path.isfile(TEMPLATE_XLSX)
+
+
+def test_legacy_xls_reader_adapts_rows_to_openpyxl_interface(monkeypatch):
+    class FakeSheet:
+        nrows = 3
+        ncols = 2
+        rows = (("key", "value"), ("one", 1), ("two", 2))
+
+        def cell_value(self, row, col):
+            return self.rows[row][col]
+
+    class FakeBook:
+        released = False
+
+        def sheet_names(self):
+            return ["Config"]
+
+        def sheet_by_name(self, name):
+            assert name == "Config"
+            return FakeSheet()
+
+        def release_resources(self):
+            self.released = True
+
+    import xlrd
+
+    book = FakeBook()
+    monkeypatch.setattr(xlrd, "open_workbook", lambda path, on_demand: book)
+    workbook = _open_excel_workbook("legacy.xls")
+    assert workbook.sheetnames == ["Config"]
+    assert list(
+        workbook["Config"].iter_rows(
+            min_row=2,
+            max_row=3,
+            max_col=2,
+            values_only=True,
+        )
+    ) == [("one", 1), ("two", 2)]
+    workbook.close()
+    assert book.released
 
 
 class TestParseCondMeta:

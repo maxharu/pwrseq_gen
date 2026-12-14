@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from core.config_models import Parameter
+
+DimensionEdit = Callable[[list[Parameter], list[str]], None]
+_AXES = ("row", "col")
+
+
+class DimensionEditor(QGroupBox):
+    """Edit the project's zero, one, or two global dimensions."""
+
+    def __init__(self, on_edit: DimensionEdit, parent: QWidget | None = None):
+        super().__init__("Dimensions", parent)
+        self._on_edit = on_edit
+        self._parameters: list[Parameter] = []
+        self._name_edits: list[QLineEdit] = []
+        self._value_edits: list[QSpinBox] = []
+
+        layout = QVBoxLayout(self)
+        count_row = QHBoxLayout()
+        count_row.addWidget(QLabel("Dimension count"))
+        self.count_selector = QComboBox(self)
+        self.count_selector.setObjectName("dimensionCount")
+        for count in range(3):
+            self.count_selector.addItem(str(count), count)
+        count_row.addWidget(self.count_selector)
+        count_row.addStretch(1)
+        layout.addLayout(count_row)
+
+        self.rows_host = QWidget(self)
+        self.rows_layout = QVBoxLayout(self.rows_host)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.rows_host)
+        self.error_label = QLabel(self)
+        self.error_label.setObjectName("dimensionError")
+        self.error_label.setWordWrap(True)
+        layout.addWidget(self.error_label)
+        self.count_selector.currentIndexChanged.connect(self._change_count)
+        self._render_rows()
+
+    def set_from_config(self, parameters: Sequence[Parameter], dimensions: Sequence[str]) -> None:
+        values = {parameter.name: parameter.value for parameter in parameters}
+        self._parameters = [
+            Parameter(name=name, value=int(values.get(name, 2)))
+            for name in dimensions[:2]
+        ]
+        with QSignalBlocker(self.count_selector):
+            self.count_selector.setCurrentIndex(
+                max(0, self.count_selector.findData(len(self._parameters)))
+            )
+        self.error_label.clear()
+        self._render_rows()
+
+    def _render_rows(self) -> None:
+        while self.rows_layout.count():
+            item = self.rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._name_edits = []
+        self._value_edits = []
+
+        for index, parameter in enumerate(self._parameters):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(f"{_AXES[index].title()}"))
+            name_edit = QLineEdit(parameter.name, self.rows_host)
+            name_edit.setObjectName(f"dimensionName-{index}")
+            name_edit.setPlaceholderText("Name")
+            value_edit = QSpinBox(self.rows_host)
+            value_edit.setObjectName(f"dimensionMaximum-{index}")
+            value_edit.setRange(1, 2_147_483_647)
+            value_edit.setValue(parameter.value)
+            value_edit.setPrefix("Max ")
+            row.addWidget(name_edit, stretch=1)
+            row.addWidget(value_edit)
+            self.rows_layout.addLayout(row)
+            name_edit.editingFinished.connect(self._commit_rows)
+            value_edit.editingFinished.connect(self._commit_rows)
+            self._name_edits.append(name_edit)
+            self._value_edits.append(value_edit)
+
+    def _read_rows(self) -> list[Parameter] | None:
+        parameters: list[Parameter] = []
+        names: set[str] = set()
+        for index, existing in enumerate(self._parameters):
+            name = self._name_edits[index].text().strip() or existing.name
+            if name in names:
+                self.error_label.setText(f"Dimension name already exists: {name}")
+                return None
+            names.add(name)
+            parameters.append(Parameter(name=name, value=self._value_edits[index].value()))
+        return parameters
+
+    def _commit_rows(self) -> None:
+        parameters = self._read_rows()
+        if parameters is None:
+            return
+        self.error_label.clear()
+        if parameters != self._parameters:
+            self._emit(parameters)
+
+    def _change_count(self, index: int) -> None:
+        count = self.count_selector.itemData(index)
+        if count is None:
+            return
+        current = self._read_rows()
+        if current is None:
+            self._restore_count()
+            return
+        parameters = current[:count]
+        taken = {parameter.name for parameter in parameters}
+        next_index = 1
+        while len(parameters) < count:
+            name = f"P{next_index}"
+            next_index += 1
+            if name in taken:
+                continue
+            taken.add(name)
+            parameters.append(Parameter(name=name, value=2))
+        self.error_label.clear()
+        if parameters != self._parameters:
+            self._emit(parameters)
+
+    def _restore_count(self) -> None:
+        with QSignalBlocker(self.count_selector):
+            self.count_selector.setCurrentIndex(
+                max(0, self.count_selector.findData(len(self._parameters)))
+            )
+
+    def _emit(self, parameters: list[Parameter]) -> None:
+        self._parameters = parameters
+        self._on_edit(list(parameters), [parameter.name for parameter in parameters])

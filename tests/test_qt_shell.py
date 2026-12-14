@@ -1,0 +1,1630 @@
+import os
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+
+import json
+import subprocess
+import sys
+import time
+
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QTextCursor, QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QGroupBox,
+    QLabel,
+    QPushButton,
+    QSpinBox,
+    QSplitter,
+    QTabWidget,
+    QToolButton,
+    QWidget,
+)
+
+from core.config_edit import set_group_metadata
+from core.config_models import (
+    DEFAULT_PULSE,
+    Parameter,
+    PowerRail,
+    PowerSeqConfig,
+    VectorNode,
+    build_timing_scenario,
+)
+from core.constants import DEP_HIGH
+from core.take_rules import ABS_ROW
+from gui.qt.main_window import QtMainWindow
+from gui.settings import GuiSettings, RecentFiles
+
+
+@pytest.fixture(scope="session")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+@pytest.fixture
+def window(qapp, tmp_path):
+    recent = RecentFiles(base_dir=str(tmp_path / "settings"))
+    gui_settings = GuiSettings(base_dir=str(tmp_path / "settings"))
+    widget = QtMainWindow(recent=recent, gui_settings=gui_settings)
+    yield widget
+    widget._session.set_saved_point(widget.config)
+    widget.close()
+    widget.deleteLater()
+
+
+def _wait_for_preview(preview, check, timeout_ms=10000):
+    for _ in range(timeout_ms // 50):
+        QApplication.processEvents()
+        if check():
+            return
+        time.sleep(0.05)
+    QApplication.processEvents()
+    assert check()
+
+
+def test_shell_has_three_panes_and_theme_options(window):
+    splitter = window.findChild(QSplitter, "workspaceSplitter")
+    assert splitter is not None
+    assert splitter.count() == 3
+    assert splitter.isCollapsible(2)
+    assert [window.theme_selector.itemText(i) for i in range(3)] == [
+        "System",
+        "Light",
+        "Dark",
+    ]
+
+    window.theme_selector.setCurrentText("Dark")
+    assert window.theme_selector.currentText() == "Dark"
+    window.theme_selector.setCurrentText("System")
+
+
+def test_semantic_colors_follow_node_type_and_theme(window):
+    window._session.config = PowerSeqConfig(
+        rails=[
+            PowerRail("OUT", seq_type="output", depends_on_hi=["High"]),
+            PowerRail("IN", seq_type="input"),
+            PowerRail("WIRE", seq_type="internal", depends_on_hi=["IN"]),
+        ]
+    )
+    window._refresh_nodes(0)
+    window.theme_selector.setCurrentText("Light")
+
+    assert window.node_list.item(0).foreground().color().name() == "#1e3a8a"
+    assert window.node_list.item(1).foreground().color().name() == "#581c87"
+    assert window.node_list.item(2).foreground().color().name() == "#7c2d12"
+    tabs = window.condition_editor.findChild(QTabWidget, "conditionSegments")
+    assert tabs is not None
+    assert tabs.tabBar().tabTextColor(0).name() == "#1a7f37"
+    assert tabs.tabBar().tabTextColor(1).name() == "#cf222e"
+    assert tabs.tabBar().tabTextColor(2).name() == "#9a6700"
+
+    window.theme_selector.setCurrentText("Dark")
+    assert window.node_list.item(0).foreground().color().name() == "#dbeafe"
+    assert tabs.tabBar().tabTextColor(0).name() == "#3fb950"
+
+
+def test_preview_generates_code_and_persists_timing_globals(window, tmp_path):
+    rails = [
+        PowerRail("IN", seq_type="input"),
+        PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+    ]
+    source_path = tmp_path / "preview.json"
+    source_path.write_text(
+        json.dumps(PowerSeqConfig(rails=rails).to_dict()),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    _wait_for_preview(
+        window.preview,
+        lambda: window.preview.status_label.text() not in ("waiting...", "rendering..."),
+    )
+    assert "module" in window.preview.code_view.toPlainText()
+
+    window.preview.language_selector.setCurrentText("C")
+    _wait_for_preview(
+        window.preview,
+        lambda: window.preview.status_label.text() not in ("waiting...", "rendering..."),
+    )
+    assert window.preview.code_view.toPlainText()
+
+    window.preview.steps_spin.setValue(60)
+    window.preview.steps_spin.editingFinished.emit()
+    assert window.config.timing_scenario == {"steps": 60}
+    window.undo()
+    assert window.config.timing_scenario is None
+
+
+def test_preview_renders_schemdraw_and_shows_timing_controls(window, tmp_path):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    source_path = tmp_path / "schemdraw-preview.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+
+    window.preview.language_selector.setCurrentText("Schemdraw")
+    assert not window.preview.timing_options.isHidden()
+    _wait_for_preview(
+        window.preview,
+        lambda: not window.preview._source_image.isNull()
+        or window.preview.status_label.text() == "error",
+        timeout_ms=15000,
+    )
+    assert window.preview._source_image.isNull() is False
+
+
+def _send_wheel(widget, modifiers, dy):
+    event = QWheelEvent(
+        QPointF(10, 10),
+        widget.mapToGlobal(QPoint(10, 10)),
+        QPoint(0, 0),
+        QPoint(0, dy),
+        Qt.MouseButton.NoButton,
+        modifiers,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+def test_schemdraw_ctrl_wheel_zooms_and_plain_wheel_only_scrolls(window, tmp_path):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    source_path = tmp_path / "schemdraw-wheel.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.preview.language_selector.setCurrentText("Schemdraw")
+    _wait_for_preview(
+        window.preview,
+        lambda: not window.preview._source_image.isNull()
+        or window.preview.status_label.text() == "error",
+        timeout_ms=15000,
+    )
+    viewport = window.preview.image_scroll.viewport()
+    window.preview._zoom = 1.0
+    window.preview._refresh_image()
+
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, 120)
+    assert window.preview._zoom == pytest.approx(1.2)
+
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, -120)
+    assert window.preview._zoom == pytest.approx(1.0)
+
+    _send_wheel(viewport, Qt.KeyboardModifier.NoModifier, -120)
+    _send_wheel(viewport, Qt.KeyboardModifier.ShiftModifier, -120)
+    _send_wheel(viewport, Qt.KeyboardModifier.AltModifier, -120)
+    assert window.preview._zoom == pytest.approx(1.0)
+
+
+def test_qt_package_import_does_not_load_tk():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.path.join(root, "src")
+    env["QT_QPA_PLATFORM"] = "offscreen"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, tempfile\n"
+                "from PySide6.QtWidgets import QApplication\n"
+                "from gui import QtMainWindow, run_gui\n"
+                "from gui.qt import run_qt_gui\n"
+                "from gui.settings import GuiSettings, RecentFiles\n"
+                "assert run_gui is run_qt_gui\n"
+                "app = QApplication([])\n"
+                "settings_dir = tempfile.mkdtemp()\n"
+                "window = QtMainWindow(\n"
+                "    recent=RecentFiles(base_dir=settings_dir),\n"
+                "    gui_settings=GuiSettings(base_dir=settings_dir),\n"
+                ")\n"
+                "assert 'tkinter' not in sys.modules\n"
+                "assert 'customtkinter' not in sys.modules\n"
+                "window.close()\n"
+            ),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def test_qt_launch_blocks_expired_trial(qapp, monkeypatch):
+    import core.app_expiry
+
+    messages = []
+    monkeypatch.setattr(core.app_expiry, "is_expired", lambda: True)
+    monkeypatch.setattr(
+        "gui.qt.main_window.QMessageBox.critical",
+        lambda _parent, title, message: messages.append((title, message)),
+    )
+
+    from gui import run_gui
+
+    assert run_gui() == 1
+    assert messages and messages[0][0] == "Trial Expired"
+
+
+def test_node_search_batch_type_reorder_and_undo(window, tmp_path):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("A", seq_type="input"),
+            PowerRail("B", seq_type="output"),
+            PowerRail("C", seq_type="output"),
+        ]
+    )
+    source_path = tmp_path / "nodes.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+
+    window.node_search.setText("B")
+    assert window.node_list.item(0).isHidden()
+    assert not window.node_list.item(1).isHidden()
+    window.node_search.clear()
+
+    window.node_list.item(0).setSelected(True)
+    window.node_list.item(1).setSelected(True)
+    assert window.batch_apply_button.isEnabled()
+    window.batch_type.setCurrentIndex(window.batch_type.findData("internal"))
+    window._batch_set_type()
+    assert [rail.seq_type for rail in window.config.rails] == [
+        "internal",
+        "internal",
+        "output",
+    ]
+
+    window.undo()
+    assert [rail.seq_type for rail in window.config.rails] == [
+        "input",
+        "output",
+        "output",
+    ]
+    window._reorder_nodes([2, 0, 1])
+    assert [rail.name for rail in window.config.rails] == ["C", "A", "B"]
+
+
+def test_export_action_uses_validated_pipeline(window, tmp_path, monkeypatch):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    source_path = tmp_path / "export-source.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    target_path = tmp_path / "generated.v"
+    monkeypatch.setattr(
+        "gui.qt.main_window.QFileDialog.getSaveFileName",
+        lambda *_args, **_kwargs: (str(target_path), "Verilog (*.v)"),
+    )
+
+    window._export("verilog")
+
+    assert target_path.is_file()
+    assert "module" in target_path.read_text(encoding="utf-8")
+
+
+def test_excel_export_open_round_trip_and_recent_projects(window, tmp_path, monkeypatch):
+    window._session.config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    window._refresh_nodes()
+    workbook_path = tmp_path / "roundtrip.xlsx"
+    errors = []
+    monkeypatch.setattr(
+        "gui.qt.main_window.QFileDialog.getSaveFileName",
+        lambda *_args, **_kwargs: (str(workbook_path), "Excel workbook (*.xlsx)"),
+    )
+    monkeypatch.setattr(
+        "gui.qt.main_window.QMessageBox.critical",
+        lambda _parent, title, message: errors.append((title, message)),
+    )
+
+    window._export_excel()
+    assert not errors, errors
+    assert workbook_path.is_file()
+    window.open_project(str(workbook_path))
+
+    assert [rail.name for rail in window.config.rails] == ["IN", "OUT"]
+    window._populate_recent_menu()
+    assert window.recent_menu.actions()[0].text() == str(workbook_path)
+
+
+def test_invalid_workbook_open_shows_an_error(window, tmp_path, monkeypatch):
+    invalid_path = tmp_path / "invalid.xlsx"
+    invalid_path.write_text("not an Excel workbook", encoding="utf-8")
+    errors = []
+    monkeypatch.setattr(
+        "gui.qt.main_window.QFileDialog.getOpenFileName",
+        lambda *_args, **_kwargs: (str(invalid_path), ""),
+    )
+    monkeypatch.setattr(
+        "gui.qt.main_window.QMessageBox.critical",
+        lambda _parent, title, message: errors.append((title, message)),
+    )
+
+    window._open_dialog()
+
+    assert errors and errors[0][0] == "Open failed"
+    assert errors[0][1]
+
+
+def test_pulse_editor_updates_project_and_remaps_deleted_signal(window):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail(
+                "IN",
+                seq_type="output",
+                pulse_hi=DEFAULT_PULSE,
+                pulse_lo="clk",
+            ),
+        ],
+        pulses=[DEFAULT_PULSE, "clk"],
+    )
+    window._session.config = config
+    window._refresh_nodes()
+    window.pulse_editor.name_edit.setText("sync")
+    window.pulse_editor._add()
+    assert window.config.pulses == [DEFAULT_PULSE, "clk", "sync"]
+
+    window.pulse_editor.signal_list.setCurrentRow(1)
+    window.pulse_editor._delete()
+    assert window.config.pulses == [DEFAULT_PULSE, "sync"]
+    assert window.config.rails[0].pulse_lo == DEFAULT_PULSE
+    window.undo()
+    assert window.config.pulses == [DEFAULT_PULSE, "clk", "sync"]
+    assert window.config.rails[0].pulse_lo == "clk"
+
+
+def test_validation_dock_links_errors_to_nodes(window):
+    window._session.config = PowerSeqConfig(
+        rails=[
+            PowerRail(
+                "BAD",
+                seq_type="output",
+                depends_on_hi_groups=[["MISSING"]],
+            )
+        ]
+    )
+    window._refresh_nodes()
+
+    assert window.validation_list.count() > 0
+    assert not window.validation_button.isHidden()
+    first_error = window.validation_list.item(0)
+    assert first_error.data(Qt.ItemDataRole.UserRole) == 0
+    window.validation_dock.show()
+    window._jump_to_validation_error(first_error)
+    assert window.node_list.currentRow() == 0
+    assert window.node_tabs.currentIndex() == 1
+
+
+def test_node_crud_and_undo_redo(window):
+    window.add_node()
+    assert [rail.name for rail in window.config.rails] == ["SIG_1"]
+    assert window.is_dirty
+
+    window.name_edit.setText("READY")
+    window._apply_node_name()
+    assert window.config.rails[0].name == "READY"
+
+    window.type_selector.setCurrentIndex(window.type_selector.findData("input"))
+    assert window.config.rails[0].seq_type == "input"
+
+    window.undo()
+    assert window.config.rails[0].seq_type == "output"
+    window.redo()
+    assert window.config.rails[0].seq_type == "input"
+
+    window.delete_selected_node()
+    assert window.config.rails == []
+    window.undo()
+    assert [(rail.name, rail.seq_type) for rail in window.config.rails] == [
+        ("READY", "input")
+    ]
+
+
+def test_json_open_save_preserves_vector_config_and_sets_saved_point(window, tmp_path):
+    vector_rails = VectorNode(base="BUS", seq_type="output", width_expr="2").elaborate()
+    for rail in vector_rails:
+        rail.dim_params = ["ROWS"]
+    rails = [
+        PowerRail("ENABLE", seq_type="input"),
+        *vector_rails,
+    ]
+    source_config = PowerSeqConfig(
+        rails=rails,
+        parameters=[Parameter("ROWS", 2)],
+        dimensions=["ROWS"],
+    )
+    expected = source_config.to_dict()
+    source_path = tmp_path / "source.json"
+    source_path.write_text(json.dumps(expected), encoding="utf-8")
+
+    window.open_project(str(source_path))
+    assert window.config.to_dict() == expected
+    assert not window.is_dirty
+    assert window.node_list.count() == 2
+    window.node_list.setCurrentRow(1)
+    assert window.editor_group.isEnabled()
+    assert window.condition_editor.findChild(QComboBox, "sliceAxisSelector") is not None
+
+    window.add_node()
+    destination = tmp_path / "saved.json"
+    assert window.save_project(str(destination))
+    assert json.loads(destination.read_text(encoding="utf-8")) == window.config.to_dict()
+    assert not window.is_dirty
+    assert window.project_path == str(destination)
+
+
+def test_duplicate_rename_is_rejected_without_changing_config(window):
+    window.config.rails.extend(
+        [PowerRail("FIRST"), PowerRail("SECOND")]
+    )
+    window._refresh_nodes(1)
+    window.name_edit.setText("FIRST")
+    window._apply_node_name()
+
+    assert [rail.name for rail in window.config.rails] == ["FIRST", "SECOND"]
+    assert window.name_edit.text() == "SECOND"
+    assert "already exists" in window._status_label.text()
+
+
+def test_scalar_conditions_edit_groups_and_undo(window, tmp_path):
+    rails = [
+        PowerRail("ENABLE", seq_type="input"),
+        PowerRail("READY", seq_type="output"),
+        PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["ENABLE"]]),
+    ]
+    source_path = tmp_path / "conditions.json"
+    source_path.write_text(
+        json.dumps(PowerSeqConfig(rails=rails).to_dict()),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(2)
+    window.node_tabs.setCurrentIndex(1)
+
+    editor = window.condition_editor
+    assert list(editor.sections) == ["hi", "lo", "force"]
+    section = editor.sections["hi"]
+    picker = section.group_cards[0]["picker"]
+    assert picker.completer().filterMode() == Qt.MatchFlag.MatchContains
+    add_button = section.group_cards[0]["add_button"]
+    search_status = section.group_cards[0]["search_status"]
+    picker.setEditText("ead")
+    assert not add_button.isEnabled()
+    assert search_status.text() == ""
+    picker.setEditText("missing")
+    assert not add_button.isEnabled()
+    assert search_status.text() == "No matching signals"
+    picker.setEditText("READY")
+    assert add_button.isEnabled()
+    add_button.click()
+
+    section = editor.sections["hi"]
+    section.group_cards[0]["operation"].setCurrentIndex(
+        section.group_cards[0]["operation"].findData("xor")
+    )
+    section.group_cards[0]["invert"].setChecked(True)
+    section.findChild(QCheckBox, "conditionInvert-0-0").setChecked(True)
+    use_selector = section.findChild(QComboBox, "conditionUse-0-1")
+    assert use_selector is not None
+    use_selector.setCurrentIndex(use_selector.findData("lo"))
+
+    out = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert out.depends_on_hi_groups == [["ENABLE", "READY"]]
+    assert out.depends_on_hi_inv_groups == [[True, False]]
+    assert out.depends_on_hi_use_groups == [["self", "lo"]]
+    assert out.depends_on_hi_group_inv == [True]
+    assert out.depends_on_hi_intra_op == ["xor"]
+    assert window.is_dirty
+
+    output_path = tmp_path / "saved-conditions.json"
+    assert window.save_project(str(output_path))
+    serialized = json.loads(output_path.read_text(encoding="utf-8"))["rails"][2]
+    assert serialized["depends_on_hi_groups"] == [["ENABLE", "READY"]]
+    assert serialized["depends_on_hi_inv_groups"] == [[True, False]]
+    assert serialized["depends_on_hi_use_groups"] == [["self", "lo"]]
+    assert serialized["depends_on_hi_group_inv"] == [True]
+    assert serialized["depends_on_hi_intra_op"] == ["xor"]
+
+    window.undo()
+    assert window.is_dirty
+    restored = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert restored.depends_on_hi_use_groups == [["self", "self"]]
+    window.redo()
+    assert not window.is_dirty
+    restored = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert restored.depends_on_hi_use_groups == [["self", "lo"]]
+
+    section = window.condition_editor.sections["hi"]
+    section.add_group_button.click()
+    assert len(section.group_cards) == 2
+    picker = section.group_cards[1]["picker"]
+    picker.setEditText("High")
+    section.group_cards[1]["add_button"].click()
+    restored = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert restored.depends_on_hi_groups[1] == [DEP_HIGH]
+    assert section.findChild(QCheckBox, "conditionInvert-1-0") is None
+
+
+def test_condition_sections_follow_node_type(window):
+    window.config.rails = [
+        PowerRail("CELL", seq_type="output"),
+        PowerRail("WIRE", seq_type="internal"),
+        PowerRail("COMB", seq_type="output", cell_enable=False),
+        PowerRail("INPUT", seq_type="input"),
+    ]
+    window._refresh_nodes(0)
+
+    assert list(window.condition_editor.sections) == ["hi", "lo", "force"]
+    window.node_list.setCurrentRow(1)
+    assert list(window.condition_editor.sections) == ["hi"]
+    window.node_list.setCurrentRow(2)
+    assert list(window.condition_editor.sections) == ["hi"]
+    window.node_list.setCurrentRow(3)
+    # input 的條件在 Conditions 分頁改由 InputWaveEditor（Signal Timing）呈現。
+    assert window.condition_editor.isHidden()
+    assert not window.input_wave_editor.isHidden()
+    assert set(window.input_wave_editor.side_editors) == {"hi", "lo"}
+
+
+def test_input_timing_edits_wave_debounce_and_undo(window, tmp_path):
+    take = {"row": {"kind": "specific", "index": "gv_row-1"}}
+    rails = [
+        PowerRail(
+            "IN",
+            seq_type="input",
+            deb_enable=True,
+            deb_init=1,
+            deb_cycle_hi=4,
+            deb_cycle_lo=5,
+            deb_cycle_sync=3,
+            deb_pulse="Pulse_10us",
+            hi_mode="custom",
+            hi_wave="010",
+            lo_mode="depends",
+            lo_groups=[["OUT"]],
+            lo_inv_groups=[[False]],
+            lo_take_groups=[[take]],
+        ),
+        PowerRail("OUT", seq_type="output"),
+    ]
+    source_path = tmp_path / "input-timing.json"
+    source_path.write_text(
+        json.dumps(PowerSeqConfig(rails=rails, pulses=["Pulse_1us", "Pulse_10us"]).to_dict()),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(0)
+
+    timing = window.input_timing_editor
+    wave = window.input_wave_editor
+    assert set(wave.side_editors) == {"hi", "lo"}
+    assert timing.debounce_enabled.isChecked()
+    assert timing.debounce_init.currentText() == "1"
+    assert timing.debounce_cycle_hi.value() == 4
+    assert timing.debounce_pulse.currentText() == "Pulse_10us"
+
+    wave.side_editors["hi"].wave_edit.setText("1{3}0")
+    wave.side_editors["hi"].wave_edit.editingFinished.emit()
+    timing.debounce_cycle_hi.setValue(8)
+    lo_section = wave.side_editors["lo"].condition_section
+    invert = lo_section.findChild(QCheckBox, "conditionInvert-0-0")
+    assert invert is not None
+    invert.setChecked(True)
+
+    input_rail = window.config.rails[0]
+    assert input_rail.hi_wave == "1{3}0"
+    assert input_rail.deb_cycle_hi == 8
+    assert input_rail.lo_inv_groups == [[True]]
+    assert input_rail.lo_take_groups == [[take]]
+    assert window.is_dirty
+
+    saved_path = tmp_path / "saved-input-timing.json"
+    assert window.save_project(str(saved_path))
+    saved_rail = json.loads(saved_path.read_text(encoding="utf-8"))["rails"][0]
+    assert saved_rail["hi_wave"] == "1{3}0"
+    assert saved_rail["deb_cycle_hi"] == 8
+    assert saved_rail["lo_inv_groups"] == [[True]]
+    assert saved_rail["lo_take_groups"] == [[take]]
+
+    lo_mode = wave.side_editors["lo"].mode_selector
+    lo_mode.setCurrentIndex(lo_mode.findData("constant_1"))
+    assert input_rail.lo_mode == "constant_1"
+    assert input_rail.lo_groups == []
+    assert input_rail.lo_take_groups == []
+    window.undo()
+    restored = window.config.rails[0]
+    assert restored.lo_mode == "depends"
+    assert restored.lo_groups == [["OUT"]]
+    assert restored.lo_take_groups == [[take]]
+    window.redo()
+    assert window.config.rails[0].lo_mode == "constant_1"
+    assert window.config.rails[0].lo_groups == []
+
+
+def test_legacy_vector_conditions_edit_selected_bit(window, tmp_path):
+    rails = [
+        PowerRail("ENABLE", seq_type="input"),
+        *VectorNode(base="BUS", seq_type="output", width_expr="2").elaborate(),
+    ]
+    source_path = tmp_path / "legacy-vector.json"
+    source_path.write_text(
+        json.dumps(PowerSeqConfig(rails=rails).to_dict()),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(1)
+
+    bit_selector = window.condition_editor.findChild(QCheckBox, "conditionBitLink-1")
+    assert bit_selector is not None
+    bit_selector.setChecked(True)
+    section = window.condition_editor.sections["hi"]
+    picker = section.group_cards[0]["picker"]
+    picker.setEditText("ENABLE")
+    section.group_cards[0]["add_button"].click()
+
+    assert window.config.rails[1].depends_on_hi_groups == [["ENABLE"]]
+    assert window.config.rails[2].depends_on_hi_groups == [["ENABLE"]]
+    assert window.is_dirty
+    window.undo()
+    assert window.config.rails[1].depends_on_hi_groups == []
+    assert window.config.rails[2].depends_on_hi_groups == []
+    window.redo()
+    assert window.config.rails[1].depends_on_hi_groups == [["ENABLE"]]
+    assert window.config.rails[2].depends_on_hi_groups == [["ENABLE"]]
+
+
+def test_legacy_vector_linked_edit_reindexes_same_index_dependencies(window, tmp_path):
+    dependency_bits = VectorNode(
+        base="DEP",
+        seq_type="output",
+        width_expr="2",
+    ).elaborate()
+    output_bits = VectorNode(
+        base="OUT",
+        seq_type="output",
+        width_expr="2",
+    ).elaborate()
+    source_path = tmp_path / "linked-vector-conditions.json"
+    source_path.write_text(
+        json.dumps(PowerSeqConfig(rails=[*dependency_bits, *output_bits]).to_dict()),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(1)
+    window.condition_editor._legacy_vector_checks[1].setChecked(True)
+
+    section = window.condition_editor.sections["hi"]
+    picker = section.group_cards[0]["picker"]
+    picker.setEditText("DEP[1]")
+    section.group_cards[0]["add_button"].click()
+
+    assert window.config.rails[2].depends_on_hi_groups == [["DEP[0]"]]
+    assert window.config.rails[3].depends_on_hi_groups == [["DEP[1]"]]
+    window.undo()
+    assert window.config.rails[2].depends_on_hi_groups == []
+    assert window.config.rails[3].depends_on_hi_groups == []
+
+
+def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
+    enable = PowerRail("ENABLE", seq_type="input")
+    dependency_bits = VectorNode(
+        base="DEP",
+        seq_type="output",
+        width_expr="3",
+    ).elaborate()
+    output_bits = VectorNode(
+        base="OUT",
+        seq_type="output",
+        width_expr="3",
+    ).elaborate()
+    set_group_metadata(dependency_bits, "DEP", "ROWS", ["ROWS"])
+    set_group_metadata(output_bits, "OUT", "ROWS", ["ROWS"])
+    config = PowerSeqConfig(
+        rails=[enable, *dependency_bits, *output_bits],
+        parameters=[Parameter("ROWS", 3)],
+        dimensions=["ROWS"],
+    )
+    source_path = tmp_path / "dimensioned-output-slices.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(2)
+    window.node_tabs.setCurrentIndex(1)
+
+    assignment = window.condition_editor.findChild(QComboBox, "sliceAssignment-0")
+    assert assignment is not None
+    assignment.setCurrentIndex(assignment.findData(-1))
+    group_selector = window.condition_editor.findChild(QComboBox, "sliceGroupSelector")
+    assert group_selector is not None
+    group_selector.setCurrentIndex(group_selector.findData(1))
+
+    section = window.condition_editor.sections["hi"]
+    picker = section.group_cards[0]["picker"]
+    picker.setEditText("DEP[0]")
+    section.group_cards[0]["add_button"].click()
+    section = window.condition_editor.sections["hi"]
+    take_selector = section.findChild(QComboBox, "conditionTake-0-0")
+    assert take_selector is not None
+    take_selector.setCurrentIndex(take_selector.findData(ABS_ROW))
+    take_index = section.findChild(QSpinBox, "takeN-0-0")
+    assert take_index is not None
+    take_index.setValue(1)
+
+    output_head = window.config.rails[4]
+    assert output_head.cond.slices[0].rows == [0]
+    assert output_head.cond.slices[0].cond.depends_on_hi_groups == [["DEP[0]"]]
+    assert output_head.cond.slices[0].cond.depends_on_hi_take_groups == [
+        [{"row": {"kind": "specific", "index": "1"}}]
+    ]
+    saved_path = tmp_path / "saved-output-slices.json"
+    assert window.save_project(str(saved_path))
+    saved_slice = json.loads(saved_path.read_text(encoding="utf-8"))["rails"][2]["bits"][0]["slices"][0]
+    assert saved_slice["depends_on_hi_take_groups"] == [
+        [{"row": {"kind": "specific", "index": "1"}}]
+    ]
+
+    window.undo()
+    restored_head = window.config.rails[4]
+    assert restored_head.cond.slices[0].cond.depends_on_hi_take_groups == [
+        [{"row": {"kind": "specific", "index": "0"}}]
+    ]
+    window.redo()
+    assert window.config.rails[4].cond.slices[0].cond.depends_on_hi_take_groups == [
+        [{"row": {"kind": "specific", "index": "1"}}]
+    ]
+
+
+def test_two_dimensional_slice_axis_switch_resets_groups_and_undoes(window, tmp_path):
+    output_bits = VectorNode(
+        base="BUS",
+        seq_type="output",
+        width_expr="6",
+    ).elaborate()
+    set_group_metadata(output_bits, "BUS", "ROWS*COLS", ["ROWS", "COLS"])
+    config = PowerSeqConfig(
+        rails=output_bits,
+        parameters=[Parameter("ROWS", 2), Parameter("COLS", 3)],
+        dimensions=["ROWS", "COLS"],
+    )
+    source_path = tmp_path / "two-dimensional-slices.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.node_tabs.setCurrentIndex(1)
+
+    axis_selector = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    assert axis_selector is not None
+    axis_selector.setCurrentIndex(axis_selector.findData("col"))
+    assert window.condition_editor.findChild(QComboBox, "sliceAssignment-2") is not None
+
+    assignment = window.condition_editor.findChild(QComboBox, "sliceAssignment-2")
+    assert assignment is not None
+    assignment.setCurrentIndex(assignment.findData(-1))
+    assert window.config.rails[0].cond.slices[0].axis == "col"
+    assert window.config.rails[0].cond.slices[0].rows == [2]
+
+    axis_selector = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    assert axis_selector is not None
+    axis_selector.setCurrentIndex(axis_selector.findData("row"))
+    assert window.config.rails[0].cond.slices == []
+    window.undo()
+    assert window.config.rails[0].cond.slices[0].axis == "col"
+    assert window.config.rails[0].cond.slices[0].rows == [2]
+
+
+def test_input_vector_timing_edits_wave_per_bit_and_debounce_shared(window, tmp_path):
+    vector_rails = [
+        PowerRail(
+            "VIN[0]",
+            seq_type="input",
+            hi_mode="custom",
+            hi_wave="010",
+            deb_cycle_hi=4,
+        ),
+        PowerRail(
+            "VIN[1]",
+            seq_type="input",
+            hi_mode="custom",
+            hi_wave="101",
+            deb_cycle_hi=4,
+        ),
+    ]
+    set_group_metadata(vector_rails, "VIN", "2")
+    source_path = tmp_path / "input-vector-timing.json"
+    source_path.write_text(
+        json.dumps(PowerSeqConfig(rails=vector_rails).to_dict()),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+
+    wave = window.input_wave_editor
+    wave._bit_checks[1].setChecked(True)
+    assert wave.side_editors["hi"].wave_edit.text() == "101"
+    wave.side_editors["hi"].wave_edit.setText("1{4}0")
+    wave.side_editors["hi"].wave_edit.editingFinished.emit()
+    window.input_timing_editor.debounce_cycle_hi.setValue(6)
+
+    assert window.config.rails[0].hi_wave == "1{4}0"
+    assert window.config.rails[1].hi_wave == "1{4}0"
+    assert [rail.deb_cycle_hi for rail in window.config.rails] == [6, 6]
+    saved_path = tmp_path / "saved-input-vector-timing.json"
+    assert window.save_project(str(saved_path))
+    saved_group = json.loads(saved_path.read_text(encoding="utf-8"))["rails"][0]
+    assert saved_group["bits"][1]["hi_wave"] == "1{4}0"
+    assert saved_group["deb_cycle_hi"] == 6
+
+
+def _select_wave_slice_group(wave, label: str) -> None:
+    """在 InputWaveEditor 的 slice 群組選擇器中選 label（如 "A"/"else"）。"""
+    selector = wave._slice_group_selector
+    for index in range(selector.count()):
+        if selector.itemText(index) == label:
+            selector.setCurrentIndex(index)
+            return
+    raise AssertionError(f"slice group {label!r} not found")
+
+
+def test_two_dimensional_input_slice_col_group_and_lowering(window, tmp_path):
+    """2D input 改用 slice：col 軸把 col0 指成一組，組內 Hi 套用到該 col 的所有 row。"""
+    input_bits = VectorNode(
+        base="VIN",
+        seq_type="input",
+        width_expr="6",
+    ).elaborate()
+    for index, rail in enumerate(input_bits):
+        rail.hi_mode = "custom"
+        rail.hi_wave = f"bit{index}"
+    set_group_metadata(input_bits, "VIN", "ROWS*COLS", ["ROWS", "COLS"])
+    config = PowerSeqConfig(
+        rails=input_bits,
+        parameters=[Parameter("ROWS", 2), Parameter("COLS", 3)],
+        dimensions=["ROWS", "COLS"],
+    )
+    source_path = tmp_path / "input-2d-slice.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.node_tabs.setCurrentIndex(1)
+
+    wave = window.input_wave_editor
+    # 切到 col 軸，再把 col0 指派到新群組 A。
+    axis = wave._slice_axis_selector
+    axis.setCurrentIndex(axis.findData("col"))
+    assign0 = wave._slice_controls.findChild(QComboBox, "waveSliceAssignment-0")
+    assert assign0 is not None
+    assign0.setCurrentIndex(assign0.findData(-1))  # Add...
+    # 編輯群組 A 的 Hi（custom 波形）。
+    _select_wave_slice_group(wave, "A")
+    hi = wave.side_editors["hi"]
+    hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("custom"))
+    hi.wave_edit.setText("111")
+    hi.wave_edit.editingFinished.emit()
+
+    head = window.config.rails[0]
+    assert len(head.wave_slices) == 1
+    sg = head.wave_slices[0]
+    assert sg.axis == "col"
+    assert sg.rows == [0]
+    assert sg.wave.hi_wave == "111"
+    # else（扁平）仍是 head 原波形。
+    assert head.hi_wave == "bit0"
+
+    # 降解：col0 橫跨兩 row（bit0=r0c0、bit3=r1c0）都套群組；其餘落 else。
+    scenario = build_timing_scenario(window.config)
+    assert scenario.inputs["VIN[0]"].hi_wave == "111"
+    assert scenario.inputs["VIN[3]"].hi_wave == "111"
+    assert scenario.inputs["VIN[1]"].hi_wave == "bit0"
+
+    # 單次 undo 只回退最後一步（輸入 "111"），波形回到群組建立時的 "0"。
+    window.undo()
+    assert window.config.rails[0].wave_slices[0].wave.hi_wave == "0"
+
+
+def test_input_vector_timing_take_is_editable_and_serialized(window, tmp_path):
+    input_bits = [
+        PowerRail(
+            "VIN[0]",
+            seq_type="input",
+            hi_mode="depends",
+            hi_groups=[["VOUT[0]"]],
+        ),
+        PowerRail("VIN[1]", seq_type="input", hi_mode="depends"),
+    ]
+    output_bits = [
+        PowerRail("VOUT[0]", seq_type="output"),
+        PowerRail("VOUT[1]", seq_type="output"),
+    ]
+    set_group_metadata(input_bits, "VIN", "ROW", ["ROW"])
+    set_group_metadata(output_bits, "VOUT", "ROW", ["ROW"])
+    config = PowerSeqConfig(
+        rails=[*input_bits, *output_bits],
+        parameters=[Parameter("ROW", 2)],
+        dimensions=["ROW"],
+    )
+    source_path = tmp_path / "input-vector-take.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.node_tabs.setCurrentIndex(1)
+
+    section = window.input_wave_editor.side_editors["hi"].condition_section
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    assert selector is not None
+    selector.setCurrentIndex(selector.findData(ABS_ROW))
+    take_index = section.findChild(QSpinBox, "takeN-0-0")
+    assert take_index is not None
+    take_index.setValue(1)
+
+    input_rail = window.config.rails[0]
+    assert input_rail.hi_take_groups == [
+        [{"row": {"kind": "specific", "index": "1"}}]
+    ]
+    output_path = tmp_path / "saved-input-vector-take.json"
+    assert window.save_project(str(output_path))
+    saved_group = json.loads(output_path.read_text(encoding="utf-8"))["rails"][0]
+    assert saved_group["bits"][0]["hi_take_groups"] == [
+        [{"row": {"kind": "specific", "index": "1"}}]
+    ]
+
+
+def test_dimensions_resize_rename_and_collapse_vector_nodes(window):
+    rails = [
+        *VectorNode(base="BUS", seq_type="output", width_expr="2").elaborate(),
+        PowerRail("OUT", seq_type="output", depends_on_hi=["BUS[0]"]),
+    ]
+    window.config.rails = rails
+    window._refresh_nodes(0)
+    window.name_edit.setText("BUS_RENAMED")
+    window._apply_node_name()
+    assert [rail.name for rail in window.config.rails[:2]] == [
+        "BUS_RENAMED[0]",
+        "BUS_RENAMED[1]",
+    ]
+    assert window.config.rails[2].depends_on_hi == ["BUS_RENAMED[0]"]
+
+    window.dimension_editor.count_selector.setCurrentIndex(
+        window.dimension_editor.count_selector.findData(1)
+    )
+    dimension_selector = window.dimension_selectors[0]
+    dimension_selector.setCurrentIndex(dimension_selector.findData("P1"))
+    assert all(rail.dim_params == ["P1"] for rail in window.config.rails[:2])
+
+    maximum = window.dimension_editor._value_edits[0]
+    maximum.setValue(4)
+    maximum.editingFinished.emit()
+    assert [rail.name for rail in window.config.rails[:4]] == [
+        "BUS_RENAMED[0]",
+        "BUS_RENAMED[1]",
+        "BUS_RENAMED[2]",
+        "BUS_RENAMED[3]",
+    ]
+    assert len(window.config.rails) == 5
+    window.undo()
+    assert len(window.config.rails) == 3
+    window.redo()
+    assert len(window.config.rails) == 5
+
+    window.dimension_count_selector.setCurrentIndex(
+        window.dimension_count_selector.findData(0)
+    )
+    assert [rail.name for rail in window.config.rails[:1]] == ["BUS_RENAMED"]
+    assert window.config.rails[0].group_base is None
+
+
+def test_node_editor_merges_timing_into_properties(window):
+    window.config.rails = [PowerRail("OUT", seq_type="output")]
+    window._refresh_nodes(0)
+    tabs = window.node_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Properties", "Conditions"]
+    # 外層 Timing 不再是有框有標題的 GroupBox，避免與內部的 Power Cell／Debounce 框雙層巢狀。
+    assert not isinstance(window.timing_group, QGroupBox)
+
+
+def test_timing_boxes_share_node_properties_edges(window, tmp_path):
+    # Debounce／Power Cell 框的左右邊界須與 Node Properties 相同，不可再內縮（否則寬度較窄、邊界對不齊）。
+    rails = [PowerRail("IN", seq_type="input"), PowerRail("OUT", seq_type="output", cell_enable=True)]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "timing-edges.json")
+    page = window.editor_group.parentWidget()
+
+    def settle():
+        # 版面需多輪事件迴圈才穩定（單次 processEvents 會量到舊寬度）。
+        for _ in range(5):
+            QApplication.processEvents()
+            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    def horizontal_span(widget):
+        left = widget.mapTo(page, QPoint(0, 0)).x()
+        return left, left + widget.width()
+
+    window.node_list.setCurrentRow(0)
+    settle()
+    debounce = window.input_timing_editor.findChild(QGroupBox, "inputDebounce")
+    assert horizontal_span(debounce) == horizontal_span(window.editor_group)
+
+    window.node_list.setCurrentRow(1)
+    settle()
+    cell = window.input_timing_editor.findChild(QGroupBox, "outputCell")
+    assert horizontal_span(cell) == horizontal_span(window.editor_group)
+
+
+def test_output_timing_edits_cell_and_pulses_and_undo(window, tmp_path):
+    rails = [PowerRail("OUT", seq_type="output", cell_enable=True, pulse_hi="Pulse_1us")]
+    source_path = tmp_path / "output-timing.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(rails=rails, pulses=["Pulse_1us", "Pulse_10us"]).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(0)
+
+    assert not window.timing_group.isHidden()
+    editor = window.input_timing_editor
+    assert editor.cell_enabled.isChecked()
+    assert not editor.cell_parameters.isHidden()
+
+    editor.pulse_hi.setCurrentText("Pulse_10us")
+    assert window.config.rails[0].pulse_hi == "Pulse_10us"
+    window.undo()
+    assert window.config.rails[0].pulse_hi == "Pulse_1us"
+
+    editor.cell_enabled.setChecked(False)
+    assert window.config.rails[0].cell_enable is False
+    assert editor.cell_parameters.isHidden()
+
+
+def test_output_vector_timing_cell_and_pulse_shared(window, tmp_path):
+    vector_rails = VectorNode(base="VOUT", seq_type="output", width_expr="2").elaborate()
+    for rail in vector_rails:
+        rail.pulse_hi = "Pulse_1us"
+    set_group_metadata(vector_rails, "VOUT", "2")
+    source_path = tmp_path / "output-vector-timing.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(
+                rails=vector_rails, pulses=["Pulse_1us", "Pulse_10us"]
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(0)
+
+    editor = window.input_timing_editor
+    editor.pulse_hi.setCurrentText("Pulse_10us")
+    assert [rail.pulse_hi for rail in window.config.rails] == ["Pulse_10us", "Pulse_10us"]
+
+    editor.cell_enabled.setChecked(False)
+    assert [rail.cell_enable for rail in window.config.rails] == [False, False]
+
+
+def test_internal_node_hides_timing_block(window):
+    window.config.rails = [PowerRail("SIG", seq_type="internal")]
+    window._refresh_nodes(0)
+    assert window.timing_group.isHidden()
+
+
+def test_switch_input_output_input_rebuilds_timing(window):
+    # input→output→input：舊的 Signal Timing wave_tabs 被 deleteLater 回收後，
+    # 再選 input 不可打到已刪物件（RuntimeError），否則 _show_node_editor 會中斷、
+    # 導致 input 的 Properties 殘留上一個 output 的 Power Cell 框。
+    window.config.rails = [
+        PowerRail("IN", seq_type="input"),
+        PowerRail("OUT", seq_type="output"),
+    ]
+    window._refresh_nodes(0)
+    window.node_list.setCurrentRow(1)
+    # 強制處理 deleteLater（真實事件迴圈會做），讓上一輪的 wave_tabs C++ 物件真的被刪，
+    # 重現使用者遇到的 "already deleted" 狀況。
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    window.node_list.setCurrentRow(0)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    timing = window.input_timing_editor
+    group_names = [
+        timing.content_layout.itemAt(i).widget().objectName()
+        for i in range(timing.content_layout.count())
+        if isinstance(timing.content_layout.itemAt(i).widget(), QGroupBox)
+    ]
+    assert group_names == ["inputDebounce"]
+    assert set(window.input_wave_editor.side_editors) == {"hi", "lo"}
+
+
+def _open_output_with_dep_groups(window, tmp_path, name="condition-rows.json"):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input"),
+        PowerRail("C", seq_type="input"),
+        PowerRail(
+            "OUT",
+            seq_type="output",
+            depends_on_hi_groups=[["A", "B", "C"], ["A"]],
+            depends_on_hi_inv_groups=[[False, False, False], [False]],
+            depends_on_hi_use_groups=[["self", "self", "self"], ["self"]],
+        ),
+    ]
+    path = tmp_path / name
+    path.write_text(json.dumps(PowerSeqConfig(rails=rails).to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(3)
+    window.node_tabs.setCurrentIndex(1)
+    return window.condition_editor.sections["hi"]
+
+
+def _row_label(section, group_index, text):
+    row = section.findChild(QWidget, f"conditionRow-{group_index}-0")
+    return next(label for label in row.findChildren(QLabel) if label.text() == text)
+
+
+def test_condition_rows_and_groups_have_no_up_down_buttons(window, tmp_path):
+    section = _open_output_with_dep_groups(window, tmp_path)
+    texts = [button.text() for button in section.findChildren(QPushButton)]
+    assert "Up" not in texts
+    assert "Down" not in texts
+    assert "Delete Group" in texts
+
+
+def test_saved_take_is_marked_by_tooltip_instead_of_more_button(window, tmp_path):
+    take = {"row": {"kind": "specific", "index": "1"}}
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail(
+            "OUT",
+            seq_type="output",
+            depends_on_hi_groups=[["A"]],
+            depends_on_hi_inv_groups=[[False]],
+            depends_on_hi_use_groups=[["self"]],
+            depends_on_hi_take_groups=[[take]],
+        ),
+    ]
+    path = tmp_path / "saved-take.json"
+    path.write_text(json.dumps(PowerSeqConfig(rails=rails).to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    section = window.condition_editor.sections["hi"]
+
+    assert [b for b in section.findChildren(QToolButton) if b.text() == "More"] == []
+    assert section.model.take[0][0] is not None
+    assert "Take" in _row_label(section, 0, "A").toolTip()
+
+
+def test_one_dimensional_slice_axis_row_is_hidden_for_output_and_input(window, tmp_path):
+    output_bits = VectorNode(base="FOO", seq_type="output", width_expr="2").elaborate()
+    input_bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+    for rail in [*output_bits, *input_bits]:
+        rail.dim_params = ["NUM"]
+    config = PowerSeqConfig(
+        rails=[*input_bits, *output_bits],
+        parameters=[Parameter("NUM", 2)],
+        dimensions=["NUM"],
+    )
+    path = tmp_path / "one-dim-slices.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+
+    window.node_list.setCurrentRow(window.node_list.count() - 1)
+    window.node_tabs.setCurrentIndex(1)
+    axis = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    assert not axis.isVisibleTo(window.condition_editor)
+
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    wave = window.input_wave_editor
+    assert not wave._slice_axis_selector.isVisibleTo(wave)
+
+
+def test_two_dimensional_slice_axis_row_stays_visible(window, tmp_path):
+    bits = VectorNode(base="FOO", seq_type="output", width_expr="4").elaborate()
+    for rail in bits:
+        rail.dim_params = ["ROWS", "COLS"]
+    config = PowerSeqConfig(
+        rails=bits,
+        parameters=[Parameter("ROWS", 2), Parameter("COLS", 2)],
+        dimensions=["ROWS", "COLS"],
+    )
+    path = tmp_path / "two-dim-slices.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    axis = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    assert axis.isVisibleTo(window.condition_editor)
+
+
+def test_input_condition_area_stretches_like_output(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input", depends_on_hi_groups=[["A"]], depends_on_hi_inv_groups=[[False]], depends_on_hi_use_groups=[["self"]]),
+    ]
+    path = tmp_path / "input-stretch.json"
+    path.write_text(json.dumps(PowerSeqConfig(rails=rails).to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+
+    wave = window.input_wave_editor
+    layout = wave.content_layout
+    assert layout.itemAt(layout.count() - 1).spacerItem() is None
+    assert layout.stretch(layout.indexOf(wave._wave_group)) == 1
+    hi_side = wave.side_editors["hi"]
+    side_layout = hi_side.layout()
+    assert side_layout.stretch(side_layout.indexOf(hi_side.condition_section)) == 1
+
+
+def test_drag_dependency_row_reorders_with_single_undo(window, tmp_path):
+    section = _open_output_with_dep_groups(window, tmp_path)
+    window.show()
+    QApplication.processEvents()
+    row_a = section.findChild(QWidget, "conditionRow-0-0")
+    row_c = section.findChild(QWidget, "conditionRow-0-2")
+
+    QTest.mousePress(_row_label(section, 0, "A"), Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    QTest.mouseMove(row_c, QPoint(4, row_c.height() - 2))
+    QTest.mouseRelease(row_c, Qt.MouseButton.LeftButton, pos=QPoint(4, row_c.height() - 2))
+
+    assert section.model.groups[0] == ["B", "C", "A"]
+    assert row_a is not None
+    window.undo()
+    restored = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert restored.depends_on_hi_groups[0] == ["A", "B", "C"]
+
+
+def test_drag_group_card_reorders_with_single_undo(window, tmp_path):
+    section = _open_output_with_dep_groups(window, tmp_path)
+    window.show()
+    QApplication.processEvents()
+    first_card = section.group_cards[0]["card"]
+    second_card = section.group_cards[1]["card"]
+
+    QTest.mousePress(first_card, Qt.MouseButton.LeftButton, pos=QPoint(30, 5))
+    QTest.mouseMove(second_card, QPoint(30, second_card.height() - 3))
+    QTest.mouseRelease(second_card, Qt.MouseButton.LeftButton, pos=QPoint(30, second_card.height() - 3))
+
+    assert section.model.groups == [["A"], ["A", "B", "C"]]
+    window.undo()
+    restored = next(rail for rail in window.config.rails if rail.name == "OUT")
+    assert restored.depends_on_hi_groups == [["A", "B", "C"], ["A"]]
+
+
+def _open_input_signal_timing(window, tmp_path, config, name):
+    path = tmp_path / name
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.resize(1100, 820)
+    window.show()
+    QApplication.processEvents()
+
+
+def test_input_signal_timing_compacts_unless_signal_cond_per_tab(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail(
+            "B",
+            seq_type="input",
+            hi_mode="constant_0",
+            lo_mode="depends",
+            depends_on_lo_groups=[["A"]],
+            depends_on_lo_inv_groups=[[False]],
+            depends_on_lo_use_groups=[["self"]],
+        ),
+    ]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "input-compact.json")
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    box = wave._wave_group
+    wave.wave_tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    hi_compact = box.height()
+    wave.wave_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+    lo_filled = box.height()
+    assert lo_filled > hi_compact * 2
+
+    wave.wave_tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    assert box.height() < lo_filled // 2
+
+
+def test_input_signal_timing_follows_mode_change(window, tmp_path):
+    rails = [PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input", hi_mode="constant_0")]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "input-mode.json")
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    box = wave._wave_group
+    hi = wave.side_editors["hi"]
+    compact = box.height()
+    hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("depends"))
+    QApplication.processEvents()
+    assert box.height() > compact * 2
+
+    hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("constant_1"))
+    QApplication.processEvents()
+    assert box.height() < compact * 2
+
+
+def test_compact_scalar_signal_timing_sits_at_top(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input", hi_mode="constant_0", lo_mode="constant_0"),
+    ]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "input-top.json")
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
+    assert top <= wave.content_layout.contentsMargins().top()
+
+
+def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
+    bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+    for rail in bits:
+        rail.dim_params = ["NUM"]
+    bits[0].hi_mode = "constant_0"
+    bits[0].lo_mode = "constant_0"
+    config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+    _open_input_signal_timing(window, tmp_path, config, "input-slice-top.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
+    assert top <= wave.content_layout.contentsMargins().top()
+
+
+def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp_path):
+    bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+    for rail in bits:
+        rail.dim_params = ["NUM"]
+    bits[0].hi_mode = "constant_0"
+    bits[0].lo_mode = "depends"
+    config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+    _open_input_signal_timing(window, tmp_path, config, "input-slice-compact.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    box = wave._wave_group
+    wave.wave_tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    hi_compact = box.height()
+    wave.wave_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+    assert box.height() > hi_compact * 2
+
+
+@pytest.mark.parametrize("kind", ["scalar", "legacy", "dimensioned"])
+def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, kind):
+    # input 的 Conditions 比照 output：無 Signal Timing 外框、無說明文字，Hi/Lo 分頁標籤為 Hi Cond／Lo Cond，
+    # 分頁內保留 Mode 列。三條路徑（純量、legacy 向量、dimensioned slice）一致。
+    if kind == "scalar":
+        config = PowerSeqConfig(rails=[PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input")])
+        node_row = 1
+    elif kind == "legacy":
+        rails = [PowerRail("VIN[0]", seq_type="input"), PowerRail("VIN[1]", seq_type="input")]
+        set_group_metadata(rails, "VIN", "2")
+        config = PowerSeqConfig(rails=rails)
+        node_row = 0
+    else:
+        bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+        for rail in bits:
+            rail.dim_params = ["NUM"]
+        config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+        node_row = 0
+    _open_input_signal_timing(window, tmp_path, config, f"input-frameless-{kind}.json")
+    window.node_list.setCurrentRow(node_row)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    assert not isinstance(wave._wave_group, QGroupBox)
+    assert not any("Timing simulation only" in label.text() for label in wave.content.findChildren(QLabel))
+    assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi Cond", "Lo Cond"]
+    assert wave.wave_tabs.widget(0).mode_selector.objectName() == "inputHiMode"
+
+
+def _settle_layout():
+    # 版面需多輪事件迴圈才穩定（單次 processEvents 會量到舊位置）。
+    for _ in range(5):
+        QApplication.processEvents()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def _visible_in(root, cls, name=None):
+    return next(
+        w for w in root.findChildren(cls, name) if w.isVisible()
+    )
+
+
+@pytest.mark.parametrize("kind", ["scalar", "dimensioned"])
+def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
+    # input 的 Hi／Lo 分頁、條件群組卡片與 output 同一版面：分頁左緣、卡片左緣一致；
+    # Mode 列與 wave 輸入框對齊卡片左緣，且與分頁頂端留 8px。
+    if kind == "scalar":
+        rails = [
+            PowerRail("A", seq_type="input"),
+            PowerRail(
+                "IN",
+                seq_type="input",
+                hi_mode="depends",
+                depends_on_hi_groups=[["A"]],
+                depends_on_hi_inv_groups=[[False]],
+                depends_on_hi_use_groups=[["self"]],
+            ),
+            PowerRail(
+                "OUT",
+                seq_type="output",
+                depends_on_hi_groups=[["A"]],
+                depends_on_hi_inv_groups=[[False]],
+                depends_on_hi_use_groups=[["self"]],
+            ),
+        ]
+        config = PowerSeqConfig(rails=rails)
+    else:
+        vin = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+        vout = VectorNode(base="VOUT", seq_type="output", width_expr="2").elaborate()
+        for rail in vin + vout:
+            rail.dim_params = ["NUM"]
+        for rail in vin:
+            rail.hi_mode = "depends"
+            rail.depends_on_hi_groups = [["A"]]
+            rail.depends_on_hi_inv_groups = [[False]]
+            rail.depends_on_hi_use_groups = [["self"]]
+        for rail in vout:
+            rail.depends_on_hi_groups = [["A"]]
+            rail.depends_on_hi_inv_groups = [[False]]
+            rail.depends_on_hi_use_groups = [["self"]]
+        rails = [PowerRail("A", seq_type="input")] + vin + vout
+        config = PowerSeqConfig(rails=rails, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+    _open_input_signal_timing(window, tmp_path, config, f"input-align-{kind}.json")
+    page = window.node_tabs.widget(1)
+    window.node_tabs.setCurrentIndex(1)
+
+    def pos(widget, ref):
+        return widget.mapTo(ref, widget.rect().topLeft())
+
+    window.node_list.setCurrentRow(2)  # output
+    _settle_layout()
+    out_tabs = next(
+        t for t in window.condition_editor.findChildren(QTabWidget)
+        if t.isVisible() and t.objectName() in ("conditionSegments", "sliceConditionSegments")
+    )
+    out_card = _visible_in(out_tabs.currentWidget(), QGroupBox, "conditionGroup-0")
+    # 切換節點會重建 output 的分頁，先記下座標數字再切到 input。
+    out_tabs_x = pos(out_tabs, page).x()
+    out_card_x = pos(out_card, page).x()
+
+    window.node_list.setCurrentRow(1)  # input
+    _settle_layout()
+    wave = window.input_wave_editor
+    wave.wave_tabs.setCurrentIndex(0)
+    _settle_layout()
+    in_side = wave.wave_tabs.currentWidget()
+    in_card = _visible_in(in_side, QGroupBox, "conditionGroup-0")
+
+    assert pos(wave.wave_tabs, page).x() == out_tabs_x
+    assert pos(in_card, page).x() == out_card_x
+    mode_label = next(label for label in in_side.findChildren(QLabel) if label.text() == "Mode")
+    assert pos(mode_label, page).x() == out_card_x
+    assert pos(mode_label, in_side).y() == 8
+
+    # wave 輸入框只在 custom 模式顯示，切換後檢查它與卡片左緣對齊。
+    in_side.mode_selector.setCurrentIndex(in_side.mode_selector.findData("custom"))
+    _settle_layout()
+    assert in_side.wave_edit.isVisible()
+    assert pos(in_side.wave_edit, page).x() == out_card_x
+
+
+def _slice_edge_positions(root, page):
+    # 控制區頂端（Slice axis／Edit group 中最上方的可見列）與分頁頂端，皆為 page 座標。
+    tabs = next(t for t in root.findChildren(QTabWidget) if t.isVisible())
+    tabs_y = tabs.mapTo(page, tabs.rect().topLeft()).y()
+    labels = [
+        label for label in root.findChildren(QLabel)
+        if label.isVisible() and label.text() in ("Slice axis", "Edit group")
+    ]
+    control_y = min(
+        (label.mapTo(page, label.rect().topLeft()).y() for label in labels),
+        default=tabs_y,
+    )
+    return control_y, tabs_y
+
+
+@pytest.mark.parametrize("kind", ["0D", "1D", "2D"])
+def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind):
+    # 0D／1D／2D 的 output 與 input 條件頁，控制區頂端與分頁頂端須同高（以 input 為準）。
+    rails_a = PowerRail("A", seq_type="input")
+    if kind == "0D":
+        in_rail = PowerRail("IN", seq_type="input", hi_mode="depends",
+                            depends_on_hi_groups=[["A"]], depends_on_hi_inv_groups=[[False]],
+                            depends_on_hi_use_groups=[["self"]])
+        out_rail = PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["A"]],
+                             depends_on_hi_inv_groups=[[False]], depends_on_hi_use_groups=[["self"]])
+        config = PowerSeqConfig(rails=[rails_a, in_rail, out_rail])
+    else:
+        width = "2" if kind == "1D" else "4"
+        dims = ["NUM"] if kind == "1D" else ["ROWS", "COLS"]
+        params = [Parameter("NUM", 2)] if kind == "1D" else [Parameter("ROWS", 2), Parameter("COLS", 2)]
+        vin = VectorNode(base="VIN", seq_type="input", width_expr=width).elaborate()
+        vout = VectorNode(base="VOUT", seq_type="output", width_expr=width).elaborate()
+        for rail in vin + vout:
+            rail.dim_params = list(dims)
+        for rail in vin:
+            rail.hi_mode = "depends"
+            rail.depends_on_hi_groups = [["A"]]
+            rail.depends_on_hi_inv_groups = [[False]]
+            rail.depends_on_hi_use_groups = [["self"]]
+        for rail in vout:
+            rail.depends_on_hi_groups = [["A"]]
+            rail.depends_on_hi_inv_groups = [[False]]
+            rail.depends_on_hi_use_groups = [["self"]]
+        config = PowerSeqConfig(rails=[rails_a] + vin + vout, parameters=params, dimensions=dims)
+    _open_input_signal_timing(window, tmp_path, config, f"vertical-edge-{kind}.json")
+    window.node_tabs.setCurrentIndex(1)
+    page = window.node_tabs.widget(1)
+
+    window.node_list.setCurrentRow(2)  # output
+    _settle_layout()
+    out_edges = _slice_edge_positions(window.condition_editor, page)
+
+    window.node_list.setCurrentRow(1)  # input（以 input 為準）
+    _settle_layout()
+    in_edges = _slice_edge_positions(window.input_wave_editor, page)
+
+    assert out_edges == in_edges
+
+
+def test_code_view_keeps_top_line_and_selection_when_lines_shift(window):
+    # 條件編輯會重新渲染 Verilog：捲動位置、游標與選取範圍須依「行內容」保留，
+    # 上方插入幾行時仍停在同一段程式碼，不可跳回頂端。
+    window.resize(1100, 500)
+    window.show()
+    QApplication.processEvents()
+    preview = window.preview
+    preview.language_selector.setCurrentText("Verilog")
+    view = preview.code_view
+    old_lines = [f"line{i}" for i in range(100)]
+    preview._render_succeeded(preview._generation, "Verilog", "\n".join(old_lines), "live")
+    QApplication.processEvents()
+
+    view.verticalScrollBar().setValue(50)
+    QApplication.processEvents()
+    assert view.firstVisibleBlock().blockNumber() == 50
+    cursor = view.textCursor()
+    cursor.setPosition(view.document().findBlockByNumber(52).position())
+    cursor.movePosition(QTextCursor.MoveOperation.EndOfLine, QTextCursor.MoveMode.KeepAnchor)
+    view.setTextCursor(cursor)
+    assert view.textCursor().selectedText() == "line52"
+
+    shifted = [f"new{j}" for j in range(5)] + old_lines
+    preview._render_succeeded(preview._generation, "Verilog", "\n".join(shifted), "live")
+    QApplication.processEvents()
+    assert view.firstVisibleBlock().blockNumber() == 55
+    assert view.textCursor().selectedText() == "line52"

@@ -2,7 +2,7 @@
 
 電源時序（Power Sequence）設計工具。以圖形化介面編輯時序節點與條件，並從同一份設定一鍵產生 Verilog／C 程式碼、Draw.io 電路圖、Schemdraw 時序圖，以及 Excel 匯入／匯出範本。
 
-> 平台：Windows（桌面 GUI，使用 CustomTkinter）。
+> 平台：Windows（PySide6 桌面 GUI）。
 
 ## 功能
 
@@ -48,6 +48,17 @@
   `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），其餘後端遇 slice 報 `NotImplementedError`；不可達索引
   （row 比 `NUM_ROW`、col 比 `NUM_COL`）出警告不阻擋匯出，col 軸用在非 2D 訊號則由 `validate()` 擋下。
   col／兩者軸尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
+- **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing（Conditions 分頁）也可用同一套 slice 版面
+  （軸選擇＋群組＋索引指派），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
+  `PowerRail.wave_slices`（`InputWaveSlice{rows, axis, wave: InputWaveSpec}`，**非空才序列化**、只有 col 才輸出
+  `axis` 鍵 → 舊檔／無切片 byte 不變）。因 input Signal Timing 僅供時序模擬、不進 Verilog，slice **不影響 golden**：
+  `build_timing_scenario` 依每個 bit 的 row/col 座標命中組、否則落 else；無切片則維持逐 bit（相容）。**legacy（無維度）
+  向量**仍用逐 bit 編輯器（比照 output 兩路並存）；Excel 不支援 input slice（只存 JSON/GUI）。
+- **條件列拖曳排序**：Conditions 分頁的訊號列與群組卡片可直接拖曳重排（手感同 Node 清單，放開即生效、一步 undo；從標籤或空白處拖曳，下拉／勾選等控制項照常運作），已取代 Up/Down 按鈕。已保存的 Take 設定改以訊號名稱的 tooltip 標示（取代 More）；1D 維度的 slice 軸列隱藏。
+- **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
+- **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
+  頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量、legacy 向量、dimensioned slice 一致）。
+  分頁與條件卡片左緣和 output 對齊；分頁內 Mode 列與 wave 輸入框對齊卡片左緣、上方留 8px。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
   - C（`c_generator.py`）
@@ -56,7 +67,7 @@
   - 時序邏輯模擬引擎（供 Schemdraw 匯出使用，`timing_*.py`）
   - Schemdraw 時序圖（SVG／PNG／PDF，`schemdraw_export.py`）
 - **Excel I/O**：`.xlsx`／`.xlsm` 開啟與儲存、Nodes／Conditions／Lists 工作表、xlsm 內建 VBA Sync 按鈕（`excel_import.py`、`excel_export.py`）。
-- **即時預覽**：右側面板即時顯示 Verilog／C／Schemdraw，支援字級記憶、Undo／Redo、節點多選與拖拉重排。
+- **即時預覽**：右側面板即時顯示 Verilog／C／Schemdraw，支援字級記憶、Undo／Redo、節點多選與拖拉重排。Schemdraw 預覽可按住 Ctrl 滾輪縮放（與 Verilog／C 的 Ctrl 縮放一致），Alt 仍為水平捲動。
 
 ## 安裝與執行
 
@@ -64,9 +75,11 @@
 
 直接執行 `run.bat`，它會檢查 Python、必要時自動安裝相依套件，並啟動程式。
 
+主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取／批次操作與重排、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take、Undo/Redo、驗證導覽、最近專案、預覽與主題設定。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
+
 ### 手動
 
-需要 Python 3.8 以上。
+需要 Python 3.10 以上。
 
 ```bash
 pip install -r requirements.txt
@@ -122,7 +135,7 @@ Verilog／C／Draw.io／Schemdraw 的匯出一律經 `pipeline.export`：先 `va
 
 ```
 src/
-  main.py                  進入點（設定 DPI 後啟動 GUI）
+  main.py                  正式 PySide6 GUI 進入點
   core/                    資料模型與共用基礎
     config_models.py         PowerSeqConfig / PowerRail / ConditionConfig / VectorNode / Parameter、pulse 名稱解析
     param_expr.py            width 公式求值（eval_width，ast 白名單；整數或引用 parameter）
@@ -149,12 +162,10 @@ src/
     vba/                     VBA 嵌入（COM 需 Excel／zip 注入不需）
   pipeline/                匯出應用服務層：validate → 產生 → 寫檔
     export.py                export() / ExportResult（verilog / c / drawio / schemdraw）
-  gui/                     CustomTkinter GUI
-    app.py / app_preview.py / app_project*.py  主視窗與預覽、專案流程
-    panels.py / panels_preview.py              面板與預覽面板
-    widgets.py                                 相容匯出入口
-    widgets_*.py                               條件、編輯器、共用元件與切片 UI
-    dialogs.py / settings.py / theme.py        對話框、設定與主題
+  gui/                     PySide6 GUI
+    qt/                      主視窗、節點／條件／時序／脈衝編輯與預覽
+    settings.py              最近專案與 GUI 設定
+    app_project_io.py        JSON／Excel 專案寫入
   tools/                   json2drawio.py / build.py / build_onedir.py
   reference/               PSEQCELL 版面等匯出資產
 ci.bat                   本地 CI（ruff + pytest；GitHub workflow 也呼叫這支）

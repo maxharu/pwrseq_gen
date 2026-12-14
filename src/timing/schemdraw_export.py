@@ -185,6 +185,21 @@ def render_schemdraw_png_bytes(doc: dict, *, dpi: float = 96) -> bytes:
         return drawing.get_imagedata("png")
 
 
+def render_schemdraw_svg_bytes(doc: dict) -> bytes:
+    """Render Schemdraw timing diagram to SVG bytes without a GUI backend."""
+    try:
+        from schemdraw import Drawing
+    except ImportError as e:
+        raise ImportError(
+            "Schemdraw is not installed. Run: pip install schemdraw"
+        ) from e
+
+    with Drawing(show=False, canvas="svg") as drawing:
+        _TimingDiagramDualLabels.from_json(json.dumps(doc))
+        drawing.draw(show=False)
+        return drawing.get_imagedata("svg")
+
+
 def render_schemdraw(doc: dict, output_path: str) -> None:
     """Write SVG, PNG, or PDF from a Schemdraw-ready WaveJSON *doc*."""
     try:

@@ -169,7 +169,9 @@ def check_slice_reachability(config: PowerSeqConfig) -> list[str]:
     warnings: list[str] = []
     param_values = {p.name: p.value for p in getattr(config, "parameters", None) or []}
     for rail in config.rails:
-        slices = getattr(rail, "slices", None) or []
+        # output：cond.slices（rail.slices）；input：wave_slices（timing-only），規則一致。
+        slices = list(getattr(rail, "slices", None) or [])
+        slices += list(getattr(rail, "wave_slices", None) or [])
         if not slices:
             continue
         dims = list(getattr(rail, "dim_params", None) or [])
@@ -461,7 +463,9 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
         dims = list(getattr(r, "dim_params", None) or [])
         if len(dims) >= 2:
             continue
-        if any(getattr(sg, "axis", "row") == "col" for sg in (getattr(r, "slices", None) or [])):
+        all_slices = list(getattr(r, "slices", None) or [])
+        all_slices += list(getattr(r, "wave_slices", None) or [])
+        if any(getattr(sg, "axis", "row") == "col" for sg in all_slices):
             name = r.group_base or r.name
             errors.append(f"'{name}' has a col-axis slice but is not 2-dimensional")
 

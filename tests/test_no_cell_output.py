@@ -249,36 +249,6 @@ def test_drawio_no_cell_output_arrow_is_black_not_red():
         "no-cell output 走線應為黑色"
 
 
-# ---- GUI（Q6：Enable Cell 開關，關閉→Hi-only 編輯器） ----
-def test_gui_enable_cell_toggle_switches_to_hi_only(ctk_root):
-    from gui.widgets import RailEditorFrame
-    ed = RailEditorFrame(
-        ctk_root,
-        rails=[PowerRail("NC", seq_type="output",
-                         depends_on_hi_groups=[["IN_A"]],
-                         depends_on_lo_groups=[["IN_A"]])],
-        get_all_rails=lambda: [PowerRail("IN_A", seq_type="input")],
-        get_pulses=lambda: [],
-    )
-    try:
-        # 預設 output 有 cell → Hi/Lo/Force 三分頁、cell 參數有被 pack
-        assert set(ed._cond_editor["sections"].keys()) == {"hi", "lo", "force"}
-        assert ed.pseq_cell_params.winfo_manager() == "pack"
-        # 關閉 Enable Cell → 只剩 Hi、cell 參數隱藏，仍是 output 埠
-        ed.var_cell_enable.set(False)
-        ed._on_cell_toggle()
-        assert set(ed._cond_editor["sections"].keys()) == {"hi"}
-        assert ed.pseq_cell_params.winfo_manager() == ""
-        rails = ed.get_rails()
-        assert rails[0].seq_type == "output"
-        assert rails[0].has_pseqcell is False
-        assert rails[0].get_hi_groups()
-        assert not rails[0].get_lo_groups()
-        assert not rails[0].get_force_groups()
-    finally:
-        ed.destroy()
-
-
 # ---- 守門（Q9：C 後端遇 no-cell output → NotImplementedError） ----
 def test_c_generator_rejects_no_cell_output():
     from codegen.c_generator import generate_c

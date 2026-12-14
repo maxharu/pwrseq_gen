@@ -660,6 +660,57 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   不改 Constant／Custom wave、Schemdraw 箭頭或 Verilog/C；Excel 不支援保存 input take，因此含此設定的匯出明確拒絕。
   測試：`test_gui_take.py::TestInputTakeEditor`、`test_timing_sim.py::TestVectorTakeInInputWaveSpec`、
   `test_timing_scenario_io.py`、`test_config_models.py`、`test_excel_export.py::TestExcelTakeGuard`。
+- **Node Editor timing 版面合併（已完成，PySide6）**：移除獨立的 `Timing` 分頁，Node Editor 只剩
+  `Properties`／`Conditions` 兩頁。timing 設定併入 `Properties`（`Node Properties` 下方無框容器，避免框中框）：
+  input 顯示 `Debounce`、output 顯示 `Power Cell`（`Enable Cell` ＋ `Pulse_Hi/Lo/Force` 下拉，vector 全 bit 共用，
+  與 Debounce 一致），internal 整段隱藏。output 的 Enable Cell／pulse 原本只有 Excel 能設，現補上 GUI 控制項。
+  input 的 `Signal Timing`（Hi/Lo 模擬激勵）語意上是 input 的條件，移到 `Conditions` 分頁（由新的 `InputWaveEditor`
+  承接，與 output 的 Hi/Lo/Force 依型別切換）。另修 input→output→input 切換時 `_build_wave_tabs` 對已被
+  `deleteLater` 回收的 `wave_tabs` 呼叫 `removeWidget` 的 `RuntimeError`（守衛改 `is not None` 並在 set_node 重設參照）。
+  測試：`tests/test_qt_shell.py`（分頁數、output cell/pulse 編輯與 undo、vector 共用、internal 隱藏、切換重建）。
+- **Input 條件 slice（已完成，timing-only）**：1D/2D **dimensioned** input 的 Signal Timing 改用與 output 相同的
+  slice 版面（軸選擇＋群組＋索引指派），每組一整份 Hi/Lo `InputWaveSpec`（扁平 `hi_*/lo_*` 即 else 組）。因
+  input Signal Timing 是模擬激勵、不進 Verilog，**不影響 golden**，比 output slice 便宜。資料模型
+  （[src/core/config_models.py](src/core/config_models.py)）：新 `InputWaveSlice{rows, axis, wave: InputWaveSpec}`，
+  切片存 head（bit0）的 `PowerRail.wave_slices`；序列化 `wave_slices` **非空才輸出**（只有 col 才輸出 `axis` 鍵），
+  舊檔／無切片 byte 不變。降解（`build_timing_scenario` → `_effective_input_wave_spec`）：有切片時依 bit 的
+  row/col 座標命中組、否則落 else（head 扁平）；**無切片維持逐 bit（byte 相容）**。validator：`check_slice_reachability`
+  與「axis=col 但非 2D → 報錯」一般化成也讀 `wave_slices`（input 不做 Verilog 迴路檢查）。GUI：`InputWaveEditor`
+  對 dimensioned 向量走 slice 版面、組內重用 `InputWaveSideWidget`（Hi/Lo）；**legacy（無維度）向量維持逐 bit
+  編輯器**（比照 output 的兩路並存）。遷移：舊逐 bit 設定原樣載入、不自動轉換；Excel 不支援 input slice（與
+  output slice 一致只存 JSON/GUI）。載入外部／內嵌 scenario 的次要路徑 `merge_scenario_for_config` 也認 slice：
+  只有外部**確實提供**的 input 才覆蓋並寫回 rail，其餘走 slice 解析預設且不寫回（否則 bit0 解析結果會蓋掉 head
+  的 else 扁平、攤平 slice）。`tests/test_input_slice.py`（14 支：模型／序列化／降解／scenario 合併／validator）、
+  `tests/test_qt_shell.py`（2D col 群組 + 降解 + undo）。
+- **條件編輯 GUI 收斂（已完成）**：output／internal／input 條件頁一致——1D 維度的 slice 軸列隱藏（只有 2D 顯示 row／col）；
+  Input 條件區改為吃滿剩餘高度（移除尾端 `addStretch`，與 output 同高）；已保存的 Take 設定以訊號名稱 tooltip 標示，
+  取代 More 按鈕（編輯器仍屬 vector migration）；移除所有 Up／Down 按鈕，訊號列與群組卡片改整列拖曳（`gui/qt/row_reorder.py`，
+  手感同 Node 清單，放開即生效、一步 undo，拖曳只從標籤或空白處啟動、不跨群組）。`tests/test_qt_shell.py`（6 支紅→綠）。
+  Hi 標籤對非 Cell 輸出／internal 改名為 Output 另案處理。
+- **Input Signal Timing 依 Mode 貼頂（已完成）**：撐滿高度只給 Mode 為 Signal cond. 的分頁；Low／High／Custom 貼頂不留白。
+  實作以 `InputWaveEditor._sync_fill` 依目前分頁的 Mode 切換垂直 size policy，分頁上限改為目前分頁高度（`QTabWidget`
+  的 sizeHint 會取被隱藏的 Lo 條件區，否則 Hi 仍被撐高）；Mode 變更與分頁切換即時重算。貼頂時以 `AlignTop` 頂對齊，
+  避免 box layout 把不撐滿的 Signal Timing 區置中（純量與維度皆然）。`tests/test_qt_shell.py`（5 支紅→綠）。
+- **Timing 框與 Node Properties 同寬（已完成）**：Properties 頁的 Debounce／Power Cell 框原本因 `InputTimingEditor`
+  內容區左右各 4px 內距，比上方 Node Properties 窄 8px、邊界對不齊。現改為左右不內縮（上下 4px 保留），兩者邊界一致。
+  `tests/test_qt_shell.py::test_timing_boxes_share_node_properties_edges`（紅→綠）。
+- **Input Conditions 無外框（已完成）**：input 的 Conditions 原本在 `Hi`／`Lo` 分頁外多包一層 `Signal Timing` 框，
+  框內又有「Timing simulation only」說明，比 output 多一層。現移除外框與說明文字，分頁直接在頂層並改名 `Hi Cond`／`Lo Cond`
+  （與 output 一致），分頁內 Mode 列保留；純量、legacy 向量、dimensioned slice 三條路徑一致。
+  `tests/test_qt_shell.py::test_input_conditions_have_no_outer_frame_and_cond_tabs`（3 支參數化，紅→綠）。
+- **Input 條件版面對齊 output（已完成）**：input 的 Hi／Lo 分頁原本比 output 內縮 4px（外層 content 邊距），分頁內的
+  `InputWaveSideWidget` 又吃 Qt 預設 9px，條件卡片左緣落在 x=25，output 為 x=12。現外層與側邊 layout 邊距皆為 0，
+  條件區直接與 output 同層；Mode 列與 wave 輸入框收進子 layout，左右內縮 10px（對齊卡片左緣）、上方 8px，不影響條件區。
+  `tests/test_qt_shell.py::test_input_conditions_align_with_output_edges`（純量／dimensioned 各一支，紅→綠）。
+- **條件頁切片控制區與 input 同高（已完成）**：output 的 0D／1D／2D 條件頁，切片控制區（Slice axis／Edit group）
+  比 input 低 6px。原因是 `ScalarConditionEditor` 在每次 `set_node` 都先加入一個 `_details_host`，切片模式下它是空的
+  （高 0），之後 layout 的預設 spacing 6px 就夾在它與控制區之間。現切片路徑隱藏該空 widget，控制區頂端與分頁頂端
+  與 input 一致（以 input 為準）；0D 純量路徑不受影響。`tests/test_qt_shell.py::test_output_and_input_conditions_share_top_edge`
+  （0D／1D／2D 參數化，1D／2D 紅→綠）。
+- **Verilog／C 預覽保留捲動位置（已完成）**：條件編輯會觸發重新渲染，原本 `setPlainText` 會把捲動歸零、回到頂端。
+  現在重新渲染時依「行內容」對應：記下最上方可見行與游標／選取的（行內容, 欄位），渲染後找內容相同且最接近的行還原，
+  行數變動（例如上方插入幾行）時仍停在同一段程式碼。Schemdraw 圖片預覽不在此範圍。
+  `tests/test_qt_shell.py::test_code_view_keeps_top_line_and_selection_when_lines_shift`（紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

@@ -3,7 +3,8 @@ import json
 import os
 
 from core.applog import get_logger
-from gui.theme import _PWRSEQ_USER_DIR, PREVIEW_FONT_SIZE_DEFAULT, PREVIEW_FONT_SIZES
+from gui.preferences import PREVIEW_FONT_SIZE_DEFAULT, PREVIEW_FONT_SIZES
+from gui.user_paths import PWRSEQ_USER_DIR
 
 logger = get_logger(__name__)
 
@@ -11,8 +12,10 @@ logger = get_logger(__name__)
 class GuiSettings:
     """GUI 偏好設定，儲存於 ~/.pwrseq_gen/gui_settings.json。"""
 
+    THEMES = ("System", "Light", "Dark")
+
     def __init__(self, base_dir: str | None = None):
-        self._dir = base_dir or _PWRSEQ_USER_DIR
+        self._dir = base_dir or PWRSEQ_USER_DIR
         self._path = os.path.join(self._dir, "gui_settings.json")
         self._data: dict = self._load()
 
@@ -48,6 +51,16 @@ class GuiSettings:
         self._data["preview_font_size"] = size
         self._save()
 
+    def get_theme(self) -> str:
+        theme = self._data.get("theme", "Dark")
+        return theme if theme in self.THEMES else "Dark"
+
+    def set_theme(self, theme: str) -> None:
+        if theme not in self.THEMES:
+            return
+        self._data["theme"] = theme
+        self._save()
+
 
 class RecentFiles:
     """Recent files 儲存於 ~/.pwrseq_gen/recent.json，最多 8 個。"""
@@ -55,7 +68,7 @@ class RecentFiles:
     MAX = 8
 
     def __init__(self, base_dir: str | None = None):
-        self._dir = base_dir or _PWRSEQ_USER_DIR
+        self._dir = base_dir or PWRSEQ_USER_DIR
         self._path = os.path.join(self._dir, "recent.json")
         self._items: list[str] = self._load()
 

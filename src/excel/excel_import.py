@@ -581,8 +581,48 @@ def _parse_input_conditions(rows: list[tuple], input_names: list[str]) -> dict[s
     return specs
 
 
+class _XlsWorksheetAdapter:
+    def __init__(self, sheet):
+        self._sheet = sheet
+
+    def iter_rows(
+        self,
+        *,
+        min_row: int = 1,
+        max_row: int | None = None,
+        min_col: int = 1,
+        max_col: int | None = None,
+        values_only: bool = False,
+    ):
+        end_row = min(max_row or self._sheet.nrows, self._sheet.nrows)
+        end_col = min(max_col or self._sheet.ncols, self._sheet.ncols)
+        for row in range(max(0, min_row - 1), end_row):
+            yield tuple(
+                self._sheet.cell_value(row, col)
+                for col in range(max(0, min_col - 1), end_col)
+            )
+
+
+class _XlsWorkbookAdapter:
+    def __init__(self, workbook):
+        self._workbook = workbook
+        self.sheetnames = workbook.sheet_names()
+
+    def __getitem__(self, name: str):
+        return _XlsWorksheetAdapter(self._workbook.sheet_by_name(name))
+
+    def close(self) -> None:
+        self._workbook.release_resources()
+
+
 def _open_excel_workbook(path: str):
     """Open workbook for import (data_only; not read_only — random cell access is slow there)."""
+    if os.path.splitext(path)[1].lower() == ".xls":
+        try:
+            import xlrd
+        except ImportError as error:
+            raise ImportError("Legacy XLS import requires xlrd: pip install xlrd") from error
+        return _XlsWorkbookAdapter(xlrd.open_workbook(path, on_demand=True))
     return load_workbook(path, data_only=True)
 
 

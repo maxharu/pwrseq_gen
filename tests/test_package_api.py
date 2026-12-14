@@ -48,6 +48,7 @@ EXPECTED_API = {
         "export_schemdraw_from_options",
         "generate_schemdraw_doc",
         "render_schemdraw_png_bytes",
+        "render_schemdraw_svg_bytes",
         "timing_edge_kinds_from_choice",
     ],
 }
