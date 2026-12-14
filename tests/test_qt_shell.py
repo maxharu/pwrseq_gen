@@ -1679,6 +1679,74 @@ def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
     assert pos(in_side.wave_edit, page).x() == out_card_x
 
 
+def _visible_label(root, text):
+    return next(
+        (label for label in root.findChildren(QLabel) if label.text() == text and label.isVisible()),
+        None,
+    )
+
+
+def _page_pos(widget, page):
+    return widget.mapTo(page, QPoint(0, 0))
+
+
+def _slice_config(kind):
+    dims = ["NUM"] if kind == "1D" else ["ROWS", "COLS"]
+    params = [Parameter("NUM", 2)] if kind == "1D" else [Parameter("ROWS", 2), Parameter("COLS", 2)]
+    width = "2" if kind == "1D" else "4"
+    vin = VectorNode(base="VIN", seq_type="input", width_expr=width).elaborate()
+    vout = VectorNode(base="VOUT", seq_type="output", width_expr=width).elaborate()
+    for rail in vin + vout:
+        rail.dim_params = list(dims)
+    for rail in vin:
+        rail.hi_mode = "depends"
+        rail.depends_on_hi_groups = [["A"]]
+        rail.depends_on_hi_inv_groups = [[False]]
+        rail.depends_on_hi_use_groups = [["self"]]
+    for rail in vout:
+        rail.depends_on_hi_groups = [["A"]]
+        rail.depends_on_hi_inv_groups = [[False]]
+        rail.depends_on_hi_use_groups = [["self"]]
+    return PowerSeqConfig(
+        rails=[PowerRail("A", seq_type="input")] + vin + vout,
+        parameters=params,
+        dimensions=dims,
+    )
+
+
+@pytest.mark.parametrize("kind", ["1D", "2D"])
+@pytest.mark.parametrize("side", ["output", "input"])
+def test_slice_controls_put_edit_group_first_and_hug_row_selectors(window, tmp_path, kind, side):
+    # Edit group 在左、Slice axis 同列接在右（1D 隱藏）；rowX 下拉緊接標籤，且左緣對齊。
+    _open_input_signal_timing(window, tmp_path, _slice_config(kind), f"slice-controls-{side}-{kind}.json")
+    window.resize(1500, 860)
+    window.node_list.setCurrentRow(2 if side == "output" else 1)
+    window.node_tabs.setCurrentIndex(1)
+    page = window.node_tabs.widget(1)
+    _settle_layout()
+
+    assignment_name = "sliceAssignment" if side == "output" else "waveSliceAssignment"
+    group = _visible_label(page, "Edit group")
+    axis = _visible_label(page, "Slice axis")
+    row0 = _visible_label(page, "row0")
+    row1 = _visible_label(page, "row1")
+    sel0 = _visible_in(page, QComboBox, f"{assignment_name}-0")
+    sel1 = _visible_in(page, QComboBox, f"{assignment_name}-1")
+    assert group is not None and row0 is not None and row1 is not None
+
+    if kind == "1D":
+        assert axis is None
+    else:
+        assert axis is not None
+        assert _page_pos(group, page).y() == _page_pos(axis, page).y()
+        assert _page_pos(group, page).x() < _page_pos(axis, page).x()
+
+    assert _page_pos(sel0, page).x() == _page_pos(sel1, page).x()
+    # 標籤不得被撐寬（多餘寬度會變成標籤與下拉之間的空白）。
+    assert row0.width() == row0.sizeHint().width()
+    assert _page_pos(sel0, page).x() - (_page_pos(row0, page).x() + row0.width()) <= 8
+
+
 def _slice_edge_positions(root, page):
     # 控制區頂端（Slice axis／Edit group 中最上方的可見列）與分頁頂端，皆為 page 座標。
     tabs = next(t for t in root.findChildren(QTabWidget) if t.isVisible())

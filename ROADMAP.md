@@ -729,6 +729,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `tests/test_qt_shell.py::test_dimension_name_fields_align_when_axis_labels_differ_in_width`（Col 標籤加粗放大後仍對齊，舊寫法紅）。
 - **移除無效的 splitter 收合設定**：`setCollapsible` 原本在 `addWidget` 之前呼叫，啟動時印出 `Index out of range` 警告，
   且三個面板都沒有生效。已移除，收合行為維持原狀（三欄皆可收合）。
+- **Conditions 切片控制區留白（已完成）**：output 與 input 的切片控制區改為「Edit group［else］ Slice axis［Row］」同列靠左
+  （1D 隱藏 Slice axis，Edit group 位置不變）。rowX 列原本是 `QHBoxLayout`，標籤與下拉都可伸縮、多餘寬度被標籤吃掉，
+  造成標籤與下拉間大片留白；改為 `QGridLayout`（標籤欄自然寬、下拉欄伸縮），各列下拉左緣對齊、緊接標籤。
+  `tests/test_qt_shell.py::test_slice_controls_put_edit_group_first_and_hug_row_selectors`（1D／2D × output／input 四支，紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
