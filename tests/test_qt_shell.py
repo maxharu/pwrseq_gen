@@ -8,7 +8,8 @@ import sys
 import time
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -158,6 +159,53 @@ def test_preview_renders_schemdraw_and_shows_timing_controls(window, tmp_path):
         timeout_ms=15000,
     )
     assert window.preview._source_image.isNull() is False
+
+
+def _send_wheel(widget, modifiers, dy):
+    event = QWheelEvent(
+        QPointF(10, 10),
+        widget.mapToGlobal(QPoint(10, 10)),
+        QPoint(0, 0),
+        QPoint(0, dy),
+        Qt.MouseButton.NoButton,
+        modifiers,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+def test_schemdraw_ctrl_wheel_zooms_and_plain_wheel_only_scrolls(window, tmp_path):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    source_path = tmp_path / "schemdraw-wheel.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.preview.language_selector.setCurrentText("Schemdraw")
+    _wait_for_preview(
+        window.preview,
+        lambda: not window.preview._source_image.isNull()
+        or window.preview.status_label.text() == "error",
+        timeout_ms=15000,
+    )
+    viewport = window.preview.image_scroll.viewport()
+    window.preview._zoom = 1.0
+    window.preview._refresh_image()
+
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, 120)
+    assert window.preview._zoom == pytest.approx(1.2)
+
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, -120)
+    assert window.preview._zoom == pytest.approx(1.0)
+
+    _send_wheel(viewport, Qt.KeyboardModifier.NoModifier, -120)
+    _send_wheel(viewport, Qt.KeyboardModifier.ShiftModifier, -120)
+    _send_wheel(viewport, Qt.KeyboardModifier.AltModifier, -120)
+    assert window.preview._zoom == pytest.approx(1.0)
 
 
 def test_qt_package_import_does_not_load_tk():

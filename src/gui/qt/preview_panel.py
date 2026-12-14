@@ -4,7 +4,7 @@ import copy
 import os
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QByteArray, QObject, QRunnable, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, QObject, QRunnable, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QFont, QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -406,6 +406,8 @@ class PreviewPanel(QWidget):
         zoom_layout.addWidget(fit)
         zoom_layout.addStretch(1)
         layout.insertWidget(1, self.zoom_bar)
+        # Ctrl＋滾輪縮放圖片；其餘滾輪事件交回 QScrollArea 預設（垂直／Alt 水平捲動）。
+        self.image_scroll.viewport().installEventFilter(self)
         self._set_font_size(selected_font, persist=False)
 
     def set_project(
@@ -592,6 +594,17 @@ class PreviewPanel(QWidget):
     def _zoom_fit(self) -> None:
         self._zoom = None
         self._refresh_image()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if (
+            watched is self.image_scroll.viewport()
+            and event.type() == QEvent.Type.Wheel
+            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            and event.angleDelta().y() != 0
+        ):
+            self._zoom_step(1 if event.angleDelta().y() > 0 else -1)
+            return True
+        return super().eventFilter(watched, event)
 
     def _effective_zoom(self) -> float:
         if self._source_image.isNull():
