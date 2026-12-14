@@ -9,7 +9,7 @@ import time
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QTextCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -1599,3 +1599,32 @@ def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind):
     in_edges = _slice_edge_positions(window.input_wave_editor, page)
 
     assert out_edges == in_edges
+
+
+def test_code_view_keeps_top_line_and_selection_when_lines_shift(window):
+    # 條件編輯會重新渲染 Verilog：捲動位置、游標與選取範圍須依「行內容」保留，
+    # 上方插入幾行時仍停在同一段程式碼，不可跳回頂端。
+    window.resize(1100, 500)
+    window.show()
+    QApplication.processEvents()
+    preview = window.preview
+    preview.language_selector.setCurrentText("Verilog")
+    view = preview.code_view
+    old_lines = [f"line{i}" for i in range(100)]
+    preview._render_succeeded(preview._generation, "Verilog", "\n".join(old_lines), "live")
+    QApplication.processEvents()
+
+    view.verticalScrollBar().setValue(50)
+    QApplication.processEvents()
+    assert view.firstVisibleBlock().blockNumber() == 50
+    cursor = view.textCursor()
+    cursor.setPosition(view.document().findBlockByNumber(52).position())
+    cursor.movePosition(QTextCursor.MoveOperation.EndOfLine, QTextCursor.MoveMode.KeepAnchor)
+    view.setTextCursor(cursor)
+    assert view.textCursor().selectedText() == "line52"
+
+    shifted = [f"new{j}" for j in range(5)] + old_lines
+    preview._render_succeeded(preview._generation, "Verilog", "\n".join(shifted), "live")
+    QApplication.processEvents()
+    assert view.firstVisibleBlock().blockNumber() == 55
+    assert view.textCursor().selectedText() == "line52"

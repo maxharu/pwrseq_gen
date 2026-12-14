@@ -5,7 +5,7 @@ import os
 from collections.abc import Callable, Sequence
 
 from PySide6.QtCore import QByteArray, QEvent, QObject, QRunnable, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
-from PySide6.QtGui import QFont, QImage, QPainter, QPixmap
+from PySide6.QtGui import QFont, QImage, QPainter, QPixmap, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QComboBox,
@@ -43,6 +43,25 @@ from timing import (
 PREVIEW_FONT_FAMILY = "Consolas"
 PreviewGlobalsEdit = Callable[[int, int], None]
 PreviewFontEdit = Callable[[int], None]
+
+
+def _nearest_same_line(lines: Sequence[str], text: str, line: int) -> int:
+    """回傳內容與 text 相同、且最接近 line 的行號；找不到時夾在 line 附近（不超過最後一行）。"""
+    candidates = [index for index, value in enumerate(lines) if value == text]
+    if not candidates:
+        return min(line, len(lines) - 1)
+    return min(candidates, key=lambda index: abs(index - line))
+
+
+def _offset_key(document, offset: int) -> tuple[int, str, int]:
+    block = document.findBlock(offset)
+    return block.blockNumber(), block.text(), offset - block.position()
+
+
+def _restore_offset(document, lines: Sequence[str], key: tuple[int, str, int]) -> int:
+    line, text, column = key
+    target = _nearest_same_line(lines, text, line)
+    return document.findBlockByNumber(target).position() + min(column, len(lines[target]))
 
 
 class _PreviewSignals(QObject):
@@ -536,6 +555,27 @@ class PreviewPanel(QWidget):
         if isinstance(worker, _PreviewTask):
             self._workers.discard(worker)
 
+    def _replace_code_text(self, text: str) -> None:
+        # 重新渲染時保留捲動、游標與選取：依「行內容」對應到新文字的行，行數變動時仍停在同一段程式碼。
+        view = self.code_view
+        document = view.document()
+        cursor = view.textCursor()
+        anchor_key = _offset_key(document, cursor.anchor())
+        position_key = _offset_key(document, cursor.position())
+        top = view.firstVisibleBlock()
+        top_line, top_text = top.blockNumber(), top.text()
+        view.setPlainText(text)
+        lines = text.split("\n")
+        document = view.document()
+        restored = QTextCursor(document)
+        restored.setPosition(_restore_offset(document, lines, anchor_key))
+        restored.setPosition(
+            _restore_offset(document, lines, position_key), QTextCursor.MoveMode.KeepAnchor
+        )
+        view.setTextCursor(restored)
+        # setTextCursor 會捲到游標位置，因此最後才設定捲動，讓最上方的行優先。
+        view.verticalScrollBar().setValue(_nearest_same_line(lines, top_text, top_line))
+
     def _render_succeeded(
         self,
         generation: int,
@@ -563,7 +603,7 @@ class PreviewPanel(QWidget):
             self._zoom = None
             self._refresh_image()
         else:
-            self.code_view.setPlainText(str(payload))
+            self._replace_code_text(str(payload))
         self.status_label.setStyleSheet("")
         self.status_label.setText(status)
         self.renderCompleted.emit(language, status)
@@ -580,7 +620,7 @@ class PreviewPanel(QWidget):
             self.image_label.adjustSize()
             self.zoom_label.setText("—")
         else:
-            self.code_view.setPlainText(f"// 無法預覽：\n// {message}")
+            self._replace_code_text(f"// 無法預覽：\n// {message}")
         self.renderCompleted.emit(language, "error")
 
     def _zoom_step(self, direction: int) -> None:

@@ -707,6 +707,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （高 0），之後 layout 的預設 spacing 6px 就夾在它與控制區之間。現切片路徑隱藏該空 widget，控制區頂端與分頁頂端
   與 input 一致（以 input 為準）；0D 純量路徑不受影響。`tests/test_qt_shell.py::test_output_and_input_conditions_share_top_edge`
   （0D／1D／2D 參數化，1D／2D 紅→綠）。
+- **Verilog／C 預覽保留捲動位置（已完成）**：條件編輯會觸發重新渲染，原本 `setPlainText` 會把捲動歸零、回到頂端。
+  現在重新渲染時依「行內容」對應：記下最上方可見行與游標／選取的（行內容, 欄位），渲染後找內容相同且最接近的行還原，
+  行數變動（例如上方插入幾行）時仍停在同一段程式碼。Schemdraw 圖片預覽不在此範圍。
+  `tests/test_qt_shell.py::test_code_view_keeps_top_line_and_selection_when_lines_shift`（紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
