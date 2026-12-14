@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QSizePolicy,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -33,6 +34,7 @@ from gui.qt.condition_editor import ConditionSectionWidget
 from gui.qt.vector_edit import LinkedBitCheckBox, copy_input_timing
 
 InputTimingEdit = Callable[[PowerRail, Callable[[], object]], None]
+_UNLIMITED_HEIGHT = 16777215  # Qt 的 QWIDGETSIZE_MAX（PySide6 未匯出此常數）
 
 _WAVE_MODES = (
     ("Low (0)", "constant_0"),
@@ -297,6 +299,7 @@ class InputWaveEditor(QWidget):
         self._bit_anchor = 0
         self._active_rail = self._node_rails[0] if self._node_rails else None
         self._slice_owner = None
+        self._slice_condition_host = None
         self._slice_rails = {}
         if not self._node_rails:
             return
@@ -340,7 +343,27 @@ class InputWaveEditor(QWidget):
             )
             self.side_editors[side] = editor
             self.wave_tabs.addTab(editor, side.upper())
+            editor.mode_selector.currentIndexChanged.connect(lambda _index: self._sync_fill())
+        self.wave_tabs.currentChanged.connect(lambda _index: self._sync_fill())
         layout.addWidget(self.wave_tabs, stretch=1)
+        self._sync_fill()
+
+    def _sync_fill(self) -> None:
+        """Signal Timing 只在目前分頁的 Mode 為 Signal cond. 時撐滿高度，其餘 Mode 貼頂不留白。"""
+        tabs = self.wave_tabs
+        side = tabs.currentWidget() if tabs is not None else None
+        fill = isinstance(side, InputWaveSideWidget) and side.mode_selector.currentData() == "depends"
+        policy = QSizePolicy.Policy.Expanding if fill else QSizePolicy.Policy.Maximum
+        for widget in (self._wave_group, tabs, self._slice_condition_host):
+            if widget is not None:
+                widget.setSizePolicy(QSizePolicy.Policy.Preferred, policy)
+        if tabs is None:
+            return
+        # QTabWidget 的 sizeHint 取所有分頁的最大值，隱藏中的 Lo 條件區會撐大 Hi；貼頂時上限改為目前分頁。
+        if fill or not isinstance(side, InputWaveSideWidget):
+            tabs.setMaximumHeight(_UNLIMITED_HEIGHT)
+        else:
+            tabs.setMaximumHeight(tabs.tabBar().sizeHint().height() + side.sizeHint().height())
 
     def _show_scalar_wave(self, rail: PowerRail, layout: QVBoxLayout) -> None:
         self._build_side_tabs(rail, layout, self._on_edit)

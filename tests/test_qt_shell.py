@@ -1227,3 +1227,87 @@ def test_drag_group_card_reorders_with_single_undo(window, tmp_path):
     window.undo()
     restored = next(rail for rail in window.config.rails if rail.name == "OUT")
     assert restored.depends_on_hi_groups == [["A", "B", "C"], ["A"]]
+
+
+def _open_input_signal_timing(window, tmp_path, config, name):
+    path = tmp_path / name
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.resize(1100, 820)
+    window.show()
+    QApplication.processEvents()
+
+
+def test_input_signal_timing_compacts_unless_signal_cond_per_tab(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail(
+            "B",
+            seq_type="input",
+            hi_mode="constant_0",
+            lo_mode="depends",
+            depends_on_lo_groups=[["A"]],
+            depends_on_lo_inv_groups=[[False]],
+            depends_on_lo_use_groups=[["self"]],
+        ),
+    ]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "input-compact.json")
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    box = wave._wave_group
+    wave.wave_tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    hi_compact = box.height()
+    wave.wave_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+    lo_filled = box.height()
+    assert lo_filled > hi_compact * 2
+
+    wave.wave_tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    assert box.height() < lo_filled // 2
+
+
+def test_input_signal_timing_follows_mode_change(window, tmp_path):
+    rails = [PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input", hi_mode="constant_0")]
+    _open_input_signal_timing(window, tmp_path, PowerSeqConfig(rails=rails), "input-mode.json")
+    window.node_list.setCurrentRow(1)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    box = wave._wave_group
+    hi = wave.side_editors["hi"]
+    compact = box.height()
+    hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("depends"))
+    QApplication.processEvents()
+    assert box.height() > compact * 2
+
+    hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("constant_1"))
+    QApplication.processEvents()
+    assert box.height() < compact * 2
+
+
+def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp_path):
+    bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+    for rail in bits:
+        rail.dim_params = ["NUM"]
+    bits[0].hi_mode = "constant_0"
+    bits[0].lo_mode = "depends"
+    config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+    _open_input_signal_timing(window, tmp_path, config, "input-slice-compact.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    box = wave._wave_group
+    wave.wave_tabs.setCurrentIndex(0)
+    QApplication.processEvents()
+    hi_compact = box.height()
+    wave.wave_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+    assert box.height() > hi_compact * 2

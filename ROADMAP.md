@@ -687,6 +687,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   取代 More 按鈕（編輯器仍屬 vector migration）；移除所有 Up／Down 按鈕，訊號列與群組卡片改整列拖曳（`gui/qt/row_reorder.py`，
   手感同 Node 清單，放開即生效、一步 undo，拖曳只從標籤或空白處啟動、不跨群組）。`tests/test_qt_shell.py`（6 支紅→綠）。
   Hi 標籤對非 Cell 輸出／internal 改名為 Output 另案處理。
+- **Input Signal Timing 依 Mode 貼頂（已完成）**：撐滿高度只給 Mode 為 Signal cond. 的分頁；Low／High／Custom 貼頂不留白。
+  實作以 `InputWaveEditor._sync_fill` 依目前分頁的 Mode 切換垂直 size policy，分頁上限改為目前分頁高度（`QTabWidget`
+  的 sizeHint 會取被隱藏的 Lo 條件區，否則 Hi 仍被撐高）；Mode 變更與分頁切換即時重算。`tests/test_qt_shell.py`（3 支紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
