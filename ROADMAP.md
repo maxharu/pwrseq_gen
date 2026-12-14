@@ -698,6 +698,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   框內又有「Timing simulation only」說明，比 output 多一層。現移除外框與說明文字，分頁直接在頂層並改名 `Hi Cond`／`Lo Cond`
   （與 output 一致），分頁內 Mode 列保留；純量、legacy 向量、dimensioned slice 三條路徑一致。
   `tests/test_qt_shell.py::test_input_conditions_have_no_outer_frame_and_cond_tabs`（3 支參數化，紅→綠）。
+- **Input 條件版面對齊 output（已完成）**：input 的 Hi／Lo 分頁原本比 output 內縮 4px（外層 content 邊距），分頁內的
+  `InputWaveSideWidget` 又吃 Qt 預設 9px，條件卡片左緣落在 x=25，output 為 x=12。現外層與側邊 layout 邊距皆為 0，
+  條件區直接與 output 同層；Mode 列與 wave 輸入框收進子 layout，左右內縮 10px（對齊卡片左緣）、上方 8px，不影響條件區。
+  `tests/test_qt_shell.py::test_input_conditions_align_with_output_edges`（純量／dimensioned 各一支，紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

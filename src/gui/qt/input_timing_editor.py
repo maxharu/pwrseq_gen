@@ -35,6 +35,9 @@ from gui.qt.vector_edit import LinkedBitCheckBox, copy_input_timing
 
 InputTimingEdit = Callable[[PowerRail, Callable[[], object]], None]
 _UNLIMITED_HEIGHT = 16777215  # Qt 的 QWIDGETSIZE_MAX（PySide6 未匯出此常數）
+# 分頁內 Mode 列與 wave 輸入框的內縮：左右對齊條件群組卡片左緣（output 卡片偏移 10px），上方留 8px。
+_WAVE_SIDE_INSET = 10
+_WAVE_SIDE_TOP = 8
 
 _WAVE_MODES = (
     ("Low (0)", "constant_0"),
@@ -255,7 +258,7 @@ class InputWaveEditor(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self.content = QWidget(self)
         self.content_layout = QVBoxLayout(self.content)
-        self.content_layout.setContentsMargins(4, 4, 4, 4)
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.content, stretch=1)
         self._node_rails: list[PowerRail] = []
         self._all_rails: Sequence[PowerRail] = ()
@@ -740,6 +743,11 @@ class InputWaveSideWidget(QWidget):
         self.side = side
         self._on_edit = on_edit
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        # Mode 列與 wave 輸入框收進同一個子 layout 做內縮；條件區不套用此內縮，維持與 output 相同的位置。
+        head = QVBoxLayout()
+        head.setContentsMargins(_WAVE_SIDE_INSET, _WAVE_SIDE_TOP, _WAVE_SIDE_INSET, 0)
+        layout.addLayout(head)
 
         mode_row = QHBoxLayout()
         mode_row.addWidget(QLabel("Mode"))
@@ -754,12 +762,12 @@ class InputWaveSideWidget(QWidget):
         self.mode_selector.setCurrentIndex(index)
         mode_row.addWidget(self.mode_selector)
         mode_row.addStretch(1)
-        layout.addLayout(mode_row)
+        head.addLayout(mode_row)
 
         self.wave_edit = QLineEdit(getattr(rail, f"{side}_wave") or "0", self)
         self.wave_edit.setObjectName(f"input{side.title()}Wave")
         self.wave_edit.setPlaceholderText("0{29}1")
-        layout.addWidget(self.wave_edit)
+        head.addWidget(self.wave_edit)
 
         model = CondEditModel.from_initial(
             groups=getattr(rail, f"{side}_groups"),

@@ -58,6 +58,7 @@
 - **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
 - **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
   頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量、legacy 向量、dimensioned slice 一致）。
+  分頁與條件卡片左緣和 output 對齊；分頁內 Mode 列與 wave 輸入框對齊卡片左緣、上方留 8px。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
   - C（`c_generator.py`）

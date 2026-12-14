@@ -1448,3 +1448,95 @@ def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, ki
     assert not any("Timing simulation only" in label.text() for label in wave.content.findChildren(QLabel))
     assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi Cond", "Lo Cond"]
     assert wave.wave_tabs.widget(0).mode_selector.objectName() == "inputHiMode"
+
+
+def _settle_layout():
+    # 版面需多輪事件迴圈才穩定（單次 processEvents 會量到舊位置）。
+    for _ in range(5):
+        QApplication.processEvents()
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def _visible_in(root, cls, name=None):
+    return next(
+        w for w in root.findChildren(cls, name) if w.isVisible()
+    )
+
+
+@pytest.mark.parametrize("kind", ["scalar", "dimensioned"])
+def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
+    # input 的 Hi／Lo 分頁、條件群組卡片與 output 同一版面：分頁左緣、卡片左緣一致；
+    # Mode 列與 wave 輸入框對齊卡片左緣，且與分頁頂端留 8px。
+    if kind == "scalar":
+        rails = [
+            PowerRail("A", seq_type="input"),
+            PowerRail(
+                "IN",
+                seq_type="input",
+                hi_mode="depends",
+                depends_on_hi_groups=[["A"]],
+                depends_on_hi_inv_groups=[[False]],
+                depends_on_hi_use_groups=[["self"]],
+            ),
+            PowerRail(
+                "OUT",
+                seq_type="output",
+                depends_on_hi_groups=[["A"]],
+                depends_on_hi_inv_groups=[[False]],
+                depends_on_hi_use_groups=[["self"]],
+            ),
+        ]
+        config = PowerSeqConfig(rails=rails)
+    else:
+        vin = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+        vout = VectorNode(base="VOUT", seq_type="output", width_expr="2").elaborate()
+        for rail in vin + vout:
+            rail.dim_params = ["NUM"]
+        for rail in vin:
+            rail.hi_mode = "depends"
+            rail.depends_on_hi_groups = [["A"]]
+            rail.depends_on_hi_inv_groups = [[False]]
+            rail.depends_on_hi_use_groups = [["self"]]
+        for rail in vout:
+            rail.depends_on_hi_groups = [["A"]]
+            rail.depends_on_hi_inv_groups = [[False]]
+            rail.depends_on_hi_use_groups = [["self"]]
+        rails = [PowerRail("A", seq_type="input")] + vin + vout
+        config = PowerSeqConfig(rails=rails, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+    _open_input_signal_timing(window, tmp_path, config, f"input-align-{kind}.json")
+    page = window.node_tabs.widget(1)
+    window.node_tabs.setCurrentIndex(1)
+
+    def pos(widget, ref):
+        return widget.mapTo(ref, widget.rect().topLeft())
+
+    window.node_list.setCurrentRow(2)  # output
+    _settle_layout()
+    out_tabs = next(
+        t for t in window.condition_editor.findChildren(QTabWidget)
+        if t.isVisible() and t.objectName() in ("conditionSegments", "sliceConditionSegments")
+    )
+    out_card = _visible_in(out_tabs.currentWidget(), QGroupBox, "conditionGroup-0")
+    # 切換節點會重建 output 的分頁，先記下座標數字再切到 input。
+    out_tabs_x = pos(out_tabs, page).x()
+    out_card_x = pos(out_card, page).x()
+
+    window.node_list.setCurrentRow(1)  # input
+    _settle_layout()
+    wave = window.input_wave_editor
+    wave.wave_tabs.setCurrentIndex(0)
+    _settle_layout()
+    in_side = wave.wave_tabs.currentWidget()
+    in_card = _visible_in(in_side, QGroupBox, "conditionGroup-0")
+
+    assert pos(wave.wave_tabs, page).x() == out_tabs_x
+    assert pos(in_card, page).x() == out_card_x
+    mode_label = next(label for label in in_side.findChildren(QLabel) if label.text() == "Mode")
+    assert pos(mode_label, page).x() == out_card_x
+    assert pos(mode_label, in_side).y() == 8
+
+    # wave 輸入框只在 custom 模式顯示，切換後檢查它與卡片左緣對齊。
+    in_side.mode_selector.setCurrentIndex(in_side.mode_selector.findData("custom"))
+    _settle_layout()
+    assert in_side.wave_edit.isVisible()
+    assert pos(in_side.wave_edit, page).x() == out_card_x
