@@ -56,6 +56,8 @@
   向量**仍用逐 bit 編輯器（比照 output 兩路並存）；Excel 不支援 input slice（只存 JSON/GUI）。
 - **條件列拖曳排序**：Conditions 分頁的訊號列與群組卡片可直接拖曳重排（手感同 Node 清單，放開即生效、一步 undo；從標籤或空白處拖曳，下拉／勾選等控制項照常運作），已取代 Up/Down 按鈕。已保存的 Take 設定改以訊號名稱的 tooltip 標示（取代 More）；1D 維度的 slice 軸列隱藏。
 - **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
+- **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
+  頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量、legacy 向量、dimensioned slice 一致）。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
   - C（`c_generator.py`）

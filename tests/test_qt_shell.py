@@ -1418,3 +1418,33 @@ def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp
     wave.wave_tabs.setCurrentIndex(1)
     QApplication.processEvents()
     assert box.height() > hi_compact * 2
+
+
+@pytest.mark.parametrize("kind", ["scalar", "legacy", "dimensioned"])
+def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, kind):
+    # input 的 Conditions 比照 output：無 Signal Timing 外框、無說明文字，Hi/Lo 分頁標籤為 Hi Cond／Lo Cond，
+    # 分頁內保留 Mode 列。三條路徑（純量、legacy 向量、dimensioned slice）一致。
+    if kind == "scalar":
+        config = PowerSeqConfig(rails=[PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input")])
+        node_row = 1
+    elif kind == "legacy":
+        rails = [PowerRail("VIN[0]", seq_type="input"), PowerRail("VIN[1]", seq_type="input")]
+        set_group_metadata(rails, "VIN", "2")
+        config = PowerSeqConfig(rails=rails)
+        node_row = 0
+    else:
+        bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
+        for rail in bits:
+            rail.dim_params = ["NUM"]
+        config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
+        node_row = 0
+    _open_input_signal_timing(window, tmp_path, config, f"input-frameless-{kind}.json")
+    window.node_list.setCurrentRow(node_row)
+    window.node_tabs.setCurrentIndex(1)
+    QApplication.processEvents()
+
+    wave = window.input_wave_editor
+    assert not isinstance(wave._wave_group, QGroupBox)
+    assert not any("Timing simulation only" in label.text() for label in wave.content.findChildren(QLabel))
+    assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi Cond", "Lo Cond"]
+    assert wave.wave_tabs.widget(0).mode_selector.objectName() == "inputHiMode"

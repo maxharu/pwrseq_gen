@@ -305,12 +305,11 @@ class InputWaveEditor(QWidget):
         if not self._node_rails:
             return
         rail = self._node_rails[0]
-        wave_group = QGroupBox("Signal Timing", self.content)
+        # 無框容器：Conditions 比照 output 直接呈現 Hi/Lo 分頁，不再包一層 Signal Timing 外框。
+        wave_group = QWidget(self.content)
         self._wave_group = wave_group
         wave_layout = QVBoxLayout(wave_group)
-        wave_layout.addWidget(
-            QLabel("Timing simulation only; these settings do not change Verilog conditions.")
-        )
+        wave_layout.setContentsMargins(0, 0, 0, 0)
         self.content_layout.addWidget(wave_group, stretch=1)
         if rail.group_base is not None and rail.dim_params:
             # dimensioned 向量：slice 版面（比照 output）。
@@ -343,7 +342,7 @@ class InputWaveEditor(QWidget):
                 rail, side, options, self._all_rails, on_edit, parent=self.wave_tabs,
             )
             self.side_editors[side] = editor
-            self.wave_tabs.addTab(editor, side.upper())
+            self.wave_tabs.addTab(editor, f"{side.title()} Cond")
             editor.mode_selector.currentIndexChanged.connect(lambda _index: self._sync_fill())
         self.wave_tabs.currentChanged.connect(lambda _index: self._sync_fill())
         layout.addWidget(self.wave_tabs, stretch=1)
