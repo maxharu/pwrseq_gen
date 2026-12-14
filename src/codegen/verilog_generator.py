@@ -325,26 +325,31 @@ def _emit_internal_vector_value(lines: list[str], head: PowerRail, s: str,
     lines.append("")
 
 
+def _genvar_lines(seq_dim_row: bool, seq_dim_col: bool, combinational_heads: list[PowerRail]) -> list[str]:
+    """genvar 宣告（頂格），集中放在 Internal Signal Declare 區段最後；同一軸只宣告一次。
+
+    row 軸：sequenced 維度 vector 或 internal 維度 vector 需要；col 軸：任一 2D 需要。"""
+    int_dim = [r for r in combinational_heads if r.dim_params]
+    need_row = seq_dim_row or bool(int_dim)
+    need_col = seq_dim_col or any(len(r.dim_params) >= 2 for r in int_dim)
+    lines = []
+    if need_row:
+        lines.append(f"genvar {GV_ROW};")
+    if need_col:
+        lines.append(f"genvar {GV_COL};")
+    return lines
+
+
 def _emit_internal_signals(lines: list[str], internal_heads: list[PowerRail],
-                           seq_dim_row: bool, seq_dim_col: bool,
                            renderer: "_VerilogCond", name_to_rail: dict,
                            node_order_rails: list) -> None:
     """internal 組合訊號的 `assign`（只有 Hi 值、無 cell/deb）。
 
-    genvar 只補宣告 sequenced 尚未宣告的軸（避免重複宣告）。純量直接單一 assign；
+    genvar 由 Internal Signal Declare 區段統一宣告。純量直接單一 assign；
     維度 vector 走 generate-for（含 slice）。"""
     if not internal_heads:
         return
     lines.append("///// Internal Combinational Signals /////////////////////////////////////////////")
-    int_dim = [r for r in internal_heads if r.dim_params]
-    need_row = bool(int_dim) and not seq_dim_row
-    need_col = any(len(r.dim_params) >= 2 for r in int_dim) and not seq_dim_col
-    if need_row:
-        lines.append(f"    genvar {GV_ROW};")
-    if need_col:
-        lines.append(f"    genvar {GV_COL};")
-    if need_row or need_col:
-        lines.append("")
     for r in internal_heads:
         s = _group_sig(r)
         if r.dim_params:
@@ -458,6 +463,19 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
     lines.append("// None")
     lines.append("")
 
+    seq_dim_vectors = [r for r in sequenced if r.group_base is not None and r.dim_params]
+    seq_dim_row = bool(seq_dim_vectors)
+    seq_dim_col = any(len(r.dim_params) >= 2 for r in seq_dim_vectors)
+    # 組合驅動的 assign：internal 與 no-cell output 共用同一條路（只有 Hi 值）。
+    # 依節點順序挑出兩者，保留左側列表順序。
+    combinational_heads = [
+        r for r in node_order_rails
+        if _is_group_head(r) and (
+            r.seq_type == "internal"
+            or (r.seq_type == "output" and not r.cell_enable)
+        )
+    ]
+
     lines.extend(_section("Internal Signal Declare"))
     for r in node_order_rails:
         if not _is_group_head(r):
@@ -487,6 +505,11 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
                 f"{(s + '_lo').ljust(w_lo)}, "
                 f"{(s + '_force').ljust(w_fc)};"
             )
+        lines.append("")
+
+    genvars = _genvar_lines(seq_dim_row, seq_dim_col, combinational_heads)
+    if genvars:
+        lines.extend(genvars)
         lines.append("")
 
     lines.extend(_section("Task Define"))
@@ -535,19 +558,10 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
         lines.append("")
 
     renderer = _VerilogCond(name_to_rail)
-    seq_dim_vectors = [r for r in sequenced if r.group_base is not None and r.dim_params]
-    seq_dim_row = bool(seq_dim_vectors)
-    seq_dim_col = any(len(r.dim_params) >= 2 for r in seq_dim_vectors)
     if sequenced:
         # iHi, iLo assignments (F-DEP-08: group 內 &，group 間 |)
         # 群組逐 bit 索引展開（每 bit 渲染自己的條件，condition wire/PSEQCELL 仍是整條 bus）；
         # 非群組維持原樣（單一 assign，無索引）。
-        dim_vectors = seq_dim_vectors
-        if dim_vectors:
-            lines.append(f"    genvar {GV_ROW};")
-            if any(len(r.dim_params) >= 2 for r in dim_vectors):
-                lines.append(f"    genvar {GV_COL};")
-            lines.append("")
         for r in sequenced:
             s = _group_sig(r)
             if r.group_base is None:
@@ -622,17 +636,7 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
             )
             lines.append(inst)
 
-    # 組合驅動的 assign：internal 與 no-cell output 共用同一條路（只有 Hi 值）。
-    # 依節點順序挑出兩者，保留左側列表順序。
-    combinational_heads = [
-        r for r in node_order_rails
-        if _is_group_head(r) and (
-            r.seq_type == "internal"
-            or (r.seq_type == "output" and not r.cell_enable)
-        )
-    ]
-    _emit_internal_signals(lines, combinational_heads, seq_dim_row, seq_dim_col,
-                           renderer, name_to_rail, node_order_rails)
+    _emit_internal_signals(lines, combinational_heads, renderer, name_to_rail, node_order_rails)
 
     lines.append("///// Always Block /////////////////////////////////////////////////////////////")
     lines.append("    // None")

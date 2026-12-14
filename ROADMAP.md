@@ -733,6 +733,17 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （1D 隱藏 Slice axis，Edit group 位置不變）。rowX 列原本是 `QHBoxLayout`，標籤與下拉都可伸縮、多餘寬度被標籤吃掉，
   造成標籤與下拉間大片留白；改為 `QGridLayout`（標籤欄自然寬、下拉欄伸縮），各列下拉左緣對齊、緊接標籤。
   `tests/test_qt_shell.py::test_slice_controls_put_edit_group_first_and_hug_row_selectors`（1D／2D × output／input 四支，紅→綠）。
+- **Schemdraw 拖曳平移（已完成）**：放大後圖片超出預覽可視範圍時，左鍵按住拖曳即可水平／垂直平移（內容 1:1 跟隨滑鼠、
+  放開即停），游標在可平移時為手形、拖曳中為抓握手形；圖片完整顯示（Fit）或中鍵拖曳時無作用。重新渲染不主動重設捲動位置。
+  僅影響預覽視窗，不影響匯出與 config。`tests/test_qt_shell.py`（左鍵平移、中鍵／Fit 不作用、游標、重新渲染保留捲動位置，紅→綠）。
+- **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
+  歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
+  新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。
+- **Verilog genvar 集中宣告（已完成）**：genvar 原本散在 `Design` 區段（sequenced 維度 vector 的 `iHi/iLo` generate-for 前）
+  與 Internal Combinational Signals 區段（internal 維度 vector），現統一移到 `Internal Signal Declare` 區段最後
+  （PSEQCELL 條件 wire 之後、`Task Define` 之前），頂格、與前面的 wire 之間隔一空行。同一軸只宣告一次（row／col 由
+  sequenced 與 internal 維度共同決定）。`tests/test_internal_type.py::test_verilog_genvar_declared_last_in_internal_signal_section`
+  （紅→綠）。黃金輸出不受影響（goldens 無 genvar 或不含此排列）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

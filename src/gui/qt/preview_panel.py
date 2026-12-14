@@ -4,7 +4,18 @@ import copy
 import os
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QRunnable, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import (
+    QByteArray,
+    QEvent,
+    QObject,
+    QPoint,
+    QRunnable,
+    QSignalBlocker,
+    Qt,
+    QThreadPool,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QFont, QImage, QPainter, QPixmap, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -321,6 +332,9 @@ class PreviewPanel(QWidget):
         self._workers: set[_PreviewTask] = set()
         self._source_image = QPixmap()
         self._zoom: float | None = None
+        # 左鍵拖曳平移：按下時的滑鼠位置與捲軸值（僅在圖片溢出可視範圍時啟用）。
+        self._pan_origin: QPoint | None = None
+        self._pan_scroll = (0, 0)
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
         self._timer = QTimer(self)
@@ -564,6 +578,7 @@ class PreviewPanel(QWidget):
         position_key = _offset_key(document, cursor.position())
         top = view.firstVisibleBlock()
         top_line, top_text = top.blockNumber(), top.text()
+        left = view.horizontalScrollBar().value()
         view.setPlainText(text)
         lines = text.split("\n")
         document = view.document()
@@ -575,6 +590,9 @@ class PreviewPanel(QWidget):
         view.setTextCursor(restored)
         # setTextCursor 會捲到游標位置，因此最後才設定捲動，讓最上方的行優先。
         view.verticalScrollBar().setValue(_nearest_same_line(lines, top_text, top_line))
+        # 水平捲軸最後還原：setPlainText 會歸零，setTextCursor 會捲到游標欄位（游標常在行首）；
+        # 超出新文字範圍時由 Qt 夾在最右可捲範圍。
+        view.horizontalScrollBar().setValue(left)
 
     def _render_succeeded(
         self,
@@ -621,6 +639,7 @@ class PreviewPanel(QWidget):
             self.zoom_label.setText("—")
         else:
             self._replace_code_text(f"// 無法預覽：\n// {message}")
+        self._update_pan_cursor()
         self.renderCompleted.emit(language, "error")
 
     def _zoom_step(self, direction: int) -> None:
@@ -636,15 +655,56 @@ class PreviewPanel(QWidget):
         self._refresh_image()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if (
-            watched is self.image_scroll.viewport()
-            and event.type() == QEvent.Type.Wheel
-            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
-            and event.angleDelta().y() != 0
-        ):
-            self._zoom_step(1 if event.angleDelta().y() > 0 else -1)
-            return True
+        if watched is self.image_scroll.viewport():
+            if (
+                event.type() == QEvent.Type.Wheel
+                and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+                and event.angleDelta().y() != 0
+            ):
+                self._zoom_step(1 if event.angleDelta().y() > 0 else -1)
+                return True
+            if event.type() == QEvent.Type.Resize:
+                self._update_pan_cursor()
+            elif self._handle_pan_event(event):
+                return True
         return super().eventFilter(watched, event)
+
+    def _handle_pan_event(self, event: QEvent) -> bool:
+        scroll = self.image_scroll
+        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            if not self._can_pan():
+                return False
+            self._pan_origin = event.position().toPoint()
+            self._pan_scroll = (scroll.horizontalScrollBar().value(), scroll.verticalScrollBar().value())
+            scroll.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            return True
+        if event.type() == QEvent.Type.MouseMove and self._pan_origin is not None:
+            delta = event.position().toPoint() - self._pan_origin
+            scroll.horizontalScrollBar().setValue(self._pan_scroll[0] - delta.x())
+            scroll.verticalScrollBar().setValue(self._pan_scroll[1] - delta.y())
+            return True
+        if (
+            event.type() == QEvent.Type.MouseButtonRelease
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._pan_origin is not None
+        ):
+            self._pan_origin = None
+            self._update_pan_cursor()
+            return True
+        return False
+
+    def _can_pan(self) -> bool:
+        if self._source_image.isNull():
+            return False
+        viewport = self.image_scroll.viewport()
+        return self.image_label.width() > viewport.width() or self.image_label.height() > viewport.height()
+
+    def _update_pan_cursor(self) -> None:
+        viewport = self.image_scroll.viewport()
+        if self._can_pan():
+            viewport.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            viewport.unsetCursor()
 
     def _effective_zoom(self) -> float:
         if self._source_image.isNull():
@@ -669,6 +729,7 @@ class PreviewPanel(QWidget):
         self.zoom_label.setText(
             "Fit" if self._zoom is None else f"{round(zoom * 100)}%"
         )
+        self._update_pan_cursor()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
