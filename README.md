@@ -8,12 +8,8 @@
 
 - **節點編輯**：Input／Output／Internal 節點、Hi／Lo／Force 三段條件、群組內 AND／OR／XOR 運算、debounce 設定、
   output 的 **Enable Cell** 開關（關閉＝純組合輸出埠）；
-  **vector 節點**（一個 base 展開成 N 個 bit、每 bit 條件獨立）與 **parameter**（具名整數常數，vector 寬度可用公式引用）。
-  條件相依下拉在選取的相依為 vector 時**收合成一筆 base**（不逐 bit 展開）。**legacy 非維度向量**提供消費模式：
-  同索引（`base[i]`，對應目前 bit）、全部（`&`，整組 AND）、任一（`|`，整組 OR）、指定 bit；按新增時於 GUI 層展開成具體
-  `base[i]` 相依（儲存格式不變）。**維度向量**（有 `dim_params`）則改用相依列上的 **per-row 取法編輯器**（見下，§6）。
-  條件分頁的 bit 以**複選框**呈現（Shift 連選）：勾選多個 bit 時為**即時共編**——編輯錨點 bit 會同步套用到其他勾選 bit，
-  並自動替換同索引相依（`V[錨點]→V[目標]`，固定索引與 scalar 不動）。
+  **vector 節點**（維度 1～2 的一組元素，`base[i]`）與 **parameter**（具名整數常數，維度上限與寬度公式可引用）。
+  條件相依下拉在選取的相依為 vector 時**收合成一筆 base**：依賴存 base 名（如 `VOUT`），要引用哪個元素由相依列上的**取法**決定（見下，§6）；依賴不接受元素名（如 `VOUT[0]`，驗證器會報錯，舊檔請用遷移腳本轉換）。
 - **Internal 組合訊號**：以型別 button 選 Internal 的節點是**純組合 wire**——只有 Hi 條件（無 Lo／Force、無 debounce、無 Power Cell），
   不進模組埠、嚴格 module 內部。條件具完整表達力（可引用 input／output 準位或 output 的 Hi／Lo／Force、take 歸約、slice），
   也可引用另一個 internal；被引用時一律以**準位**取用（如 input）。用途：先把複雜運算式算到一個 internal，再用現有的
@@ -37,7 +33,7 @@
   （`PseqGeneratorNewFunction.txt` §6）。選項/預設/映射由單一規則模組 `core/take_rules.py` 依「輸出維度×被引用維度」決定：
   1 維引用＝相對偏移／指定絕對／全部AND／全部OR（全部AND/OR 可帶 row 上下界（下界 `lower`、上界 `upper`，缺省不限上界），即 `&oneDim[upper : lower]`，`NUM_ROW > upper >= lower >= 0`，預設為整條）；2 維引用＝row 偏移＋{指定 col／全 col OR／全 col AND}（全 col OR/AND 可帶 col 上下界（同上，缺省不限上界），即 `|bus[base*NUM_COL + upper : base*NUM_COL + lower]`，`NUM_COL > upper >= lower >= 0`，預設為整列），輸出 2 維再加
   row 偏移＋col 偏移（含完全對齊 `gv_row*C+gv_col`）。非法組合（§3.4 輸出缺 gv_col、§3.5 跨步 All-row）直接不顯示。
-  Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C／Excel 的 output take 尚未支援。
+  Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C 的 output take 尚未支援；Excel 匯出含向量時整體阻擋（見 Excel I/O）。純量節點引用向量時只列固定索引形狀（1 維 `ABS_ROW`、2 維 `ABS_2D`，預設索引 0，越界報錯）。
   1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；
   設定保存於 project JSON，屬 timing-only。Excel 尚不能保存 input take，含此設定時 Excel 匯出會明確拒絕。
 - **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件頁可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 以
@@ -52,13 +48,12 @@
   （軸選擇＋群組＋索引指派），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
   `PowerRail.wave_slices`（`InputWaveSlice{rows, axis, wave: InputWaveSpec}`，**非空才序列化**、只有 col 才輸出
   `axis` 鍵 → 舊檔／無切片 byte 不變）。因 input Signal Timing 僅供時序模擬、不進 Verilog，slice **不影響 golden**：
-  `build_timing_scenario` 依每個 bit 的 row/col 座標命中組、否則落 else；無切片則維持逐 bit（相容）。**legacy（無維度）
-  向量**仍用逐 bit 編輯器（比照 output 兩路並存）；Excel 不支援 input slice（只存 JSON/GUI）。
+  `build_timing_scenario` 依每個元素的 row/col 座標命中組、否則落 else；無切片則所有元素共用同一組 Hi/Lo。Excel 不支援 input slice（只存 JSON/GUI）。
 - **條件列拖曳排序**：Conditions 分頁的訊號列與群組卡片可直接拖曳重排（手感同 Node 清單，放開即生效、一步 undo；從標籤或空白處拖曳，下拉／勾選等控制項照常運作），已取代 Up/Down 按鈕。已保存的 Take 設定改以訊號名稱的 tooltip 標示（取代 More）；1D 維度的 slice 軸列隱藏。
 - **左欄高度**：Timing Signals 清單依訊號數動態調整，最多顯示 3 列，超過以捲軸查看；Dimensions 與 Timing Signals 的錯誤訊息平常隱藏，有錯誤才顯示，把空間讓給 Nodes。
 - **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
 - **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
-  頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量、legacy 向量、dimensioned slice 一致）。
+  頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量與維度 slice 一致）。
   分頁與條件卡片左緣和 output 對齊；分頁內 Mode 列與 wave 輸入框對齊卡片左緣、上方留 8px。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
@@ -67,7 +62,7 @@
   - Draw.io 電路圖（cell-centric 格線佈局，`drawio_*.py`）
   - 時序邏輯模擬引擎（供 Schemdraw 匯出使用，`timing_*.py`）
   - Schemdraw 時序圖（SVG／PNG／PDF，`schemdraw_export.py`）
-- **Excel I/O**：`.xlsx`／`.xlsm` 開啟與儲存、Nodes／Conditions／Lists 工作表、xlsm 內建 VBA Sync 按鈕（`excel_import.py`、`excel_export.py`）。
+- **Excel I/O**：`.xlsx`／`.xlsm` 開啟與儲存、Nodes／Conditions／Lists 工作表、xlsm 內建 VBA Sync 按鈕（`excel_import.py`、`excel_export.py`）。向量尚未支援：匯入 Width/Bits 大於 1 的節點會報錯（Width 填 1 或留空＝純量）；匯出含向量的專案會被阻擋並提示改用 JSON。
 - **即時預覽**：右側面板即時顯示 Verilog／C／Schemdraw，支援字級記憶、Undo／Redo、節點多選與拖拉重排。Schemdraw 預覽可按住 Ctrl 滾輪縮放（與 Verilog／C 的 Ctrl 縮放一致），Alt 仍為水平捲動；放大後圖片超出可視範圍時，可按住左鍵拖曳平移（游標變為手形）。
 
 ## 安裝與執行
@@ -138,8 +133,9 @@ Verilog／C／Draw.io／Schemdraw 的匯出一律經 `pipeline.export`：先 `va
 src/
   main.py                  正式 PySide6 GUI 進入點
   core/                    資料模型與共用基礎
-    config_models.py         PowerSeqConfig / PowerRail / ConditionConfig / VectorNode / Parameter、pulse 名稱解析
+    config_models.py         PowerSeqConfig / PowerRail / ConditionConfig / Parameter、pulse 名稱解析
     param_expr.py            width 公式求值（eval_width，ast 白名單；整數或引用 parameter）
+    vector_ref_migration.py  舊檔元素名引用（`VOUT[k]`）→ base 名＋Take 的一次性遷移（`migrate_config`）
     timing_models.py         InputWaveSpec / TimingScenario
     naming.py                safe_name / internal_sig（含 vector bit 名 FOO[2]→FOO_2）
     constants.py             DEP_HIGH / DEP_LOW
@@ -180,10 +176,7 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **身份／條件分層**：`PowerRail` 只保留身份（`name` / `seq_type` / `pulse_*` / `cycle_*` / `deb_*` / `init` / `force_val`），
   條件（`depends_on_{hi,lo,force}_*` 與對應 `get_*` 存取器）收進 `ConditionConfig`，`PowerRail` 以 `@property`
   委派，呼叫點、`cond_ir` 與五個後端零改動。
-- **Vector 節點**：`VectorNode`（`base` / `seq_type` / `width_expr` 字串 / 每 bit 的 `ConditionConfig`）的 `elaborate()`
-  依 `eval_width(width_expr)` 展開成 N 個獨立 `PowerRail`（canonical 名 `base[i]`），每個帶群組 metadata
-  （`group_base` / `bit_index` / `width_expr`）。config 以**扁平 rails + 群組 metadata** 保存：`to_dict` 把同群組收合成
-  一筆（保留 `width_expr` 字串）、`from_dict` 以 `eval_width(width_expr, parameters)` 展開。Verilog 把群組收合成一條 bus
+- **Vector 節點**：同一群組的元素以扁平 `PowerRail` 加群組 metadata（`group_base` / `bit_index` / `width_expr`）表示，canonical 名 `base[i]`；`config_models._expand_vector_dict` 依 `eval_width(width_expr, parameters)` 展開（舊的 `VectorNode` 類別已於 Vector 參照語意重構中移除）。config 以**扁平 rails + 群組 metadata** 保存：`to_dict` 把同群組收合成一筆（保留 `width_expr` 字串與 `dim_params`）、`from_dict` 展開。Verilog 把群組收合成一條 bus
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`
   並以索引 `base[i]` 引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N]`）+ `for`
@@ -198,13 +191,20 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **Signal 維度（`dim_params`）**：vector 群組可帶 0～2 個維度名（`PowerRail.dim_params`，row＝`dim_params[0]`、
   col＝`dim_params[1]`）。GUI 宣告頁用「維度 [0/1/2]」下拉＋Bits 維度下拉決定 `width_expr`（0→`"1"`、1→`P1`、
   2→`P1*P2`，沿用 `eval_width`），`dim_params` 隨群組收合進 `to_dict`（非空才輸出）/`from_dict` round-trip，
-  2D flat bus 的 Verilog 宣告即公式路徑 `[(P1*P2)-1:0]`。無 `dim_params` 的既有向量沿用原 `width_expr`（骨架不破壞舊檔）。
+  2D flat bus 的 Verilog 宣告即公式路徑 `[(P1*P2)-1:0]`。沒有 `dim_params` 的向量已不再支援：載入時直接報錯，請為它指定維度或改為純量節點。
 - **Input Timing 向量引用**：1D/2D input 的 Hi／Lo `Signal cond.` 可用與 output 相同的 take 選擇器；`hi_take_groups`／
   `lo_take_groups` 隨 input rail 與 Timing Scenario JSON 保存。這些 take 僅供時序模擬，不進 Verilog/C 條件；Excel 尚不支援，
   因此含 input take 的設定不能匯出成 Excel。
-- **舊檔相容**：`to_dict` / `from_dict` 就是存檔格式本身，無版本號、無 migration 層。舊 JSON 缺欄位一律給預設——
+- **舊檔相容**：`to_dict` / `from_dict` 就是存檔格式本身，無版本號。舊 JSON 缺欄位給預設——
   **無群組 metadata = 單一節點（`width_expr` 預設 `"1"`）**、**無 `parameters` = 空清單**；且 `to_dict` 僅在
   `parameters` 非空時才輸出該鍵，確保無 parameter 的舊檔產生的輸出 byte 不變（由 `tests/golden/` 鎖定）。
+- **Vector 參照語意的破壞性變更（需遷移）**：以下舊檔在本版起不再直接載入或匯出，請先遷移：
+  1. **沒有維度的向量**（無 `dim_params`）：載入時報錯；請為它指定維度，或改為純量節點。
+  2. **元素名引用**（依賴寫成 `VOUT[0]`）：驗證器報錯；改存 base 名 `VOUT` 加取法。`scripts/migrate_vector_refs.py` 可自動轉換（有 Take 只改名，無 Take 補等價固定索引 Take）。
+  3. **Excel**：匯入 Width/Bits 大於 1 的節點報錯（Width 填 1 或留空＝純量）；匯出含向量的專案被阻擋（請改用 JSON）。
+  4. **Width 為 1** 的節點一律視為純量。
+
+  遷移腳本用法：`python scripts/migrate_vector_refs.py`（預設 dry-run，只報告）；加 `--write` 才寫回。寫回前會比對遷移前後的 Verilog assign 行，不同即拒寫；重跑冪等。未指定檔案時處理 `output/*.json` 與根目錄 `powerseq.json`，也可直接傳入檔案路徑。
 
 ## 術語
 

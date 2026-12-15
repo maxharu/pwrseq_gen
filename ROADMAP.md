@@ -787,3 +787,14 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
   混用的 3 層巢狀閘渲染。
+- **Vector 參照語意重構（已完成，分支 `feat/take-upper-bound`）**：依賴改存 base 名、由取法決定引用哪個元素；沒有維度的向量與元素名引用退場。分步落地，每步一個本地 commit，`ci.bat` 全綠後才提交，未推送、未開 PR。
+  - 第 1–4 步：純量 owner 的固定索引不再崩潰（`952fe70`）；2D 固定索引形狀 `ABS_2D` 與越界報錯（`f20fb5a`）；`default_take` 依 owner 維度決定預設形狀（`4bcb896`）；依賴改存 base 名 `VOUT`，`rail_index` 指向 head、新增 `check_vector_base_refs`（`5f60f0f`）。
+  - 第 5 步：一次性遷移 `core/vector_ref_migration.py` 與 `scripts/migrate_vector_refs.py`（dry-run 預設、`--write` 才寫、寫回前比對 Verilog assign 行，`c8f0bff`）。
+  - 第 6 步：嚴格載入，沒有維度的向量載入即報錯；元素名引用與無 Take 的 base 引用改為驗證錯誤（`a883e9b`）。
+  - 第 7 步：移除 `VectorNode`、GUI legacy 逐 bit 選擇器與 linked 編輯、Node 清單 Legacy width 分支、Verilog 無維度分支；Excel 匯入 Width/Bits 大於 1 報錯（Width 1 仍為純量）；測試夾具統一為 `tests/vector_fixtures.py`（`c675227`）。
+  - 第 8 步：純量 owner 可設定對向量依賴的取法（1 維 `ABS_ROW`、2 維 `ABS_2D`），不再整列隱藏（`e20be78`）。
+  - 第 9 步：Excel 匯出含向量的專案由匯出閘門阻擋，比照 input take 的既有先例；純量專案匯出不受影響；Excel 範本與模組本身未修改（`6afdfbb`）。
+  - 第 10 步：文件同步（README、ROADMAP、`doc/FUTURE.md`、`project-standards`）。
+  **刻意的行為變更（需遷移，見 README「舊檔相容」）**：無維度向量拒絕載入；元素名引用（`VOUT[0]`）拒絕；Width 1 視為純量；Excel 匯入向量報錯、匯出含向量被阻擋。Excel 向量的後續待辦見 `doc/FUTURE.md`「Excel 向量與 take 支援」。
+  **已知缺口**：C 與 Excel 仍不寫 output 條件的 take（既有缺口）；`row=All 且 col=All` 的 2D 歸約無法表達 col 範圍（已由驗證器擋下）。
+  `tests/test_vector_ref_migration.py`、`tests/test_vector_strict_load.py`、`tests/test_vector_base_dep.py`、`tests/test_vector_generators.py`、`tests/test_excel_vector.py`、`tests/test_excel_export.py::TestExcelVectorExportGate`、`tests/test_qt_shell.py::test_scalar_owner_take_dropdown_offers_only_fixed_index`。
