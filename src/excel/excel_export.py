@@ -507,6 +507,17 @@ def _config_has_input_takes(config: PowerSeqConfig) -> bool:
     )
 
 
+def _vector_bases(config: PowerSeqConfig) -> list[str]:
+    """回傳含維度（dim_params 非空）的向量 base 名，去重並保留順序。"""
+    bases: list[str] = []
+    for rail in config.rails:
+        if rail.dim_params:
+            base = rail.group_base or rail.name
+            if base not in bases:
+                bases.append(base)
+    return bases
+
+
 def export_powerseq_to_excel(
     config: PowerSeqConfig,
     path: str,
@@ -514,6 +525,12 @@ def export_powerseq_to_excel(
     template_path: str | None = None,
 ) -> None:
     """Write config to Excel template format (.xlsx or .xlsm)."""
+    vectors = _vector_bases(config)
+    if vectors:
+        raise ValueError(
+            f"Excel 匯出暫不支援向量（{', '.join(vectors)}）；"
+            "請改用 JSON 專案匯出，或移除向量節點後再匯出 Excel。"
+        )
     if _config_has_input_takes(config):
         raise ValueError(
             "Excel export cannot preserve input timing vector takes; "

@@ -14,6 +14,7 @@ from core.config_models import PowerRail, PowerSeqConfig
 from core.constants import DEP_LOW
 from excel.excel_export import export_powerseq_to_excel, format_signal_cell
 from excel.excel_import import load_powerseq_from_excel
+from tests.vector_fixtures import dim_config, dim_vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMPLATE_XLSX = os.path.join(ROOT, "templates", "powerseq_nodes_template.xlsx")
@@ -234,6 +235,17 @@ class TestExcelTakeGuard:
         out = tmp_path / "input_take_override.xlsx"
 
         with pytest.raises(ValueError, match="cannot preserve input timing vector takes"):
+            export_powerseq_to_excel(cfg, str(out))
+
+        assert not out.exists()
+
+
+class TestExcelVectorExportGate:
+    def test_export_rejects_dimensioned_vector_without_creating_file(self, tmp_path):
+        cfg = dim_config([PowerRail("EN", seq_type="input"), *dim_vector("VOUT", "output", 2)])
+        out = tmp_path / "vector.xlsx"
+
+        with pytest.raises(ValueError, match="暫不支援向量.*VOUT"):
             export_powerseq_to_excel(cfg, str(out))
 
         assert not out.exists()
