@@ -2507,6 +2507,20 @@ def test_dependency_rows_alternate_background_within_each_group(window, tmp_path
     assert stripe(1, 0) == base
 
 
+def test_dependency_blocks_touch_without_gap(window, tmp_path):
+    # 同一群組內相鄰依賴區塊之間不留間隔（交替底色直接相接）；群組內其他列與第一個區塊之間的間距保留。
+    section = _open_mixed_take_owner(window, tmp_path, "block-gap.json")
+    card = section.findChild(QGroupBox, "conditionGroup-0")
+    rows = [section.findChild(QWidget, f"conditionRow-0-{ii}") for ii in range(3)]
+    tops = [row.mapTo(card, QPoint(0, 0)).y() for row in rows]
+    bottoms = [top + row.height() for top, row in zip(tops, rows)]
+    assert tops[1] == bottoms[0]
+    assert tops[2] == bottoms[1]
+    operation = section.findChild(QComboBox, "groupOperation-0")
+    operation_bottom = operation.mapTo(card, QPoint(0, operation.height())).y()
+    assert tops[0] > operation_bottom
+
+
 def test_row_stripes_follow_theme_palette(window, tmp_path):
     app = QApplication.instance()
     original = QPalette(app.palette())

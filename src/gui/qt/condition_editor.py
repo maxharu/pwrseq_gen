@@ -732,10 +732,15 @@ class ConditionSectionWidget(QWidget):
             controls.addWidget(remove_group)
             card_layout.addLayout(controls)
 
+            # 依賴區塊放在無間距的子版面：區塊之間相接；卡片內其他列與第一個區塊之間的間距仍由 card_layout 決定。
+            blocks_layout = QVBoxLayout()
+            blocks_layout.setContentsMargins(0, 0, 0, 0)
+            blocks_layout.setSpacing(0)
+            card_layout.addLayout(blocks_layout)
             dependency_rows: list[QWidget] = []
             for ii, name in enumerate(group):
                 row = self._build_condition_row(card, gi, ii, name)
-                card_layout.addWidget(row)
+                blocks_layout.addWidget(row)
                 dependency_rows.append(row)
             RowReorder(
                 card,
