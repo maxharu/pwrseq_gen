@@ -23,6 +23,7 @@ ROWOFF_SPEC_COL = "rowoff_spec_col"    # 2 維：row 偏移 + Specific col m
 ROWOFF_ALLCOL_OR = "rowoff_allcol_or"  # 2 維：row 偏移 + All col OR
 ROWOFF_ALLCOL_AND = "rowoff_allcol_and"  # 2 維：row 偏移 + All col AND
 ROWOFF_COLOFF = "rowoff_coloff"        # 2 維(輸出2維)：row 偏移 + col 偏移 gv_col±m
+ABS_2D = "abs_2d"                      # 2 維：指定絕對 row 索引 n + col 索引 m（純量 owner 只能用這類固定索引）
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ _FORMS = {
     ROWOFF_ALLCOL_AND: TakeForm(ROWOFF_ALLCOL_AND, "row偏移+全col AND", (("n", "row偏移值"), ("m", "col下界"))),
     ROWOFF_COLOFF: TakeForm(ROWOFF_COLOFF, "row偏移+col偏移",
                             (("n", "row偏移值"), ("m", "欄偏移"))),
+    ABS_2D: TakeForm(ABS_2D, "指定(絕對) row+col", (("n", "row索引"), ("m", "col索引"))),
 }
 
 
@@ -53,12 +55,15 @@ def take_forms(out_ndim: int, dep_ndim: int) -> list[TakeForm]:
     """回合法取法形狀清單（§3.4/§3.5 已收斂）。dep 0 維回空（直接引用）。"""
     if dep_ndim <= 0:
         return []
+    if out_ndim == 0:  # 純量 owner 沒有 gv 迴圈變數，只能用固定索引（Q8）
+        return [_FORMS[ABS_ROW]] if dep_ndim == 1 else [_FORMS[ABS_2D]]
     if dep_ndim == 1:
         return [_FORMS[i] for i in (REL_ROW, ABS_ROW, ALL_ROW_AND, ALL_ROW_OR)]
     # dep 2 維
     ids = [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND]
     if out_ndim == 2:  # 輸出有 gv_col 才可 col 偏移（§3.4）
         ids.append(ROWOFF_COLOFF)
+    ids.append(ABS_2D)  # 2 維固定索引（Q5：沒有 Take 的絕對引用也轉成此形狀）
     return [_FORMS[i] for i in ids]
 
 
@@ -124,6 +129,9 @@ def form_to_take(form_id: str | None, n: int = 0, m: int = 0, upper: int | None 
     if form_id == ROWOFF_COLOFF:
         return {"row": {"kind": "specific", "index": _row_expr(n)},
                 "col": {"kind": "specific", "index": _col_expr(m)}}
+    if form_id == ABS_2D:
+        return {"row": {"kind": "specific", "index": str(n)},
+                "col": {"kind": "specific", "index": str(m)}}
     raise ValueError(f"未知的 take 形狀: {form_id!r}")
 
 
@@ -156,10 +164,15 @@ def take_to_form(take: dict | None) -> tuple[str | None, int, int]:
         if rkind == "same" or idx.startswith(GV_ROW):
             return (REL_ROW, _parse_offset(idx or GV_ROW, GV_ROW), 0)
         return (ABS_ROW, int(idx), 0)
-    # 2 維 dep：row 恆相對偏移
+    # 2 維 dep：row 為相對偏移，或 ABS_2D 的固定 row 索引（不以 gv_row 開頭）
     ridx = str(row.get("index", GV_ROW)) if rkind != "same" else GV_ROW
-    n = _parse_offset(ridx, GV_ROW) if ridx.startswith(GV_ROW) else 0
     ckind = col.get("kind", "same")
+    if rkind == "specific" and not ridx.startswith(GV_ROW):
+        cidx = str(col.get("index", ""))
+        if ckind != "specific" or cidx.startswith(GV_COL):
+            raise ValueError("2 維固定 row 索引需搭配固定 col 索引")
+        return (ABS_2D, int(ridx), int(cidx))
+    n = _parse_offset(ridx, GV_ROW) if ridx.startswith(GV_ROW) else 0
     if ckind == "all":
         lower = int(col.get("lower", 0))  # col 下界回填 m slot
         return (ROWOFF_ALLCOL_AND if col.get("op") == "and" else ROWOFF_ALLCOL_OR, n, lower)

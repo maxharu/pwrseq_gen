@@ -481,3 +481,54 @@ class TestOldLowerKeyRejected:
         cfg.rails[1].depends_on_hi_take_groups = [[{"row": {"kind": "all", "op": "or", "lo": 1}}]]
         ok, _ = validate(cfg)
         assert not ok
+
+
+def _abs_index_config(row_take, col_take=None):
+    """SIG2 以固定索引引用 SIG4（NUM_CPU=2、NUM_CPU_MEM=4）：row_take／col_take 為 take 的 take 軸 dict。"""
+    sig4 = PowerRail(
+        "SIG4[0]", "output", group_base="SIG4", bit_index=0,
+        width_expr="NUM_CPU*NUM_CPU_MEM", dim_params=["NUM_CPU", "NUM_CPU_MEM"],
+    )
+    take = {"row": row_take}
+    if col_take is not None:
+        take["col"] = col_take
+    sig2 = PowerRail(
+        "SIG2[0]", "output",
+        depends_on_hi=["SIG4[0]"],
+        depends_on_hi_groups=[["SIG4[0]"]],
+        depends_on_hi_use_groups=[["hi"]],
+        depends_on_hi_take_groups=[[take]],
+    )
+    return PowerSeqConfig(
+        parameters=[Parameter("NUM_CPU", 2), Parameter("NUM_CPU_MEM", 4)],
+        dimensions=["NUM_CPU", "NUM_CPU_MEM"],
+        rails=[sig4, sig2],
+    )
+
+
+class TestAbsoluteIndexRange:
+    # Q9：固定索引（數字）必須落在對應維度內，越界報錯、不靜默夾值。
+    def test_row_index_out_of_range_reports(self):
+        cfg = _abs_index_config({"kind": "specific", "index": "2"}, {"kind": "specific", "index": "1"})
+        errs = check_take_bounds(cfg)
+        assert len(errs) == 1
+        assert "row" in errs[0] and "NUM_CPU" in errs[0]
+
+    def test_col_index_out_of_range_reports(self):
+        cfg = _abs_index_config({"kind": "specific", "index": "1"}, {"kind": "specific", "index": "4"})
+        errs = check_take_bounds(cfg)
+        assert len(errs) == 1
+        assert "col" in errs[0] and "NUM_CPU_MEM" in errs[0]
+
+    def test_negative_index_reports(self):
+        cfg = _abs_index_config({"kind": "specific", "index": "-1"}, {"kind": "specific", "index": "0"})
+        assert check_take_bounds(cfg)
+
+    def test_in_range_index_is_clean(self):
+        cfg = _abs_index_config({"kind": "specific", "index": "1"}, {"kind": "specific", "index": "3"})
+        assert check_take_bounds(cfg) == []
+
+    def test_symbolic_relative_index_is_not_range_checked(self):
+        # gv 相對偏移不是固定數字，不在這裡檢查（由 gv 範圍負責）
+        cfg = _abs_index_config({"kind": "specific", "index": "gv_row-1"}, {"kind": "same"})
+        assert check_take_bounds(cfg) == []

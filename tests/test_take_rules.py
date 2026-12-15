@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from core.take_expr import take_expr, take_from_dict
 from core.take_rules import (
+    ABS_2D,
     ABS_ROW,
     ALL_ROW_AND,
     ALL_ROW_OR,
@@ -40,18 +41,56 @@ class TestTakeForms:
     def test_dep2_out1_no_coloff(self):
         # §3.4：輸出 1 維沒有 gv_col，不得出現 col 偏移
         ids = _ids(1, 2)
-        assert ids == [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND]
+        assert ids == [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ABS_2D]
         assert ROWOFF_COLOFF not in ids
 
     def test_dep2_out2_has_coloff(self):
         ids = _ids(2, 2)
-        assert ids == [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ROWOFF_COLOFF]
+        assert ids == [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ROWOFF_COLOFF, ABS_2D]
 
     def test_strided_all_row_never_listed(self):
         # §3.5：2 維 dep 的清單不含任何「All row」形狀
         for out in (1, 2):
             for f in take_forms(out, 2):
                 assert "all_row" not in f.id
+
+
+class TestAbsoluteForms:
+    # Q8/Q9：純量 owner 只能用固定索引；2D 固定索引（row 索引 n、col 索引 m）為新形狀 ABS_2D。
+    def test_scalar_owner_only_fixed_index_forms(self):
+        assert _ids(0, 1) == [ABS_ROW]
+        assert _ids(0, 2) == [ABS_2D]
+
+    def test_abs_2d_listed_for_every_2d_dep(self):
+        assert _ids(1, 2) == [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ABS_2D]
+        assert _ids(2, 2) == [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND,
+                              ROWOFF_COLOFF, ABS_2D]
+
+    def test_abs_2d_form_fields(self):
+        forms = {f.id: f for f in take_forms(0, 2)}
+        assert forms[ABS_2D].needs == (("n", "row索引"), ("m", "col索引"))
+
+    def test_abs_2d_round_trip(self):
+        take = form_to_take(ABS_2D, 1, 2)
+        assert take == {"row": {"kind": "specific", "index": "1"},
+                        "col": {"kind": "specific", "index": "2"}}
+        assert take_to_form(take) == (ABS_2D, 1, 2)
+
+    def test_fixed_row_with_non_fixed_col_is_rejected(self):
+        # 固定 row 索引必須配固定 col 索引，否則無法對應任何形狀，不靜默解讀
+        take = {"row": {"kind": "specific", "index": "1"}, "col": {"kind": "same"}}
+        with pytest.raises(ValueError):
+            take_to_form(take)
+
+    def test_abs_2d_zero_index_round_trip(self):
+        take = form_to_take(ABS_2D, 0, 0)
+        assert take_to_form(take) == (ABS_2D, 0, 0)
+
+    def test_abs_2d_expr_is_row_major_fixed_element(self):
+        # 2D 固定索引產生 bus[row*NC + col]，與既有 take_expr 的 row/col 固定索引規則一致
+        row = take_from_dict({"kind": "specific", "index": "1"})
+        col = take_from_dict({"kind": "specific", "index": "2"})
+        assert take_expr("BUS", 2, row=row, col=col, col_size="NC") == "BUS[1*NC + 2]"
 
 
 class TestAllRowLowerBound:

@@ -161,6 +161,20 @@ def check_take_bounds(config: PowerSeqConfig) -> list[str]:
                 f"'{rail_name}' {axis} upper bound {upper} on '{dep}' must be < {dim} (max {max_value})"
             )
 
+    def _check_fixed(axis: str, rail_name: str, dep: str, node: dict, dim: str) -> None:
+        """固定索引（純數字）必須落在對應維度內（0..max-1）；gv 相對式不在此檢查。"""
+        if node.get("kind") != "specific":
+            return
+        raw = str(node.get("index", ""))
+        if not raw.lstrip("-").isdigit():
+            return
+        idx = int(raw)
+        max_value = param_values.get(dim)
+        if idx < 0 or (isinstance(max_value, int) and idx >= max_value):
+            errors.append(
+                f"'{rail_name}' {axis} index {idx} on '{dep}' must be in 0..{dim}-1 (max {max_value})"
+            )
+
     for rail in config.rails:
         for kind in ("hi", "lo", "force"):
             groups = getattr(rail, f"get_{kind}_groups")()
@@ -178,6 +192,10 @@ def check_take_bounds(config: PowerSeqConfig) -> list[str]:
                     if any(key in col for key in _RANGE_KEYS):
                         # col 範圍只允許 2 維來源（dims[1]）。
                         _check("col", rail.name, dep, col, dims[1] if len(dims) >= 2 else None)
+                    if dims:
+                        _check_fixed("row", rail.name, dep, row, dims[0])
+                    if len(dims) >= 2:
+                        _check_fixed("col", rail.name, dep, col, dims[1])
                     if (
                         row.get("kind") == "all"
                         and col.get("kind") == "all"
