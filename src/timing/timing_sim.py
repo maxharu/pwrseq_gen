@@ -294,7 +294,7 @@ def _input_take_coordinates(
         return None, None
     dims = rail.dim_params or []
     if not dims:
-        raise ValueError(f"{rail.name}: scalar input cannot use vector take")
+        return None, None  # 純量 input 沒有座標；固定索引 take 不需要 gv
     if len(dims) == 1:
         return rail.bit_index, None
     if len(dims) == 2:
