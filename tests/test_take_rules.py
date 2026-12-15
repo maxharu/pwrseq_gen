@@ -18,6 +18,7 @@ from core.take_rules import (
     ROWOFF_COLOFF,
     ROWOFF_SPEC_COL,
     default_form,
+    default_take,
     form_to_take,
     take_forms,
     take_to_form,
@@ -168,12 +169,33 @@ class TestDefault:
         assert default_form(1, 1) == (REL_ROW, 0, 0)
         assert default_form(2, 1) == (REL_ROW, 0, 0)
 
-    def test_dep2_default_specific_col0(self):
+    def test_dep2_default_owner1_specific_col0(self):
         assert default_form(1, 2) == (ROWOFF_SPEC_COL, 0, 0)
-        assert default_form(2, 2) == (ROWOFF_SPEC_COL, 0, 0)
+
+    def test_dep2_default_owner2_same_position(self):
+        # Q4 a：owner 2D 時預設與 owner 同位（row 偏移 0、col 偏移 0）
+        assert default_form(2, 2) == (ROWOFF_COLOFF, 0, 0)
+
+    def test_scalar_owner_default_fixed_index_zero(self):
+        # Q3/Q8：純量 owner 只能固定索引，預設索引 0
+        assert default_form(0, 1) == (ABS_ROW, 0, 0)
+        assert default_form(0, 2) == (ABS_2D, 0, 0)
 
     def test_dep0_none(self):
         assert default_form(1, 0) == (None, 0, 0)
+
+    def test_default_is_always_a_listed_form(self):
+        for out in (0, 1, 2):
+            for dep in (1, 2):
+                form_id, _, _ = default_form(out, dep)
+                assert form_id in _ids(out, dep), (out, dep, form_id)
+
+    def test_default_take_dict(self):
+        assert default_take(1, 1) == {"row": {"kind": "specific", "index": "gv_row"}}
+        assert default_take(0, 1) == {"row": {"kind": "specific", "index": "0"}}
+        assert default_take(0, 2) == {"row": {"kind": "specific", "index": "0"},
+                                      "col": {"kind": "specific", "index": "0"}}
+        assert default_take(1, 0) is None
 
 
 class TestRoundTrip:

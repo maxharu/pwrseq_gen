@@ -68,12 +68,27 @@ def take_forms(out_ndim: int, dep_ndim: int) -> list[TakeForm]:
 
 
 def default_form(out_ndim: int, dep_ndim: int) -> tuple[str | None, int, int]:
-    """預設形狀 (form_id, n, m)。dep 0 維回 (None, 0, 0)。"""
+    """預設形狀 (form_id, n, m)。dep 0 維回 (None, 0, 0)。
+
+    純量 owner（out 0 維）沒有 gv 迴圈變數，預設為固定索引 0（Q3/Q8）。
+    有維度 owner：1D 依賴取同位（oneDim[gv_row]）；2D 依賴 owner 為 2D 時取同位
+    （twoDim[gv_row*C + gv_col]），owner 為 1D 時維持 col 索引 0（Q4 a）。
+    """
     if dep_ndim <= 0:
         return (None, 0, 0)
+    if out_ndim == 0:
+        return (ABS_ROW, 0, 0) if dep_ndim == 1 else (ABS_2D, 0, 0)
     if dep_ndim == 1:
         return (REL_ROW, 0, 0)            # oneDim[gv_row]
+    if out_ndim == 2:
+        return (ROWOFF_COLOFF, 0, 0)      # twoDim[gv_row*C + gv_col]
     return (ROWOFF_SPEC_COL, 0, 0)        # twoDim[gv_row*C + 0]
+
+
+def default_take(out_ndim: int, dep_ndim: int) -> dict | None:
+    """預設形狀轉成 take dict（加入引用時寫入，Q4 a）。dep 0 維回 None。"""
+    form_id, n, m = default_form(out_ndim, dep_ndim)
+    return form_to_take(form_id, n, m)
 
 
 def _row_expr(n: int) -> str:
