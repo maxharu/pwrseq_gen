@@ -783,6 +783,12 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `tests/test_take_expr.py::TestUpperBound`、`tests/test_take_rules.py::TestUpperBoundRules`、`tests/test_vector_lower.py`、
   `tests/test_validator.py::TestTakeUpperBound`／`TestOldLowerKeyRejected`／`TestAllRowWithColRangeRejected`、`tests/test_drawio_cell.py`、`tests/test_dual_range_slider.py`、
   `tests/test_qt_shell.py`（上下界控制、滑桿寫入、非 All 形狀隱藏、大 Max 映射，紅→綠）。
+- **Take 排板對齊（已完成，分支 `feat/take-layout-align`）**：取法列跨列時欄位位置不一致（隱藏元件讓 Qt 把剩餘寬度分給標籤與下拉，數值框被推到右側）。
+  現改為固定區段 S1、S2、滑桿、S3：S1／S2 不用時保留寬度、S3 不用時不佔空間，剩餘寬度留在列尾。下拉寬度取所有形狀中最寬者（`QFontMetrics` 執行時量測，各列一致）；
+  區段標籤寬度取該區段所有可能文字中最寬者；Take 列高固定；統一間距常數 `TAKE_GAP = 6`。Take 標籤移除，下拉 tooltip 第一行為 `Take`、第二行說明形狀語意。
+  取法名稱與欄位標籤統一英文（`core/take_rules.py` 的 label 與 needs 同步改英文，形狀與 n／m／upper 語意不變）。名稱列順序改為 名稱 → 取法下拉 → Inv → Delete。
+  依賴列以交替底色區分（偶數 Base、奇數 AlternateBase，每個群組卡片重新起算，依賴區塊之間不加間距，主題切換時重算）。
+  `tests/test_qt_shell.py` 新增跨列幾何測試（同區段 x 位置一致、寬度與列高一致）、英文標籤、tooltip、名稱列順序、交替底色與主題切換（紅→綠）。黃金輸出未變。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

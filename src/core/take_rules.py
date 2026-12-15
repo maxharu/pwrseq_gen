@@ -35,20 +35,27 @@ class TakeForm:
 
 
 _FORMS = {
-    REL_ROW: TakeForm(REL_ROW, "相對偏移", (("n", "偏移值"),)),
-    ABS_ROW: TakeForm(ABS_ROW, "指定(絕對)", (("n", "索引"),)),
+    REL_ROW: TakeForm(REL_ROW, "Relative offset", (("n", "Offset"),)),
+    ABS_ROW: TakeForm(ABS_ROW, "Absolute", (("n", "Index"),)),
     # 1D All 的 n 是 row 下界：|oneDim[NUM_ROW-1 : n]，n=0 即整條 bus
-    ALL_ROW_AND: TakeForm(ALL_ROW_AND, "全部AND", (("n", "下界"),)),
-    ALL_ROW_OR: TakeForm(ALL_ROW_OR, "全部OR", (("n", "下界"),)),
-    ROWOFF_SPEC_COL: TakeForm(ROWOFF_SPEC_COL, "row偏移+指定col",
-                              (("n", "row偏移值"), ("m", "欄索引"))),
+    ALL_ROW_AND: TakeForm(ALL_ROW_AND, "All AND", (("n", "Lower"),)),
+    ALL_ROW_OR: TakeForm(ALL_ROW_OR, "All OR", (("n", "Lower"),)),
+    ROWOFF_SPEC_COL: TakeForm(ROWOFF_SPEC_COL, "Row + col index",
+                              (("n", "Row offset"), ("m", "Col index"))),
     # All col 的 m 是 col 下界：|bus[base*C + C-1 : base*C + m]，m=0 即整列連續窗（複用 m slot）
-    ROWOFF_ALLCOL_OR: TakeForm(ROWOFF_ALLCOL_OR, "row偏移+全col OR", (("n", "row偏移值"), ("m", "col下界"))),
-    ROWOFF_ALLCOL_AND: TakeForm(ROWOFF_ALLCOL_AND, "row偏移+全col AND", (("n", "row偏移值"), ("m", "col下界"))),
-    ROWOFF_COLOFF: TakeForm(ROWOFF_COLOFF, "row偏移+col偏移",
-                            (("n", "row偏移值"), ("m", "欄偏移"))),
-    ABS_2D: TakeForm(ABS_2D, "指定(絕對) row+col", (("n", "row索引"), ("m", "col索引"))),
+    ROWOFF_ALLCOL_OR: TakeForm(ROWOFF_ALLCOL_OR, "Row + all col OR",
+                               (("n", "Row offset"), ("m", "Col lower"))),
+    ROWOFF_ALLCOL_AND: TakeForm(ROWOFF_ALLCOL_AND, "Row + all col AND",
+                                (("n", "Row offset"), ("m", "Col lower"))),
+    ROWOFF_COLOFF: TakeForm(ROWOFF_COLOFF, "Row + col offset",
+                            (("n", "Row offset"), ("m", "Col offset"))),
+    ABS_2D: TakeForm(ABS_2D, "Absolute row+col", (("n", "Row index"), ("m", "Col index"))),
 }
+
+
+def all_forms() -> list[TakeForm]:
+    """全部取法形狀（與 out/dep 維度無關），供 UI 量測下拉的統一寬度。"""
+    return list(_FORMS.values())
 
 
 def take_forms(out_ndim: int, dep_ndim: int) -> list[TakeForm]:

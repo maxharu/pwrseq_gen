@@ -69,7 +69,7 @@ class TestAbsoluteForms:
 
     def test_abs_2d_form_fields(self):
         forms = {f.id: f for f in take_forms(0, 2)}
-        assert forms[ABS_2D].needs == (("n", "row索引"), ("m", "col索引"))
+        assert forms[ABS_2D].needs == (("n", "Row index"), ("m", "Col index"))
 
     def test_abs_2d_round_trip(self):
         take = form_to_take(ABS_2D, 1, 2)
@@ -98,14 +98,14 @@ class TestAllRowLowerBound:
     def test_all_forms_expose_lower_bound_field(self):
         # 1D All 歸約的 n 是 row 下界（|oneDim[NUM_ROW-1 : n]），UI 要有數字欄
         forms = {f.id: f for f in take_forms(1, 1)}
-        assert forms[ALL_ROW_AND].needs == (("n", "下界"),)
-        assert forms[ALL_ROW_OR].needs == (("n", "下界"),)
+        assert forms[ALL_ROW_AND].needs == (("n", "Lower"),)
+        assert forms[ALL_ROW_OR].needs == (("n", "Lower"),)
 
     def test_all_col_forms_expose_col_lower_bound_field(self):
         # 2D All col 歸約複用 m slot 當 col 下界（Q5），UI 要有第二欄
         forms = {f.id: f for f in take_forms(1, 2)}
-        assert forms[ROWOFF_ALLCOL_OR].needs == (("n", "row偏移值"), ("m", "col下界"))
-        assert forms[ROWOFF_ALLCOL_AND].needs == (("n", "row偏移值"), ("m", "col下界"))
+        assert forms[ROWOFF_ALLCOL_OR].needs == (("n", "Row offset"), ("m", "Col lower"))
+        assert forms[ROWOFF_ALLCOL_AND].needs == (("n", "Row offset"), ("m", "Col lower"))
 
     def test_all_col_lower_bound_round_trip(self):
         # form_to_take 寫 col.lower、take_to_form 回填 m；lower=0 不寫出
