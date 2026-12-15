@@ -23,6 +23,8 @@ from core.cond_edit import CondEditModel, is_const_dep
 from core.config_models import Parameter, PowerRail, SliceGroup
 from core.constants import DEP_HIGH, DEP_LOW
 from core.take_rules import (
+    ALL_ROW_AND,
+    ALL_ROW_OR,
     REL_ROW,
     ROWOFF_ALLCOL_AND,
     ROWOFF_ALLCOL_OR,
@@ -30,9 +32,12 @@ from core.take_rules import (
     ROWOFF_SPEC_COL,
     default_form,
     form_to_take,
+    has_upper_bound,
     take_forms,
     take_to_form,
+    take_upper,
 )
+from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.row_reorder import RowReorder
 from gui.qt.spin_width import two_digit_spin_width
 from gui.qt.vector_edit import LinkedBitCheckBox, copy_output_conditions
@@ -43,6 +48,11 @@ SliceConditionEdit = Callable[[PowerRail, Callable[[], object]], None]
 _ROW_OFFSET_FORMS = frozenset(
     {REL_ROW, ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ROWOFF_COLOFF}
 )
+# All 軸下界的欄位：1D 全 AND/OR 用 n，2D 全 col 用 m；上下界限制在 0..Max-1。
+_ONE_DIM_ALL_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR})
+_COL_ALL_FORMS = frozenset({ROWOFF_ALLCOL_AND, ROWOFF_ALLCOL_OR})
+_INT32_MIN = -2_147_483_648
+_INT32_MAX = 2_147_483_647
 
 _USE_OPTIONS = (
     ("Node", "self"),
@@ -82,6 +92,7 @@ class ScalarConditionEditor(QWidget):
         self._slice_active_group = 0
         self._slice_next_group = 1
         self._slice_parameters: Sequence[Parameter] = ()
+        self._parameters: Sequence[Parameter] = ()
         self._slice_controls: QWidget | None = None
         self._slice_assignments: QGridLayout | None = None
         self._slice_group_selector: QComboBox | None = None
@@ -111,6 +122,7 @@ class ScalarConditionEditor(QWidget):
         self._legacy_vector_rails = ()
         self._legacy_vector_checks = []
         self._all_condition_rails = rails
+        self._parameters = parameters
         self._details_host = QWidget(self)
         self._details_layout = QVBoxLayout(self._details_host)
         self._details_layout.setContentsMargins(0, 0, 0, 0)
@@ -429,6 +441,7 @@ class ScalarConditionEditor(QWidget):
                 self._all_condition_rails,
                 self._on_slice_condition_edit,
                 parent=self._slice_condition_host,
+                parameters=self._parameters,
             )
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
@@ -486,6 +499,7 @@ class ScalarConditionEditor(QWidget):
                 rails,
                 on_edit or self._on_edit,
                 parent=self._details_host,
+                parameters=self._parameters,
             )
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
@@ -577,11 +591,13 @@ class ConditionSectionWidget(QWidget):
         on_edit: ConditionEdit,
         parent: QWidget | None = None,
         model: CondEditModel | None = None,
+        parameters: Sequence[Parameter] = (),
     ):
         super().__init__(parent)
         self.rail = rail
         self.kind = kind
         self.model = model if model is not None else CondEditModel.from_rail(rail, kind)
+        self._parameter_values = {item.name: int(item.value) for item in parameters}
         self._options = list(options)
         self._label_to_value = {label: value for value, label in self._options}
         self._all_rails = list(rails)
@@ -810,6 +826,7 @@ class ConditionSectionWidget(QWidget):
         current_take = self.model.take[gi][ii]
         try:
             form_id, n, m = take_to_form(current_take)
+            upper = take_upper(current_take)
         except (TypeError, ValueError):
             invalid = QLabel("Saved Take settings are invalid and were left unchanged.", parent)
             invalid.setWordWrap(True)
@@ -851,23 +868,87 @@ class ConditionSectionWidget(QWidget):
         n_label.setObjectName(f"takeNLabel-{gi}-{ii}")
         n_value = QSpinBox(editor)
         n_value.setObjectName(f"takeN-{gi}-{ii}")
-        n_value.setRange(-2_147_483_648, 2_147_483_647)
         n_value.setFixedWidth(two_digit_spin_width(editor))
-        n_value.setValue(n)
         m_label = QLabel(editor)
         m_label.setObjectName(f"takeMLabel-{gi}-{ii}")
         m_value = QSpinBox(editor)
         m_value.setObjectName(f"takeM-{gi}-{ii}")
-        m_value.setRange(-2_147_483_648, 2_147_483_647)
         m_value.setFixedWidth(two_digit_spin_width(editor))
-        m_value.setValue(m)
+        # All 軸是依賴向量的最後一維（1D：row；2D：col）；上限為該維度 parameter 的 Max-1，未知則不設限。
+        axis_dim = list(target.dim_params or [])[-1]
+        axis_max = self._parameter_values.get(axis_dim)
+        top = axis_max - 1 if axis_max is not None and axis_max >= 1 else _INT32_MAX
+        slider = DualRangeSlider(top, editor)
+        slider.setObjectName(f"takeRange-{gi}-{ii}")
+        upper_label = QLabel(editor)
+        upper_label.setObjectName(f"takeUpperLabel-{gi}-{ii}")
+        upper_value = QSpinBox(editor)
+        upper_value.setObjectName(f"takeUpper-{gi}-{ii}")
+        upper_value.setFixedWidth(two_digit_spin_width(editor))
         layout.addWidget(n_label)
         layout.addWidget(n_value)
         layout.addWidget(m_label)
         layout.addWidget(m_value)
+        layout.addWidget(slider, stretch=1)
+        layout.addWidget(upper_label)
+        layout.addWidget(upper_value)
+
+        def apply_form_ranges(form_id: str) -> None:
+            """依形狀設定數值框範圍（不發出編輯）：All 軸的下界與上界限制在 0..top，其餘維持 32 位元範圍。"""
+            n_range = (0, top) if form_id in _ONE_DIM_ALL_FORMS else (_INT32_MIN, _INT32_MAX)
+            m_range = (0, top) if form_id in _COL_ALL_FORMS else (_INT32_MIN, _INT32_MAX)
+            for spin, value_range in (
+                (n_value, n_range),
+                (m_value, m_range),
+                (upper_value, (0, top)),
+            ):
+                with QSignalBlocker(spin):
+                    spin.setRange(*value_range)
+
+        def lower_spin_for(form_id: str) -> QSpinBox:
+            return n_value if form_id in _ONE_DIM_ALL_FORMS else m_value
+
+        def constrain_range() -> None:
+            """All 形狀的上下界互相限制（下界 ≤ 上界）並同步滑桿；不發出編輯。"""
+            form_id = selector.currentData()
+            if not has_upper_bound(form_id):
+                return
+            lower_spin = lower_spin_for(form_id)
+            with QSignalBlocker(lower_spin), QSignalBlocker(upper_value):
+                upper_value.setMinimum(lower_spin.value())
+                lower_spin.setMaximum(upper_value.value())
+            slider.set_values(lower_spin.value(), upper_value.value())
+
+        def write_range(lower: int, upper: int) -> None:
+            """滑桿拖動：一次寫入上下界，數值框與模型各只發出一次編輯（一步 undo）。"""
+            lower_spin = lower_spin_for(selector.currentData())
+            with QSignalBlocker(lower_spin), QSignalBlocker(upper_value):
+                lower_spin.setMaximum(top)
+                upper_value.setMinimum(0)
+                lower_spin.setValue(lower)
+                upper_value.setValue(upper)
+            constrain_range()
+            commit()
+
+        def arrange_widgets(form_id: str) -> None:
+            """依形狀排列版面與 Tab 順序：全軸為 上界—滑桿—下界（畫面左上界、右下界）；2D col 前面保留 row 偏移。"""
+            if form_id in _ONE_DIM_ALL_FORMS:
+                ordered = [upper_label, upper_value, slider, n_label, n_value, m_label, m_value]
+            elif form_id in _COL_ALL_FORMS:
+                ordered = [n_label, n_value, upper_label, upper_value, slider, m_label, m_value]
+            else:
+                ordered = [n_label, n_value, m_label, m_value, slider, upper_label, upper_value]
+            for widget in ordered:
+                layout.removeWidget(widget)
+            for widget in ordered:
+                layout.addWidget(widget, stretch=1 if widget is slider else 0)
+            focus_chain = [widget for widget in ordered if widget in (n_value, m_value, upper_value, slider)]
+            for before, after in zip(focus_chain, focus_chain[1:]):
+                QWidget.setTabOrder(before, after)
 
         def update_visibility() -> None:
             form_id = selector.currentData()
+            arrange_widgets(form_id)
             needs = needs_by_id.get(form_id, ())
             n_label.setText(field_label(form_id, "n"))
             m_label.setText(field_label(form_id, "m"))
@@ -875,19 +956,43 @@ class ConditionSectionWidget(QWidget):
             n_value.setVisible(any(need[0] == "n" for need in needs))
             m_label.setVisible(any(need[0] == "m" for need in needs))
             m_value.setVisible(any(need[0] == "m" for need in needs))
+            ranged = has_upper_bound(form_id)
+            upper_label.setText("col上界" if form_id in _COL_ALL_FORMS else "上界")
+            slider.setVisible(ranged)
+            upper_label.setVisible(ranged)
+            upper_value.setVisible(ranged)
+            apply_form_ranges(form_id)
+            constrain_range()
 
         def commit() -> None:
             selected_form = selector.currentData()
-            updated_take = form_to_take(selected_form, n_value.value(), m_value.value())
+            upper = None
+            if has_upper_bound(selected_form) and upper_value.value() < top:
+                upper = upper_value.value()  # 等於 top（Max-1）即為不限上界，不寫 upper 鍵
+            updated_take = form_to_take(
+                selected_form, n_value.value(), m_value.value(), upper,
+            )
             if self.model.take[gi][ii] != updated_take:
                 self._edit(
                     lambda: self.model.take[gi].__setitem__(ii, updated_take)
                 )
 
+        def on_spin_changed(*_: object) -> None:
+            constrain_range()
+            commit()
+
+        # 先設範圍再設值：存檔的值不會被預設的 32 位元範圍或 All 範圍錯誤截斷。
+        apply_form_ranges(form_id)
+        n_value.setValue(n)
+        m_value.setValue(m)
+        upper_value.setValue(top if upper is None else upper)
+
         selector.currentIndexChanged.connect(update_visibility)
         selector.currentIndexChanged.connect(commit)
-        n_value.valueChanged.connect(commit)
-        m_value.valueChanged.connect(commit)
+        n_value.valueChanged.connect(on_spin_changed)
+        m_value.valueChanged.connect(on_spin_changed)
+        upper_value.valueChanged.connect(on_spin_changed)
+        slider.rangeChanged.connect(write_range)
         update_visibility()
         return editor
 

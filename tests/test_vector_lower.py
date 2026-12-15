@@ -52,28 +52,28 @@ def _tref(**kw):
 
 
 def test_take_reduction_1d_all_whole_and_lo():
-    # 1D ALL lo=0 → 整條 [N-1:0]；lo=2 → [N-1:2]
+    # 1D ALL lower=0 → 整條 [N-1:0]；lower=2 → [N-1:2]
     r0 = _tref(base="BUS", use="level", ref_ndim=1,
-               row=_Take(kind="all", op="or", lo=0), row_size="N")
+               row=_Take(kind="all", op="or", lower=0), row_size="N")
     assert take_reduction(r0, {"N": 4}, 0, None) == ("BUS", None, 0, 3, "or")
     r2 = _tref(base="BUS", use="level", ref_ndim=1,
-               row=_Take(kind="all", op="and", lo=2), row_size="N")
+               row=_Take(kind="all", op="and", lower=2), row_size="N")
     assert take_reduction(r2, {"N": 4}, 0, None) == ("BUS", None, 2, 3, "and")
 
 
 def test_take_reduction_2d_row_fixed_col_all():
-    # row specific "0" + col ALL → (base, row=0, lo=col.lo, hi=M-1, op)
+    # row specific "0" + col ALL → (base, row=0, lower=col.lower, hi=M-1, op)
     r = _tref(base="BUS", use="level", ref_ndim=2,
               row=_Take(kind="specific", index="0"),
-              col=_Take(kind="all", op="or", lo=0),
+              col=_Take(kind="all", op="or", lower=0),
               row_size="NR", col_size="NC")
     assert take_reduction(r, {"NR": 2, "NC": 2}, 1, 0) == ("BUS", 0, 0, 1, "or")
 
 
 def test_take_reduction_2d_both_all_flat_whole():
     r = _tref(base="BUS", use="level", ref_ndim=2,
-              row=_Take(kind="all", op="or", lo=0),
-              col=_Take(kind="all", op="or", lo=0),
+              row=_Take(kind="all", op="or", lower=0),
+              col=_Take(kind="all", op="or", lower=0),
               row_size="NR", col_size="NC")
     assert take_reduction(r, {"NR": 2, "NC": 2}, 0, 0) == ("BUS", None, 0, 3, "or")
 
@@ -81,7 +81,7 @@ def test_take_reduction_2d_both_all_flat_whole():
 def test_take_reduction_none_for_non_level_or_single_elem():
     # use=hi → None（維持攤開）
     r_hi = _tref(base="BUS", use="hi", ref_ndim=1,
-                 row=_Take(kind="all", op="or", lo=0), row_size="N")
+                 row=_Take(kind="all", op="or", lower=0), row_size="N")
     assert take_reduction(r_hi, {"N": 4}, 0, None) is None
     # 單一元素（Same）→ None
     r_same = _tref(base="BUS", use="level", ref_ndim=1,
@@ -121,7 +121,7 @@ def test_take_1d_offset_out_of_range_is_low():
 
 def test_take_1d_all_with_lower_bound():
     ref = TakeRef(base="BUS", use="level", ref_ndim=1,
-                  row=Take(kind="all", op="or", lo=1), row_size="NR")
+                  row=Take(kind="all", op="or", lower=1), row_size="NR")
     got = materialize_take(ref, {"NR": 3}, 0, None)
     assert got == Group("or", (Level("BUS[1]"), Level("BUS[2]")))
 
@@ -130,7 +130,7 @@ def test_take_1d_all_with_lower_bound():
 def test_take_2d_rowoff_allcol_or_lower_bound():
     ref = TakeRef(base="BUS", use="level", ref_ndim=2,
                   row=Take(kind="specific", index="gv_row"),
-                  col=Take(kind="all", op="or", lo=1),
+                  col=Take(kind="all", op="or", lower=1),
                   row_size="NR", col_size="NC")
     got = materialize_take(ref, {"NR": 2, "NC": 3}, 1, 0)
     # base_row=1, col in 1..2 → flat 1*3+1=4, 1*3+2=5
@@ -144,6 +144,38 @@ def test_take_2d_specific_col():
                   row_size="NR", col_size="NC")
     got = materialize_take(ref, {"NR": 2, "NC": 3}, 1, 0)
     assert got == Level("BUS[3]")  # 1*3 + 0
+
+
+def test_take_1d_all_with_upper_bound_is_explicit_range():
+    # 上界 upper=1：[1 : 0] → 0..1（不是缺省的整條 NR-1）
+    ref = TakeRef(base="BUS", use="level", ref_ndim=1,
+                  row=Take(kind="all", op="or", upper=1), row_size="NR")
+    got = materialize_take(ref, {"NR": 3}, 0, None)
+    assert got == Group("or", (Level("BUS[0]"), Level("BUS[1]")))
+
+
+def test_take_2d_col_all_with_upper_bound():
+    ref = TakeRef(base="BUS", use="level", ref_ndim=2,
+                  row=Take(kind="specific", index="gv_row"),
+                  col=Take(kind="all", op="or", upper=1),
+                  row_size="NR", col_size="NC")
+    got = materialize_take(ref, {"NR": 2, "NC": 3}, 1, 0)
+    # base_row=1，col 0..1 → flat 3、4
+    assert got == Group("or", (Level("BUS[3]"), Level("BUS[4]")))
+
+
+def test_take_reduction_1d_upper_and_lower_explicit():
+    r = _tref(base="BUS", use="level", ref_ndim=1,
+              row=_Take(kind="all", op="and", lower=1, upper=2), row_size="N")
+    assert take_reduction(r, {"N": 4}, 0, None) == ("BUS", None, 1, 2, "and")
+
+
+def test_take_reduction_2d_col_upper_is_hi():
+    r = _tref(base="BUS", use="level", ref_ndim=2,
+              row=_Take(kind="specific", index="0"),
+              col=_Take(kind="all", op="or", upper=1),
+              row_size="NR", col_size="NC")
+    assert take_reduction(r, {"NR": 2, "NC": 3}, 1, 0) == ("BUS", 0, 0, 1, "or")
 
 
 def test_take_2d_all_all_same_op():

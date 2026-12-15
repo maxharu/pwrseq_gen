@@ -36,8 +36,16 @@ from core.config_models import (
     build_timing_scenario,
 )
 from core.constants import DEP_HIGH
-from core.take_rules import ABS_ROW, ROWOFF_ALLCOL_OR, ROWOFF_COLOFF, ROWOFF_SPEC_COL
+from core.take_rules import (
+    ABS_ROW,
+    ALL_ROW_AND,
+    ALL_ROW_OR,
+    ROWOFF_ALLCOL_OR,
+    ROWOFF_COLOFF,
+    ROWOFF_SPEC_COL,
+)
 from gui.qt.dimension_editor import DimensionEditor
+from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.main_window import QtMainWindow
 from gui.settings import GuiSettings, RecentFiles
 
@@ -1277,6 +1285,248 @@ def test_take_offset_spins_fit_two_digits_at_larger_font(window, tmp_path):
     finally:
         app.setFont(original_font)
         _settle_layout()
+
+
+def _open_vector_take_input(window, tmp_path, name, dims, parameters, width, take=None):
+    # 輸入 VIN 的 Hi 條件依賴向量 VOUT[0]；dims 為維度名、parameters 提供各維度上限，take 可預先存入既有取法。
+    vin = VectorNode(base="VIN", seq_type="input", width_expr=width).elaborate()
+    vout = VectorNode(base="VOUT", seq_type="output", width_expr=width).elaborate()
+    for rail in vin + vout:
+        rail.dim_params = list(dims)
+    for rail in vin:
+        rail.hi_mode = "depends"
+        rail.hi_groups = [["VOUT[0]"]]
+    if take is not None:
+        vin[0].hi_take_groups = [[take]]
+    config = PowerSeqConfig(
+        rails=[*vin, *vout],
+        parameters=parameters,
+        dimensions=list(dims),
+    )
+    source_path = tmp_path / name
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.node_tabs.setCurrentIndex(1)
+    window.show()
+    return window.input_wave_editor.side_editors["hi"].condition_section
+
+
+def test_all_row_take_shows_lower_slider_and_upper_controls(window, tmp_path):
+    # 1D 全 OR：下界沿用 n 欄，右側出現滑桿與上界數值框；上下界範圍皆為 0..Max-1，m 欄隱藏。
+    section = _open_vector_take_input(
+        window, tmp_path, "all-row-range.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    lower = section.findChild(QSpinBox, "takeN-0-0")
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    slider = section.findChild(DualRangeSlider, "takeRange-0-0")
+    assert lower is not None and upper is not None and slider is not None
+    assert section.findChild(QLabel, "takeNLabel-0-0").text() == "下界"
+    assert section.findChild(QLabel, "takeUpperLabel-0-0").text() == "上界"
+    assert (lower.minimum(), lower.maximum()) == (0, 7)
+    assert (upper.minimum(), upper.maximum()) == (0, 7)
+    assert not slider.isHidden() and not upper.isHidden()
+    assert section.findChild(QSpinBox, "takeM-0-0").isHidden()
+
+
+def _next_focus_outside(widget):
+    # QSpinBox 的焦點鏈會先經過其內部 QLineEdit，跳過自身子元件後才是畫面上的下一個控件。
+    following = widget.nextInFocusChain()
+    while widget.isAncestorOf(following):
+        following = following.nextInFocusChain()
+    return following
+
+
+def test_all_row_take_places_upper_left_of_slider_and_lower_right(window, tmp_path):
+    # 1D 全 OR：版面為 上界［spin］—滑桿—下界［spin］（上界在左、下界在右）。
+    section = _open_vector_take_input(
+        window, tmp_path, "all-row-order-layout.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    layout = section.findChild(QWidget, "takeEditor-0-0").layout()
+    upper_label = section.findChild(QLabel, "takeUpperLabel-0-0")
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    slider = section.findChild(DualRangeSlider, "takeRange-0-0")
+    lower_label = section.findChild(QLabel, "takeNLabel-0-0")
+    lower = section.findChild(QSpinBox, "takeN-0-0")
+    assert layout.indexOf(upper_label) < layout.indexOf(upper) < layout.indexOf(slider)
+    assert layout.indexOf(slider) < layout.indexOf(lower_label) < layout.indexOf(lower)
+
+
+def test_two_d_col_all_take_places_row_offset_first_then_col_upper_left(window, tmp_path):
+    # 2D row 偏移＋全 col：row偏移［n］ col上界［spin］—滑桿—col下界［m］。
+    section = _open_vector_take_input(
+        window, tmp_path, "col-range-layout.json", ["ROWS", "COLS"],
+        [Parameter("ROWS", 2), Parameter("COLS", 5)], "10",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
+    layout = section.findChild(QWidget, "takeEditor-0-0").layout()
+    row_offset = section.findChild(QSpinBox, "takeN-0-0")
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    slider = section.findChild(DualRangeSlider, "takeRange-0-0")
+    col_lower_label = section.findChild(QLabel, "takeMLabel-0-0")
+    col_lower = section.findChild(QSpinBox, "takeM-0-0")
+    assert layout.indexOf(row_offset) < layout.indexOf(upper) < layout.indexOf(slider)
+    assert layout.indexOf(slider) < layout.indexOf(col_lower_label) < layout.indexOf(col_lower)
+
+
+def test_all_row_tab_order_visits_upper_then_slider_then_lower(window, tmp_path):
+    # Tab 焦點順序跟畫面一致：上界 → 滑桿（上界把手、下界把手）→ 下界。
+    section = _open_vector_take_input(
+        window, tmp_path, "all-row-tab-order.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    slider = section.findChild(DualRangeSlider, "takeRange-0-0")
+    lower = section.findChild(QSpinBox, "takeN-0-0")
+    assert _next_focus_outside(upper) is slider
+    assert _next_focus_outside(slider) is lower
+
+
+def test_all_row_upper_defaults_to_unlimited_and_bounds_write_keys(window, tmp_path):
+    # 預設上界＝Max-1（不限上界，不寫 upper 鍵）；設定下界／上界才寫入對應鍵。
+    section = _open_vector_take_input(
+        window, tmp_path, "all-row-keys.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    lower = section.findChild(QSpinBox, "takeN-0-0")
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    assert upper.value() == 7
+    assert window.config.rails[0].hi_take_groups == [[{"row": {"kind": "all", "op": "or"}}]]
+
+    lower.setValue(1)
+    upper.setValue(3)
+    assert window.config.rails[0].hi_take_groups == [
+        [{"row": {"kind": "all", "op": "or", "lower": 1, "upper": 3}}]
+    ]
+    upper.setValue(7)  # 最右端（Max-1）＝不限上界
+    assert window.config.rails[0].hi_take_groups == [
+        [{"row": {"kind": "all", "op": "or", "lower": 1}}]
+    ]
+
+
+def test_lower_spin_cannot_exceed_upper(window, tmp_path):
+    section = _open_vector_take_input(
+        window, tmp_path, "all-row-order.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    lower = section.findChild(QSpinBox, "takeN-0-0")
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    upper.setValue(2)
+    lower.setValue(5)
+    # 下界被夾到上界 2；upper == lower 是允許的（Q6）
+    assert lower.value() == 2
+    assert window.config.rails[0].hi_take_groups == [
+        [{"row": {"kind": "all", "op": "or", "lower": 2, "upper": 2}}]
+    ]
+
+
+def test_slider_drag_writes_both_bounds_as_one_undo_step(window, tmp_path):
+    section = _open_vector_take_input(
+        window, tmp_path, "all-row-slider.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    lower = section.findChild(QSpinBox, "takeN-0-0")
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    slider = section.findChild(DualRangeSlider, "takeRange-0-0")
+    before = window.config.rails[0].hi_take_groups
+
+    slider.rangeChanged.emit(2, 5)
+    assert (lower.value(), upper.value()) == (2, 5)
+    assert window.config.rails[0].hi_take_groups == [
+        [{"row": {"kind": "all", "op": "or", "lower": 2, "upper": 5}}]
+    ]
+    window.undo()
+    assert window.config.rails[0].hi_take_groups == before
+
+
+def test_slider_rightmost_means_unlimited_upper(window, tmp_path):
+    section = _open_vector_take_input(
+        window, tmp_path, "all-row-rightmost.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    slider = section.findChild(DualRangeSlider, "takeRange-0-0")
+    slider.rangeChanged.emit(1, 3)
+    slider.rangeChanged.emit(1, 7)
+    assert window.config.rails[0].hi_take_groups == [
+        [{"row": {"kind": "all", "op": "or", "lower": 1}}]
+    ]
+
+
+def test_two_d_col_all_take_shows_col_bounds(window, tmp_path):
+    # 2D row 偏移＋全 col：m 欄為 col 下界、右側為 col 上界；n 仍是 row 偏移（不受上下界範圍限制）。
+    section = _open_vector_take_input(
+        window, tmp_path, "col-range.json", ["ROWS", "COLS"],
+        [Parameter("ROWS", 2), Parameter("COLS", 5)], "10",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
+    assert section.findChild(QLabel, "takeMLabel-0-0").text() == "col下界"
+    assert section.findChild(QLabel, "takeUpperLabel-0-0").text() == "col上界"
+    m_value = section.findChild(QSpinBox, "takeM-0-0")
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    n_value = section.findChild(QSpinBox, "takeN-0-0")
+    assert (m_value.minimum(), m_value.maximum()) == (0, 4)
+    assert (upper.minimum(), upper.maximum()) == (0, 4)
+    assert n_value.minimum() == -2_147_483_648
+    assert not section.findChild(DualRangeSlider, "takeRange-0-0").isHidden()
+
+    m_value.setValue(1)
+    upper.setValue(3)
+    assert window.config.rails[0].hi_take_groups == [[{
+        "row": {"kind": "specific", "index": "gv_row"},
+        "col": {"kind": "all", "op": "or", "lower": 1, "upper": 3},
+    }]]
+
+
+def test_non_all_take_form_hides_slider_and_upper(window, tmp_path):
+    section = _open_vector_take_input(
+        window, tmp_path, "non-all-range.json", ["ROW"], [Parameter("ROW", 8)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ABS_ROW))
+    assert section.findChild(DualRangeSlider, "takeRange-0-0").isHidden()
+    assert section.findChild(QSpinBox, "takeUpper-0-0").isHidden()
+    assert section.findChild(QLabel, "takeUpperLabel-0-0").isHidden()
+
+
+def test_saved_bounds_are_restored_into_controls(window, tmp_path):
+    section = _open_vector_take_input(
+        window, tmp_path, "saved-range.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        take={"row": {"kind": "all", "op": "and", "lower": 1, "upper": 3}},
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    assert selector.currentData() == ALL_ROW_AND
+    assert section.findChild(QSpinBox, "takeN-0-0").value() == 1
+    assert section.findChild(QSpinBox, "takeUpper-0-0").value() == 3
+
+
+def test_large_max_slider_rightmost_is_unlimited(window, tmp_path):
+    # Max=250：滑桿以 100 格映射，精確值靠數值框；最右端仍是不限上界（不寫 upper）。
+    section = _open_vector_take_input(
+        window, tmp_path, "large-max-range.json", ["ROW"], [Parameter("ROW", 250)], "8",
+    )
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    upper = section.findChild(QSpinBox, "takeUpper-0-0")
+    assert upper.maximum() == 249
+    slider = section.findChild(DualRangeSlider, "takeRange-0-0")
+    slider.rangeChanged.emit(0, 100)
+    assert window.config.rails[0].hi_take_groups == [
+        [{"row": {"kind": "all", "op": "or", "upper": 100}}]
+    ]
+    slider.rangeChanged.emit(0, 249)
+    assert window.config.rails[0].hi_take_groups == [
+        [{"row": {"kind": "all", "op": "or"}}]
+    ]
 
 
 def test_dimension_name_fields_align_when_axis_labels_differ_in_width(window):

@@ -343,6 +343,7 @@ class InputWaveEditor(QWidget):
         for side in ("hi", "lo"):
             editor = InputWaveSideWidget(
                 rail, side, options, self._all_rails, on_edit, parent=self.wave_tabs,
+                parameters=self._parameters,
             )
             self.side_editors[side] = editor
             self.wave_tabs.addTab(editor, f"{side.title()} Cond")
@@ -735,6 +736,7 @@ class InputWaveSideWidget(QWidget):
         rails: Sequence[PowerRail],
         on_edit: InputTimingEdit,
         parent: QWidget | None = None,
+        parameters: Sequence[Parameter] = (),
     ):
         super().__init__(parent)
         self.rail = rail
@@ -783,6 +785,7 @@ class InputWaveSideWidget(QWidget):
             self._apply_condition_edit,
             parent=self,
             model=model,
+            parameters=parameters,
         )
         layout.addWidget(self.condition_section, stretch=1)
 

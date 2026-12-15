@@ -307,24 +307,29 @@ def _axis_index_token(t, gv: str) -> str:
     return t.index.replace("gv_row", "row").replace("gv_col", "col")
 
 
+def _all_hi_token(axis, size_token: str) -> str:
+    """All 軸的上界 token：有設 upper 用數字，缺省為 size-1（不限上界）。"""
+    return size_token + "-1" if axis.upper is None else str(axis.upper)
+
+
 def _take_symbol_label(node: TakeRef) -> str:
     """維度向量 TakeRef → Draw.io 符號索引標籤（row/col 當 genvar、2D 用 [row][col]）。
 
     use=hi/lo → base 小寫加後綴（vccvnn_en_hi[row]）；use=level → base 原樣（VCCVNN_PG[row]）。
-    ALL 歸約沿用匯流排記法 {&,|}base[hi:lo]（尺寸符號化）；2D 無歸約用雙中括號、不扁平化。
+    ALL 歸約沿用匯流排記法 {&,|}base[hi:lower]（尺寸符號化，hi 缺省為 size-1）；2D 無歸約用雙中括號、不扁平化。
     """
     base = f"{node.base.lower()}_{node.use}" if node.use in ("hi", "lo") else node.base
     row, col = node.row, node.col
     if node.ref_ndim == 1:
         if row.kind == ALL:
-            return f"{_REDUCE_SYM[row.op]}{base}[{node.row_size}-1:{row.lo}]"
+            return f"{_REDUCE_SYM[row.op]}{base}[{_all_hi_token(row, str(node.row_size))}:{row.lower}]"
         return f"{base}[{_axis_index_token(row, 'row')}]"
     # 2D
     if row.kind == ALL and col.kind == ALL:
         return f"{_REDUCE_SYM[row.op]}{base}[{node.row_size}*{node.col_size}-1:0]"
     if col.kind == ALL:
         rowtok = _axis_index_token(row, "row")
-        return f"{_REDUCE_SYM[col.op]}{base}[{rowtok}][{node.col_size}-1:{col.lo}]"
+        return f"{_REDUCE_SYM[col.op]}{base}[{rowtok}][{_all_hi_token(col, str(node.col_size))}:{col.lower}]"
     return f"{base}[{_axis_index_token(row, 'row')}][{_axis_index_token(col, 'col')}]"
 
 

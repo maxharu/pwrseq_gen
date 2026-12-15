@@ -83,10 +83,23 @@ def _col_expr(m: int) -> str:
     return f"{GV_COL}+{m}" if m > 0 else f"{GV_COL}{m}"
 
 
-def form_to_take(form_id: str | None, n: int = 0, m: int = 0) -> dict | None:
-    """形狀 + 數字 → take dict（對齊 take_expr.take_from_dict）。None/直接引用回 None。"""
+_UPPER_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND})
+
+
+def has_upper_bound(form_id: str | None) -> bool:
+    """形狀是否有 All 軸的上界（1D 全 AND/OR 的 row、2D row 偏移＋全 col 的 col）。"""
+    return form_id in _UPPER_FORMS
+
+
+def form_to_take(form_id: str | None, n: int = 0, m: int = 0, upper: int | None = None) -> dict | None:
+    """形狀 + 數字 → take dict（對齊 take_expr.take_from_dict）。None/直接引用回 None。
+
+    upper 只作用於形狀的 All 軸（1D row、2D col）；None＝不限上界，不寫出 key。
+    """
     if form_id is None:
         return None
+    if upper is not None and form_id not in _UPPER_FORMS:
+        raise ValueError(f"形狀 {form_id!r} 沒有 All 軸，不可設上界")
     if form_id == REL_ROW:
         return {"row": {"kind": "specific", "index": _row_expr(n)}}
     if form_id == ABS_ROW:
@@ -94,7 +107,9 @@ def form_to_take(form_id: str | None, n: int = 0, m: int = 0) -> dict | None:
     if form_id in (ALL_ROW_AND, ALL_ROW_OR):
         row = {"kind": "all", "op": "and" if form_id == ALL_ROW_AND else "or"}
         if n:
-            row["lo"] = n  # 只在非零時寫入，舊格式（無 lo）與 n=0 的輸出不變
+            row["lower"] = n  # 只在非零時寫入，與未設下界的舊輸出一致
+        if upper is not None:
+            row["upper"] = upper
         return {"row": row}
     if form_id == ROWOFF_SPEC_COL:
         return {"row": {"kind": "specific", "index": _row_expr(n)},
@@ -102,7 +117,9 @@ def form_to_take(form_id: str | None, n: int = 0, m: int = 0) -> dict | None:
     if form_id in (ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND):
         col = {"kind": "all", "op": "or" if form_id == ROWOFF_ALLCOL_OR else "and"}
         if m:
-            col["lo"] = m  # col 下界，只在非零時寫入（m=0 的輸出與舊格式不變）
+            col["lower"] = m  # col 下界，只在非零時寫入（m=0 的輸出與舊格式不變）
+        if upper is not None:
+            col["upper"] = upper
         return {"row": {"kind": "specific", "index": _row_expr(n)}, "col": col}
     if form_id == ROWOFF_COLOFF:
         return {"row": {"kind": "specific", "index": _row_expr(n)},
@@ -118,18 +135,23 @@ def _parse_offset(expr: str, gv: str) -> int:
 
 
 def take_to_form(take: dict | None) -> tuple[str | None, int, int]:
-    """take dict → (form_id, n, m)，供下拉回填。None/空 → (None, 0, 0)。"""
+    """take dict → (form_id, n, m)，供下拉回填。None/空 → (None, 0, 0)。
+
+    舊鍵 `lo` 直接拒絕（回報為無效的已存取法），不靜默讀成 0（Q13 a）。
+    """
     if not take:
         return (None, 0, 0)
     row = take.get("row") or {}
     col = take.get("col")
+    if "lo" in row or (col is not None and "lo" in col):
+        raise ValueError("take 的下界鍵 'lo' 已改名為 'lower'，請改寫舊檔")
     rkind = row.get("kind", "same")
     # row 偏移值 n（same 視為 0；specific 相對解析；absolute 由下方另記）
     if col is None:
         # 1 維 dep
         if rkind == "all":
-            lo = int(row.get("lo", 0))
-            return (ALL_ROW_AND if row.get("op") == "and" else ALL_ROW_OR, lo, 0)
+            lower = int(row.get("lower", 0))
+            return (ALL_ROW_AND if row.get("op") == "and" else ALL_ROW_OR, lower, 0)
         idx = str(row.get("index", GV_ROW))
         if rkind == "same" or idx.startswith(GV_ROW):
             return (REL_ROW, _parse_offset(idx or GV_ROW, GV_ROW), 0)
@@ -139,9 +161,24 @@ def take_to_form(take: dict | None) -> tuple[str | None, int, int]:
     n = _parse_offset(ridx, GV_ROW) if ridx.startswith(GV_ROW) else 0
     ckind = col.get("kind", "same")
     if ckind == "all":
-        lo = int(col.get("lo", 0))  # col 下界回填 m slot
-        return (ROWOFF_ALLCOL_AND if col.get("op") == "and" else ROWOFF_ALLCOL_OR, n, lo)
+        lower = int(col.get("lower", 0))  # col 下界回填 m slot
+        return (ROWOFF_ALLCOL_AND if col.get("op") == "and" else ROWOFF_ALLCOL_OR, n, lower)
     cidx = str(col.get("index", GV_COL)) if ckind != "same" else GV_COL
     if ckind == "same" or cidx.startswith(GV_COL):
         return (ROWOFF_COLOFF, n, _parse_offset(cidx, GV_COL))
     return (ROWOFF_SPEC_COL, n, int(cidx))
+
+
+def take_upper(take: dict | None) -> int | None:
+    """All 軸的上界（缺省 None＝不限上界）；非 All 形狀回 None。
+
+    1 維看 row；2 維看 col（row 恆為偏移，不支援上界）。
+    """
+    if not take:
+        return None
+    row = take.get("row") or {}
+    col = take.get("col")
+    axis = row if col is None else col
+    if axis.get("kind") != "all" or axis.get("upper") is None:
+        return None
+    return int(axis["upper"])

@@ -15,19 +15,21 @@ from core.validator import (
     check_circular_dependency,
     check_duplicate_names,
     check_missing_deps,
-    check_take_lower_bounds,
+    check_take_bounds,
     find_circular_dependencies,
     validate,
 )
 
 
-def _row_bound_config(lo, dims=("NUM_CPU",), max_value=4, row_kind="all", take_op="or"):
-    """SIG2 以 1D All 歸約引用 SIG4（dims 維度向量）的 hi 條件，row 下界為 lo。"""
+def _row_bound_config(lo, dims=("NUM_CPU",), max_value=4, row_kind="all", take_op="or", upper=None):
+    """SIG2 以 1D All 歸約引用 SIG4（dims 維度向量）的 hi 條件，row 下界為 lo（上界 upper 缺省＝不限）。"""
     sig4 = PowerRail(
         "SIG4[0]", "output", group_base="SIG4", bit_index=0,
         width_expr="NUM_CPU", dim_params=list(dims),
     )
-    row = {"kind": row_kind, "op": take_op, "lo": lo}
+    row = {"kind": row_kind, "op": take_op, "lower": lo}
+    if upper is not None:
+        row["upper"] = upper
     sig2 = PowerRail(
         "SIG2[0]", "output",
         depends_on_hi=["SIG4[0]"],
@@ -42,13 +44,16 @@ def _row_bound_config(lo, dims=("NUM_CPU",), max_value=4, row_kind="all", take_o
     )
 
 
-def _col_bound_config(lo, col_max=4, col_kind="all", dims=("NUM_CPU", "NUM_CPU_MEM")):
-    """SIG2（1D）以 All col 歸約引用 SIG4（2D）的 hi 條件，col 下界為 lo。"""
+def _col_bound_config(lo, col_max=4, col_kind="all", dims=("NUM_CPU", "NUM_CPU_MEM"), upper=None):
+    """SIG2（1D）以 All col 歸約引用 SIG4（2D）的 hi 條件，col 下界為 lo（上界 upper 缺省＝不限）。"""
     sig4 = PowerRail(
         "SIG4[0]", "output", group_base="SIG4", bit_index=0,
         width_expr="NUM_CPU*NUM_CPU_MEM", dim_params=list(dims),
     )
-    take = {"row": {"kind": "same"}, "col": {"kind": col_kind, "op": "or", "lo": lo}}
+    col = {"kind": col_kind, "op": "or", "lower": lo}
+    if upper is not None:
+        col["upper"] = upper
+    take = {"row": {"kind": "same"}, "col": col}
     sig2 = PowerRail(
         "SIG2[0]", "output",
         depends_on_hi=["SIG4[0]"],
@@ -318,22 +323,22 @@ class TestTakeLowerBound:
     """1D All 歸約的 row 下界 lo：|oneDim[NUM_ROW-1 : lo]，需 0 <= lo < 最大 NUM_ROW。"""
 
     def test_valid_lower_bound_passes(self):
-        assert check_take_lower_bounds(_row_bound_config(lo=1)) == []
+        assert check_take_bounds(_row_bound_config(lo=1)) == []
 
     def test_zero_lower_bound_passes(self):
-        assert check_take_lower_bounds(_row_bound_config(lo=0)) == []
+        assert check_take_bounds(_row_bound_config(lo=0)) == []
 
     def test_lower_bound_at_max_rejected(self):
         # NUM_ROW > lo：lo == 最大值時範圍為空，不允許
-        errs = check_take_lower_bounds(_row_bound_config(lo=4, max_value=4))
+        errs = check_take_bounds(_row_bound_config(lo=4, max_value=4))
         assert len(errs) == 1 and "SIG2[0]" in errs[0]
 
     def test_negative_lower_bound_rejected(self):
-        errs = check_take_lower_bounds(_row_bound_config(lo=-1))
+        errs = check_take_bounds(_row_bound_config(lo=-1))
         assert len(errs) == 1
 
     def test_non_integer_lower_bound_rejected(self):
-        errs = check_take_lower_bounds(_row_bound_config(lo="1"))
+        errs = check_take_bounds(_row_bound_config(lo="1"))
         assert len(errs) == 1
 
     def test_validate_surfaces_lower_bound_error(self):
@@ -342,7 +347,7 @@ class TestTakeLowerBound:
         assert any("SIG2[0]" in e for e in errors)
 
     def test_non_all_kind_with_lower_bound_rejected(self):
-        errs = check_take_lower_bounds(_row_bound_config(lo=1, row_kind="specific"))
+        errs = check_take_bounds(_row_bound_config(lo=1, row_kind="specific"))
         assert len(errs) == 1
 
     def test_two_dim_source_rejected(self):
@@ -351,7 +356,7 @@ class TestTakeLowerBound:
         cfg.parameters.append(Parameter("NUM_CPU_MEM", 8))
         cfg.dimensions = ["NUM_CPU", "NUM_CPU_MEM"]
         cfg.rails[0].dim_params = ["NUM_CPU", "NUM_CPU_MEM"]
-        errs = check_take_lower_bounds(cfg)
+        errs = check_take_bounds(cfg)
         assert len(errs) == 1
 
 
@@ -359,24 +364,120 @@ class TestTakeColLowerBound:
     """2D All col 歸約的 col 下界 lo：|bus[...NUM_COL-1 : ...lo]，需 0 <= lo < 最大 NUM_COL。"""
 
     def test_valid_col_lower_bound_passes(self):
-        assert check_take_lower_bounds(_col_bound_config(lo=1)) == []
+        assert check_take_bounds(_col_bound_config(lo=1)) == []
 
     def test_zero_col_lower_bound_passes(self):
-        assert check_take_lower_bounds(_col_bound_config(lo=0)) == []
+        assert check_take_bounds(_col_bound_config(lo=0)) == []
 
     def test_col_lower_bound_at_max_rejected(self):
-        errs = check_take_lower_bounds(_col_bound_config(lo=4, col_max=4))
+        errs = check_take_bounds(_col_bound_config(lo=4, col_max=4))
         assert len(errs) == 1 and "SIG2[0]" in errs[0]
 
     def test_negative_col_lower_bound_rejected(self):
-        errs = check_take_lower_bounds(_col_bound_config(lo=-1))
+        errs = check_take_bounds(_col_bound_config(lo=-1))
         assert len(errs) == 1
 
     def test_non_all_col_kind_with_lower_bound_rejected(self):
-        errs = check_take_lower_bounds(_col_bound_config(lo=1, col_kind="specific"))
+        errs = check_take_bounds(_col_bound_config(lo=1, col_kind="specific"))
         assert len(errs) == 1
 
     def test_validate_surfaces_col_lower_bound_error(self):
         ok, errors = validate(_col_bound_config(lo=9, col_max=4))
         assert not ok
         assert any("SIG2[0]" in e for e in errors)
+
+
+class TestTakeUpperBound:
+    """上界 upper：缺省＝不限上界（不檢查）；有值時須為整數、lower <= upper < 對應維度最大值。"""
+
+    def test_valid_row_upper_passes(self):
+        assert check_take_bounds(_row_bound_config(lo=1, upper=3)) == []
+
+    def test_row_upper_equal_lower_passes(self):
+        # Q6：允許 hi == lo（單一元素）
+        assert check_take_bounds(_row_bound_config(lo=2, upper=2)) == []
+
+    def test_row_upper_at_max_rejected(self):
+        # upper 須 < 維度最大值（max 4 → 最大索引 3）
+        errs = check_take_bounds(_row_bound_config(lo=0, upper=4))
+        assert len(errs) == 1 and "SIG2[0]" in errs[0] and "upper" in errs[0]
+
+    def test_row_upper_below_lower_rejected(self):
+        errs = check_take_bounds(_row_bound_config(lo=2, upper=1))
+        assert len(errs) == 1 and "upper" in errs[0]
+
+    def test_row_upper_non_integer_rejected(self):
+        errs = check_take_bounds(_row_bound_config(lo=0, upper="2"))
+        assert len(errs) == 1
+
+    def test_row_upper_on_non_all_rejected(self):
+        errs = check_take_bounds(_row_bound_config(lo=0, upper=1, row_kind="specific"))
+        assert len(errs) == 1
+
+    def test_row_upper_on_two_dim_source_rejected(self):
+        cfg = _row_bound_config(lo=0, upper=1, dims=("NUM_CPU", "NUM_CPU"))
+        cfg.parameters.append(Parameter("NUM_CPU_MEM", 8))
+        cfg.dimensions = ["NUM_CPU", "NUM_CPU_MEM"]
+        cfg.rails[0].dim_params = ["NUM_CPU", "NUM_CPU_MEM"]
+        assert len(check_take_bounds(cfg)) == 1
+
+    def test_col_upper_valid_passes(self):
+        assert check_take_bounds(_col_bound_config(lo=1, upper=2, col_max=4)) == []
+
+    def test_col_upper_at_max_rejected(self):
+        errs = check_take_bounds(_col_bound_config(lo=0, upper=4, col_max=4))
+        assert len(errs) == 1 and "SIG2[0]" in errs[0]
+
+    def test_col_upper_below_lower_rejected(self):
+        errs = check_take_bounds(_col_bound_config(lo=2, upper=1, col_max=4))
+        assert len(errs) == 1
+
+    def test_validate_surfaces_upper_error(self):
+        ok, errors = validate(_row_bound_config(lo=0, upper=4, max_value=4))
+        assert not ok
+        assert any("SIG2[0]" in e for e in errors)
+
+
+class TestAllRowWithColRangeRejected:
+    """row=All 且 col=All 時整條 bus 歸約會忽略 col 範圍，驗證器必須報錯阻擋匯出（不默默輸出錯誤邏輯）。"""
+
+    def _both_all_config(self, col):
+        cfg = _col_bound_config(lo=0)
+        cfg.rails[1].depends_on_hi_take_groups = [[{"row": {"kind": "all", "op": "or"}, "col": col}]]
+        return cfg
+
+    def test_all_row_with_col_lower_rejected(self):
+        errs = check_take_bounds(self._both_all_config({"kind": "all", "op": "or", "lower": 1}))
+        assert len(errs) == 1 and "SIG2[0]" in errs[0] and "row=All" in errs[0]
+
+    def test_all_row_with_col_upper_rejected(self):
+        errs = check_take_bounds(self._both_all_config({"kind": "all", "op": "or", "upper": 2}))
+        assert len(errs) == 1 and "row=All" in errs[0]
+
+    def test_all_row_with_default_whole_col_passes(self):
+        assert check_take_bounds(self._both_all_config({"kind": "all", "op": "or"})) == []
+
+    def test_all_row_with_col_lower_zero_passes(self):
+        assert check_take_bounds(self._both_all_config({"kind": "all", "op": "or", "lower": 0})) == []
+
+    def test_validate_blocks_all_row_with_col_range(self):
+        ok, errors = validate(self._both_all_config({"kind": "all", "op": "or", "lower": 1}))
+        assert not ok
+        assert any("row=All" in e for e in errors)
+
+
+class TestOldLowerKeyRejected:
+    """Q13 a：舊鍵 lo 不可靜默當作 0，驗證器報錯、匯出閘門擋下。"""
+
+    def test_old_lo_key_reports_rename(self):
+        cfg = _row_bound_config(lo=0)
+        cfg.rails[1].depends_on_hi_take_groups = [[{"row": {"kind": "all", "op": "or", "lo": 1}}]]
+        errs = check_take_bounds(cfg)
+        assert len(errs) == 1
+        assert "'lo'" in errs[0] and "lower" in errs[0]
+
+    def test_old_lo_key_blocks_validate(self):
+        cfg = _row_bound_config(lo=0)
+        cfg.rails[1].depends_on_hi_take_groups = [[{"row": {"kind": "all", "op": "or", "lo": 1}}]]
+        ok, _ = validate(cfg)
+        assert not ok

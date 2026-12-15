@@ -35,7 +35,7 @@
   其餘顯示 `[×N]`。
 - **維度向量取法（§6）**：維度向量引用別的維度向量時，相依列上以「**取法**」下拉＋第二行 n/m 子選項授權合法 assign 形狀
   （`PseqGeneratorNewFunction.txt` §6）。選項/預設/映射由單一規則模組 `core/take_rules.py` 依「輸出維度×被引用維度」決定：
-  1 維引用＝相對偏移／指定絕對／全部AND／全部OR（全部AND/OR 可帶 row 下界 n，即 `&oneDim[NUM_ROW-1 : n]`，`NUM_ROW > n >= 0`，n=0 為整條）；2 維引用＝row 偏移＋{指定 col／全 col OR／全 col AND}（全 col OR/AND 可帶 col 下界 m，即 `|bus[base*NUM_COL + NUM_COL-1 : base*NUM_COL + m]`，`NUM_COL > m >= 0`，m=0 為整列），輸出 2 維再加
+  1 維引用＝相對偏移／指定絕對／全部AND／全部OR（全部AND/OR 可帶 row 上下界（下界 `lower`、上界 `upper`，缺省不限上界），即 `&oneDim[upper : lower]`，`NUM_ROW > upper >= lower >= 0`，預設為整條）；2 維引用＝row 偏移＋{指定 col／全 col OR／全 col AND}（全 col OR/AND 可帶 col 上下界（同上，缺省不限上界），即 `|bus[base*NUM_COL + upper : base*NUM_COL + lower]`，`NUM_COL > upper >= lower >= 0`，預設為整列），輸出 2 維再加
   row 偏移＋col 偏移（含完全對齊 `gv_row*C+gv_col`）。非法組合（§3.4 輸出缺 gv_col、§3.5 跨步 All-row）直接不顯示。
   Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C／Excel 的 output take 尚未支援。
   1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；

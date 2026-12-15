@@ -2,6 +2,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from core.take_expr import take_expr, take_from_dict
@@ -18,6 +20,7 @@ from core.take_rules import (
     form_to_take,
     take_forms,
     take_to_form,
+    take_upper,
 )
 
 
@@ -65,17 +68,60 @@ class TestAllRowLowerBound:
         assert forms[ROWOFF_ALLCOL_AND].needs == (("n", "row偏移值"), ("m", "col下界"))
 
     def test_all_col_lower_bound_round_trip(self):
-        # form_to_take 寫 col.lo、take_to_form 回填 m；lo=0 不寫出
+        # form_to_take 寫 col.lower、take_to_form 回填 m；lower=0 不寫出
         t = form_to_take(ROWOFF_ALLCOL_OR, 0, 2)
-        assert t["col"]["lo"] == 2
+        assert t["col"]["lower"] == 2
         assert take_to_form(t) == (ROWOFF_ALLCOL_OR, 0, 2)
         t0 = form_to_take(ROWOFF_ALLCOL_AND, -1, 0)
-        assert "lo" not in t0["col"]
+        assert "lower" not in t0["col"]
         assert take_to_form(t0) == (ROWOFF_ALLCOL_AND, -1, 0)
 
     def test_all_forms_default_zero(self):
         assert default_form(1, 1) == (REL_ROW, 0, 0)
         assert form_to_take(ALL_ROW_OR)["row"] == {"kind": "all", "op": "or"}
+
+
+class TestUpperBoundRules:
+    # 上界 upper 只掛在 All 軸（1D row、2D col）；None＝不限上界，不寫出 key。
+
+    def test_all_row_writes_lower_and_upper(self):
+        assert form_to_take(ALL_ROW_OR, 1, upper=4) == {
+            "row": {"kind": "all", "op": "or", "lower": 1, "upper": 4}}
+
+    def test_unlimited_upper_is_not_written(self):
+        assert "upper" not in form_to_take(ALL_ROW_OR, 1)["row"]
+        assert "upper" not in form_to_take(ROWOFF_ALLCOL_OR, 0, 2)["col"]
+
+    def test_all_col_writes_upper_on_col_axis(self):
+        t = form_to_take(ROWOFF_ALLCOL_AND, -1, 1, upper=3)
+        assert t["col"] == {"kind": "all", "op": "and", "lower": 1, "upper": 3}
+        assert t["row"] == {"kind": "specific", "index": "gv_row-1"}
+
+    def test_upper_round_trips_form_and_numbers(self):
+        assert take_to_form(form_to_take(ALL_ROW_OR, 1, upper=4)) == (ALL_ROW_OR, 1, 0)
+        assert take_to_form(form_to_take(ROWOFF_ALLCOL_OR, 0, 2, upper=5)) == (ROWOFF_ALLCOL_OR, 0, 2)
+
+    def test_take_upper_reads_all_axis(self):
+        assert take_upper(form_to_take(ALL_ROW_OR, 1, upper=4)) == 4
+        assert take_upper(form_to_take(ROWOFF_ALLCOL_AND, 0, 1, upper=2)) == 2
+        assert take_upper(form_to_take(ALL_ROW_OR, 1)) is None
+        assert take_upper(form_to_take(REL_ROW, 1)) is None
+        assert take_upper(None) is None
+
+    def test_upper_on_form_without_all_axis_rejected(self):
+        with pytest.raises(ValueError):
+            form_to_take(ROWOFF_COLOFF, 0, 0, upper=2)
+        with pytest.raises(ValueError):
+            form_to_take(ROWOFF_SPEC_COL, 0, 0, upper=2)
+
+    def test_old_lo_key_is_invalid_saved_take(self):
+        # Q13 a：舊鍵 lo 不可被 UI 靜默讀成 0；回報為無效的已存取法
+        with pytest.raises(ValueError):
+            take_to_form({"row": {"kind": "all", "op": "or", "lo": 1}})
+
+    def test_upper_integration_renders_explicit_range(self):
+        t = form_to_take(ALL_ROW_OR, 1, upper=4)
+        assert take_expr("bus", 1, take_from_dict(t["row"])) == "|bus[4 : 1]"
 
 
 class TestDefault:

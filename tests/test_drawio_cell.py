@@ -816,8 +816,21 @@ class TestTakeSymbolLabel:
         assert _take_symbol_label(r) == "FOO[0]"
 
     def test_1d_all_reduction_bus_notation(self):
-        r = self._ref("FOO", "level", 1, Take("all", op="or", lo=0), row_size="NUM_CPU")
+        r = self._ref("FOO", "level", 1, Take("all", op="or", lower=0), row_size="NUM_CPU")
         assert _take_symbol_label(r) == "|FOO[NUM_CPU-1:0]"
+
+    def test_1d_all_with_lower_and_upper_bounds(self):
+        r = self._ref("FOO", "level", 1, Take("all", op="or", lower=1, upper=3), row_size="NUM_CPU")
+        assert _take_symbol_label(r) == "|FOO[3:1]"
+
+    def test_1d_all_with_upper_only_uses_explicit_hi(self):
+        r = self._ref("FOO", "level", 1, Take("all", op="and", upper=2), row_size="NUM_CPU")
+        assert _take_symbol_label(r) == "&FOO[2:0]"
+
+    def test_1d_all_upper_none_keeps_symbolic_size(self):
+        # 不限上界（upper=None）仍為符號式 NUM_CPU-1，與既有輸出一致
+        r = self._ref("FOO", "level", 1, Take("all", op="and", lower=1), row_size="NUM_CPU")
+        assert _take_symbol_label(r) == "&FOO[NUM_CPU-1:1]"
 
     def test_2d_same_same_uses_bracket_pair_not_flat(self):
         r = self._ref("BUS", "level", 2, Take("same"), Take("same"))
@@ -825,8 +838,13 @@ class TestTakeSymbolLabel:
 
     def test_2d_row_fixed_col_all_reduction(self):
         r = self._ref("BUS", "level", 2, Take("specific", index="gv_row"),
-                      Take("all", op="and", lo=0))
+                      Take("all", op="and", lower=0))
         assert _take_symbol_label(r) == "&BUS[row][NC-1:0]"
+
+    def test_2d_row_fixed_col_all_with_lower_and_upper_bounds(self):
+        r = self._ref("BUS", "level", 2, Take("specific", index="gv_row"),
+                      Take("all", op="and", lower=1, upper=2))
+        assert _take_symbol_label(r) == "&BUS[row][2:1]"
 
 
 class TestDrawioCondTakeRef:

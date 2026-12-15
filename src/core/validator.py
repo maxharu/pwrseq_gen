@@ -106,38 +106,59 @@ def check_dimensions(config: PowerSeqConfig) -> list[str]:
     return errors
 
 
-def check_take_lower_bounds(config: PowerSeqConfig) -> list[str]:
-    """All 歸約的下界 lo：須為整數、0 <= lo < 對應維度最大值。
+_RANGE_KEYS = ("lo", "lower", "upper")
 
-    row 下界（|oneDim[NUM_ROW-1 : lo]）只允許 1 維來源；col 下界
-    （|bus[base*C + NUM_COL-1 : base*C + lo]）只允許 2 維來源的 All col 歸約。
+
+def check_take_bounds(config: PowerSeqConfig) -> list[str]:
+    """All 歸約的範圍：下界 lower（缺省 0）與上界 upper（缺省 None＝不限上界）。
+
+    須為整數、0 <= lower <= upper < 對應維度最大值（upper 缺省時只檢查 lower）。
+    row 範圍（|oneDim[upper : lower]）只允許 1 維來源；col 範圍只允許 2 維來源的 All col 歸約。
     row 的 2D 範圍是跨步歸約（§3.5）、不支援。NUM_ROW/NUM_COL 是符號式，這裡以 parameter
     預設值（最大值）為畫布檢查；實際 N 更小時的越界由使用者負責。
+    舊鍵 `lo` 直接報錯，不靜默當作 0（Q13 a）。
     """
     errors: list[str] = []
     rail_by_name = {r.name: r for r in config.rails}
     param_values = {p.name: p.value for p in getattr(config, "parameters", None) or []}
 
     def _check(axis: str, rail_name: str, dep: str, node: dict, dim: str | None) -> None:
-        """單一軸的 lo 檢查：axis 用於錯誤訊息（row/col），dim 為該軸對應 parameter 名。"""
-        lo = node["lo"]
+        """單一軸的範圍檢查：axis 用於錯誤訊息（row/col），dim 為該軸對應 parameter 名。"""
+        if "lo" in node:
+            errors.append(f"'{rail_name}' uses the old {axis} key 'lo' for '{dep}'; rename it to 'lower'")
+            return
         if node.get("kind") != "all":
-            errors.append(f"'{rail_name}' sets a {axis} lower bound on non-All take for '{dep}'")
+            errors.append(f"'{rail_name}' sets a {axis} range on non-All take for '{dep}'")
             return
         if dim is None:
-            errors.append(f"'{rail_name}' {axis} lower bound on '{dep}' requires a "
+            errors.append(f"'{rail_name}' {axis} range on '{dep}' requires a "
                           f"{'1-dim' if axis == 'row' else '2-dim'} source")
             return
-        if isinstance(lo, bool) or not isinstance(lo, int) or lo < 0:
+        lower = node.get("lower", 0)
+        if isinstance(lower, bool) or not isinstance(lower, int) or lower < 0:
             errors.append(
-                f"'{rail_name}' has invalid {axis} lower bound '{lo}' for '{dep}' "
+                f"'{rail_name}' has invalid {axis} lower bound '{lower}' for '{dep}' "
                 f"(must be an integer >= 0)"
             )
             return
         max_value = param_values.get(dim)
-        if isinstance(max_value, int) and not lo < max_value:
+        if isinstance(max_value, int) and not lower < max_value:
             errors.append(
-                f"'{rail_name}' {axis} lower bound {lo} on '{dep}' must be < {dim} (max {max_value})"
+                f"'{rail_name}' {axis} lower bound {lower} on '{dep}' must be < {dim} (max {max_value})"
+            )
+            return
+        upper = node.get("upper")
+        if upper is None:
+            return
+        if isinstance(upper, bool) or not isinstance(upper, int) or upper < lower:
+            errors.append(
+                f"'{rail_name}' has invalid {axis} upper bound '{upper}' for '{dep}' "
+                f"(must be an integer >= lower bound {lower})"
+            )
+            return
+        if isinstance(max_value, int) and not upper < max_value:
+            errors.append(
+                f"'{rail_name}' {axis} upper bound {upper} on '{dep}' must be < {dim} (max {max_value})"
             )
 
     for rail in config.rails:
@@ -150,13 +171,23 @@ def check_take_lower_bounds(config: PowerSeqConfig) -> list[str]:
                     target = rail_by_name.get(dep)
                     dims = list(getattr(target, "dim_params", None) or []) if target else []
                     row = take.get("row") or {}
-                    if "lo" in row:
-                        # row 下界只允許 1 維來源（dims[0]）；2D 來源視為無合法軸。
+                    if any(key in row for key in _RANGE_KEYS):
+                        # row 範圍只允許 1 維來源（dims[0]）；2D 來源視為無合法軸。
                         _check("row", rail.name, dep, row, dims[0] if len(dims) == 1 else None)
                     col = take.get("col") or {}
-                    if "lo" in col:
-                        # col 下界只允許 2 維來源（dims[1]）。
+                    if any(key in col for key in _RANGE_KEYS):
+                        # col 範圍只允許 2 維來源（dims[1]）。
                         _check("col", rail.name, dep, col, dims[1] if len(dims) >= 2 else None)
+                    if (
+                        row.get("kind") == "all"
+                        and col.get("kind") == "all"
+                        and (col.get("lower", 0) or col.get("upper") is not None)
+                    ):
+                        # row=All 且 col=All 會輸出整條 bus 歸約，無法表達 col 範圍，直接報錯阻擋匯出。
+                        errors.append(
+                            f"'{rail.name}' sets a col range with an All row for '{dep}'; "
+                            f"row=All with col=All is not supported (the col range would be ignored)"
+                        )
     return errors
 
 
@@ -420,7 +451,7 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
     errors.extend(check_dimensions(config))
 
     # 1D All-reduction row lower bound (0 <= lo < max NUM_ROW)
-    errors.extend(check_take_lower_bounds(config))
+    errors.extend(check_take_bounds(config))
 
     # internal hi-only（必須有 Hi、不得有 Lo/Force）
     errors.extend(check_internal_signals(config))
