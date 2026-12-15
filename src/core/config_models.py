@@ -1043,9 +1043,12 @@ def _expand_vector_dict(r: dict, seq_type: str, parameters=None) -> list[PowerRa
     """
     base = r["name"]
     width_expr = str(r.get("width_expr", "1"))
+    dim_params = [str(p) for p in (r.get("dim_params") or []) if isinstance(p, str) and p][:2]
+    if not dim_params:
+        # 沒有維度的舊向量無法決定 row/col 幾何，嚴格拒絕（第 6 步）。
+        raise ValueError(f"沒有維度的舊向量 '{base}' 已不再支援：請為它指定維度，或改為純量節點")
     n = eval_width(width_expr, parameters)
     bits = r.get("bits") or []
-    dim_params = [str(p) for p in (r.get("dim_params") or []) if isinstance(p, str) and p][:2]
     physical = {k: v for k, v in r.items() if k not in _VECTOR_META_KEYS}
     out: list[PowerRail] = []
     for i in range(n):

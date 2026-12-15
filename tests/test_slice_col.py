@@ -89,7 +89,7 @@ class TestColSliceSerialization:
         d = {"parameters": [{"name": "NUM_CPU", "value": 2}],
              "dimensions": ["NUM_CPU"],
              "rails": [{"name": "A", "seq_type": "Output",
-                        "width_expr": "NUM_CPU",
+                        "width_expr": "NUM_CPU", "dim_params": ["NUM_CPU"],
                         "slices": [{"rows": [0], "depends_on_hi": ["B"]}]},
                        {"name": "B", "seq_type": "Output"}]}
         back = PowerSeqConfig.from_dict(d)

@@ -21,7 +21,7 @@ from core.config_models import PowerSeqConfig
 
 
 def _param_config() -> PowerSeqConfig:
-    """兩個 parameter（NUM_CPU=2, NUM_CPU_MEM=3），一個公式寬度 vector output（寬度 NUM_CPU*2=4）。"""
+    """兩個 parameter（NUM_CPU=2, NUM_CPU_MEM=3），一個 2 維公式寬度 vector output（寬度 NUM_CPU*NUM_CPU_MEM=6）。"""
     return PowerSeqConfig.from_dict({
         "module_name": "PWRSEQ_TOP",
         "parameters": [
@@ -33,25 +33,23 @@ def _param_config() -> PowerSeqConfig:
             {
                 "name": "VOUT",
                 "seq_type": "output",
-                "width_expr": "NUM_CPU*2",
-                "bits": [{"depends_on_hi_groups": [["EN"]]} for _ in range(4)],
+                "width_expr": "NUM_CPU*NUM_CPU_MEM",
+                "dim_params": ["NUM_CPU", "NUM_CPU_MEM"],
+                "bits": [{"depends_on_hi_groups": [["EN"]]}] + [{} for _ in range(5)],
             },
         ],
     })
 
 
 def _plain_config() -> PowerSeqConfig:
-    """無 parameter、整數寬度 vector，用於確認符號化只在有公式時發生。"""
+    """無 parameter、只有純量節點：確認沒有 parameter 時不輸出 parameter 區塊。
+
+    沒有維度的整數寬度向量已不再支援（第 6 步），所以這裡只用純量。"""
     return PowerSeqConfig.from_dict({
         "module_name": "PWRSEQ_TOP",
         "rails": [
             {"name": "EN", "seq_type": "input"},
-            {
-                "name": "VOUT",
-                "seq_type": "output",
-                "width_expr": "2",
-                "bits": [{"depends_on_hi_groups": [["EN"]]} for _ in range(2)],
-            },
+            {"name": "OUT1", "seq_type": "output", "depends_on_hi_groups": [["EN"]]},
         ],
     })
 
@@ -72,22 +70,16 @@ class TestVerilogParameterDeclare:
 class TestVerilogSymbolicWidth:
     def test_bus_port_symbolic(self):
         out = generate_verilog(_param_config())
-        assert "output [(NUM_CPU*2)-1:0] oVOUT" in out
+        assert "output [(NUM_CPU*NUM_CPU_MEM)-1:0] oVOUT" in out
 
     def test_wire_symbolic(self):
         out = generate_verilog(_param_config())
-        assert "wire [(NUM_CPU*2)-1:0] vout;" in out
+        assert "wire [(NUM_CPU*NUM_CPU_MEM)-1:0] vout;" in out
 
     def test_pseqcell_width_symbolic(self):
         out = generate_verilog(_param_config())
         pseq_line = next(ln for ln in out.splitlines() if "u_vout " in ln)
-        assert ".WIDTH((NUM_CPU*2))" in pseq_line
-
-    def test_integer_width_stays_numeric(self):
-        out = generate_verilog(_plain_config())
-        assert "output [1:0] oVOUT" in out
-        pseq_line = next(ln for ln in out.splitlines() if "u_vout " in ln)
-        assert ".WIDTH(2)" in pseq_line
+        assert ".WIDTH((NUM_CPU*NUM_CPU_MEM))" in pseq_line
 
 
 class TestCParameterDefine:
@@ -107,7 +99,7 @@ class TestCParameterDefine:
     def test_body_uses_expanded_literal_n(self):
         out = generate_c(_param_config())
         # 公式寬度 NUM_CPU*2=4 → 陣列宣告用具體數值 4（甲案），不引用 #define 符號
-        assert "pwrcell_t vout[4];" in out
+        assert "pwrcell_t vout[6];" in out
         assert "vout[NUM_CPU" not in out
         # 逐 bit 條件展開到第 4 個 bit（索引）
         assert "power_var.vout[3].hi.condition" in out

@@ -47,12 +47,16 @@ class TestParameterSerialization:
 class TestVectorFormulaWidth:
     def _vector_dict(self) -> dict:
         return {
-            "parameters": [{"name": "NUM_CPU", "value": 2}],
+            "parameters": [
+                {"name": "NUM_CPU", "value": 2},
+                {"name": "NUM_CPU_MEM", "value": 2},
+            ],
             "rails": [
                 {
                     "name": "V",
                     "seq_type": "Output",
-                    "width_expr": "NUM_CPU*2",
+                    "width_expr": "NUM_CPU*NUM_CPU_MEM",
+                    "dim_params": ["NUM_CPU", "NUM_CPU_MEM"],
                     "bits": [{}, {}, {}, {}],
                 }
             ],
@@ -63,12 +67,12 @@ class TestVectorFormulaWidth:
         vrails = [r for r in cfg.rails if r.group_base == "V"]
         assert [r.name for r in vrails] == ["V[0]", "V[1]", "V[2]", "V[3]"]
         # 公式字串本身保留在每個 bit 上
-        assert all(r.width_expr == "NUM_CPU*2" for r in vrails)
+        assert all(r.width_expr == "NUM_CPU*NUM_CPU_MEM" for r in vrails)
 
     def test_formula_width_round_trip_keeps_symbolic_form(self):
         cfg = PowerSeqConfig.from_dict(self._vector_dict())
         d = cfg.to_dict()
         grp = next(x for x in d["rails"] if x.get("name") == "V")
-        assert grp["width_expr"] == "NUM_CPU*2"
+        assert grp["width_expr"] == "NUM_CPU*NUM_CPU_MEM"
         cfg2 = PowerSeqConfig.from_dict(d)
         assert len([r for r in cfg2.rails if r.group_base == "V"]) == 4

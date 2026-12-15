@@ -59,15 +59,18 @@ def _config() -> PowerSeqConfig:
 
 
 def _vector_config() -> PowerSeqConfig:
-    """甲案 vector C 的黃金來源：scalar input + 2-bit output，兩 bit 條件刻意不同（鎖逐 bit 展開）。"""
+    """甲案 vector C 的黃金來源：scalar input + 1D 維度 2-bit output，兩 bit 條件刻意不同（鎖逐 bit 展開）。"""
     return PowerSeqConfig.from_dict({
         "module_name": "PWRSEQ_VEC",
+        "parameters": [{"name": "N", "value": 2}],
+        "dimensions": ["N"],
         "rails": [
             {"name": "EN", "seq_type": "input"},
             {
                 "name": "VOUT",
                 "seq_type": "output",
-                "width_expr": "2",
+                "width_expr": "N",
+                "dim_params": ["N"],
                 "bits": [
                     {"depends_on_hi_groups": [["EN"]]},
                     {"depends_on_hi_groups": [["EN"]], "depends_on_force_groups": [["EN"]]},

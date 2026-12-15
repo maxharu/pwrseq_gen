@@ -865,70 +865,6 @@ def test_input_timing_edits_wave_debounce_and_undo(window, tmp_path):
     assert window.config.rails[0].lo_groups == []
 
 
-def test_legacy_vector_conditions_edit_selected_bit(window, tmp_path):
-    rails = [
-        PowerRail("ENABLE", seq_type="input"),
-        *VectorNode(base="BUS", seq_type="output", width_expr="2").elaborate(),
-    ]
-    source_path = tmp_path / "legacy-vector.json"
-    source_path.write_text(
-        json.dumps(PowerSeqConfig(rails=rails).to_dict()),
-        encoding="utf-8",
-    )
-    window.open_project(str(source_path))
-    window.node_list.setCurrentRow(1)
-
-    bit_selector = window.condition_editor.findChild(QCheckBox, "conditionBitLink-1")
-    assert bit_selector is not None
-    bit_selector.setChecked(True)
-    section = window.condition_editor.sections["hi"]
-    picker = section.group_cards[0]["picker"]
-    picker.setEditText("ENABLE")
-    section.group_cards[0]["add_button"].click()
-
-    assert window.config.rails[1].depends_on_hi_groups == [["ENABLE"]]
-    assert window.config.rails[2].depends_on_hi_groups == [["ENABLE"]]
-    assert window.is_dirty
-    window.undo()
-    assert window.config.rails[1].depends_on_hi_groups == []
-    assert window.config.rails[2].depends_on_hi_groups == []
-    window.redo()
-    assert window.config.rails[1].depends_on_hi_groups == [["ENABLE"]]
-    assert window.config.rails[2].depends_on_hi_groups == [["ENABLE"]]
-
-
-def test_legacy_vector_linked_edit_reindexes_same_index_dependencies(window, tmp_path):
-    dependency_bits = VectorNode(
-        base="DEP",
-        seq_type="output",
-        width_expr="2",
-    ).elaborate()
-    output_bits = VectorNode(
-        base="OUT",
-        seq_type="output",
-        width_expr="2",
-    ).elaborate()
-    source_path = tmp_path / "linked-vector-conditions.json"
-    source_path.write_text(
-        json.dumps(PowerSeqConfig(rails=[*dependency_bits, *output_bits]).to_dict()),
-        encoding="utf-8",
-    )
-    window.open_project(str(source_path))
-    window.node_list.setCurrentRow(1)
-    window.condition_editor._legacy_vector_checks[1].setChecked(True)
-
-    section = window.condition_editor.sections["hi"]
-    picker = section.group_cards[0]["picker"]
-    picker.setEditText("DEP[1]")
-    section.group_cards[0]["add_button"].click()
-
-    assert window.config.rails[2].depends_on_hi_groups == [["DEP[0]"]]
-    assert window.config.rails[3].depends_on_hi_groups == [["DEP[1]"]]
-    window.undo()
-    assert window.config.rails[2].depends_on_hi_groups == []
-    assert window.config.rails[3].depends_on_hi_groups == []
-
-
 def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
     enable = PowerRail("ENABLE", seq_type="input")
     dependency_bits = VectorNode(
@@ -1032,48 +968,6 @@ def test_two_dimensional_slice_axis_switch_resets_groups_and_undoes(window, tmp_
     window.undo()
     assert window.config.rails[0].cond.slices[0].axis == "col"
     assert window.config.rails[0].cond.slices[0].rows == [2]
-
-
-def test_input_vector_timing_edits_wave_per_bit_and_debounce_shared(window, tmp_path):
-    vector_rails = [
-        PowerRail(
-            "VIN[0]",
-            seq_type="input",
-            hi_mode="custom",
-            hi_wave="010",
-            deb_cycle_hi=4,
-        ),
-        PowerRail(
-            "VIN[1]",
-            seq_type="input",
-            hi_mode="custom",
-            hi_wave="101",
-            deb_cycle_hi=4,
-        ),
-    ]
-    set_group_metadata(vector_rails, "VIN", "2")
-    source_path = tmp_path / "input-vector-timing.json"
-    source_path.write_text(
-        json.dumps(PowerSeqConfig(rails=vector_rails).to_dict()),
-        encoding="utf-8",
-    )
-    window.open_project(str(source_path))
-
-    wave = window.input_wave_editor
-    wave._bit_checks[1].setChecked(True)
-    assert wave.side_editors["hi"].wave_edit.text() == "101"
-    wave.side_editors["hi"].wave_edit.setText("1{4}0")
-    wave.side_editors["hi"].wave_edit.editingFinished.emit()
-    window.input_timing_editor.debounce_cycle_hi.setValue(6)
-
-    assert window.config.rails[0].hi_wave == "1{4}0"
-    assert window.config.rails[1].hi_wave == "1{4}0"
-    assert [rail.deb_cycle_hi for rail in window.config.rails] == [6, 6]
-    saved_path = tmp_path / "saved-input-vector-timing.json"
-    assert window.save_project(str(saved_path))
-    saved_group = json.loads(saved_path.read_text(encoding="utf-8"))["rails"][0]
-    assert saved_group["bits"][1]["hi_wave"] == "1{4}0"
-    assert saved_group["deb_cycle_hi"] == 6
 
 
 def _select_wave_slice_group(wave, label: str) -> None:
@@ -1588,12 +1482,18 @@ def test_dimension_rows_are_removed_when_count_changes_or_a_file_opens(window, t
     assert len(rows_host.findChildren(QLabel)) == 1
 
 
-def test_dimensions_resize_rename_and_collapse_vector_nodes(window):
-    rails = [
-        *VectorNode(base="BUS", seq_type="output", width_expr="2").elaborate(),
-        PowerRail("OUT", seq_type="output", depends_on_hi=["BUS[0]"]),
+def test_dimensions_resize_rename_and_collapse_vector_nodes(window, tmp_path):
+    # 沒有維度的向量已不再支援，所以起點是已宣告 P1 的 1D 維度向量。
+    bus = [
+        PowerRail(f"BUS[{i}]", seq_type="output", group_base="BUS", bit_index=i,
+                  width_expr="P1", dim_params=["P1"])
+        for i in range(2)
     ]
-    window.config.rails = rails
+    rails = [*bus, PowerRail("OUT", seq_type="output", depends_on_hi=["BUS[0]"])]
+    config = PowerSeqConfig(rails=rails, parameters=[Parameter("P1", 2)], dimensions=["P1"])
+    path = tmp_path / "dims-resize.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
     window._refresh_nodes(0)
     window.name_edit.setText("BUS_RENAMED")
     window._apply_node_name()
@@ -1603,9 +1503,6 @@ def test_dimensions_resize_rename_and_collapse_vector_nodes(window):
     ]
     assert window.config.rails[2].depends_on_hi == ["BUS_RENAMED[0]"]
 
-    window.dimension_editor.count_selector.setCurrentIndex(
-        window.dimension_editor.count_selector.findData(1)
-    )
     dimension_selector = window.dimension_selectors[0]
     dimension_selector.setCurrentIndex(dimension_selector.findData("P1"))
     assert all(rail.dim_params == ["P1"] for rail in window.config.rails[:2])
@@ -1699,12 +1596,13 @@ def test_output_vector_timing_cell_and_pulse_shared(window, tmp_path):
     vector_rails = VectorNode(base="VOUT", seq_type="output", width_expr="2").elaborate()
     for rail in vector_rails:
         rail.pulse_hi = "Pulse_1us"
-    set_group_metadata(vector_rails, "VOUT", "2")
+    set_group_metadata(vector_rails, "VOUT", "N", ["N"])
     source_path = tmp_path / "output-vector-timing.json"
     source_path.write_text(
         json.dumps(
             PowerSeqConfig(
-                rails=vector_rails, pulses=["Pulse_1us", "Pulse_10us"]
+                rails=vector_rails, pulses=["Pulse_1us", "Pulse_10us"],
+                parameters=[Parameter("N", 2)], dimensions=["N"],
             ).to_dict()
         ),
         encoding="utf-8",
@@ -2025,18 +1923,13 @@ def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp
     assert box.height() > hi_compact * 2
 
 
-@pytest.mark.parametrize("kind", ["scalar", "legacy", "dimensioned"])
+@pytest.mark.parametrize("kind", ["scalar", "dimensioned"])
 def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, kind):
     # input 的 Conditions 比照 output：無 Signal Timing 外框、無說明文字，Hi/Lo 分頁標籤為 Hi Cond／Lo Cond，
-    # 分頁內保留 Mode 列。三條路徑（純量、legacy 向量、dimensioned slice）一致。
+    # 分頁內保留 Mode 列。兩條路徑（純量、dimensioned slice）一致。
     if kind == "scalar":
         config = PowerSeqConfig(rails=[PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input")])
         node_row = 1
-    elif kind == "legacy":
-        rails = [PowerRail("VIN[0]", seq_type="input"), PowerRail("VIN[1]", seq_type="input")]
-        set_group_metadata(rails, "VIN", "2")
-        config = PowerSeqConfig(rails=rails)
-        node_row = 0
     else:
         bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
         for rail in bits:

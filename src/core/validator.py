@@ -284,9 +284,10 @@ def check_missing_deps(config: PowerSeqConfig) -> list[tuple[str, str]]:
 
 
 def check_vector_base_refs(config: PowerSeqConfig) -> list[str]:
-    """有維度的向量以 base 名引用時必須帶 Take（Take 決定引用哪一個元素）。
+    """有維度的向量引用規則（第 4、6 步）：
 
-    元素名引用（舊格式）不在此檢查；遷移腳本會把舊引用轉成 base 名＋Take。"""
+    - 必須以 base 名引用（`VOUT`），元素名（`VOUT[k]`）為錯誤，指向遷移腳本；
+    - base 名必須帶 Take（Take 決定引用哪一個元素）。"""
     errors: list[str] = []
     rail_by_name = rail_index(config.rails)
     for rail in config.rails:
@@ -297,9 +298,15 @@ def check_vector_base_refs(config: PowerSeqConfig) -> list[str]:
                 for gi, group in enumerate(get_groups()):
                     for ii, dep in enumerate(group):
                         target = rail_by_name.get(dep)
-                        if target is None or target.name == dep or not target.dim_params:
+                        if target is None or not target.dim_params:
                             continue
-                        if not get_take(gi, ii):
+                        if target.name == dep:
+                            errors.append(
+                                f"'{rail.name}' references vector element '{dep}'; reference the vector "
+                                f"'{target.group_base}' with a Take instead "
+                                f"(migrate old projects with scripts/migrate_vector_refs.py)"
+                            )
+                        elif not get_take(gi, ii):
                             errors.append(
                                 f"'{rail.name}' depends on vector '{dep}' without a Take "
                                 f"(Take selects the element)"

@@ -20,7 +20,7 @@ _SRC = str(ROOT / "src")
 if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 
-from codegen.verilog_generator import generate_verilog
+from codegen import generate_verilog
 from core.config_models import PowerSeqConfig
 from core.vector_ref_migration import NoDimVectorError, migrate_config
 

@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from core.config_models import (
     ConditionConfig,
+    Parameter,
     PowerRail,
     PowerSeqConfig,
     VectorNode,
@@ -60,14 +61,18 @@ class TestVectorRoundTrip:
         )
         vn = VectorNode(base="VOUT", seq_type="output", width_expr="2", bit_conds=[bit0, bit1])
         rails = [PowerRail(name="EN", seq_type="input", deb_enable=True)] + vn.elaborate()
-        return PowerSeqConfig(rails=rails)
+        for r in rails[1:]:  # 沒有維度的向量已不再支援：補上 1D 維度 NUM_CPU=2
+            r.width_expr = "NUM_CPU"
+            r.dim_params = ["NUM_CPU"]
+        return PowerSeqConfig(rails=rails, parameters=[Parameter("NUM_CPU", 2)],
+                              dimensions=["NUM_CPU"])
 
     def test_to_dict_collapses_group_to_one_entry(self):
         d = self._vector_config().to_dict()
         names = [r["name"] for r in d["rails"]]
         assert names == ["EN", "VOUT"]  # 群組收合成一筆
         vout = d["rails"][1]
-        assert vout["width_expr"] == "2"
+        assert vout["width_expr"] == "NUM_CPU"
         assert len(vout["bits"]) == 2
         # 共用物理在頂層，逐 bit 條件在 bits
         assert "cycle_hi" in vout
