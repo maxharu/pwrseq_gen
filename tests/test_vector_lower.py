@@ -119,6 +119,13 @@ def test_take_1d_offset_out_of_range_is_low():
     assert materialize_take(ref, {"NR": 4}, 0, None) == Const(0)
 
 
+def test_take_1d_fixed_index_from_scalar_owner_without_genvar():
+    # 純量 owner 沒有迴圈變數（gv_row=None）；固定索引不得因 gv 為 None 而崩潰。
+    ref = TakeRef(base="BUS", use="level", ref_ndim=1,
+                  row=Take(kind="specific", index="3"), row_size="NR")
+    assert materialize_take(ref, {"NR": 4}, None, None) == Level("BUS[3]")
+
+
 def test_take_1d_all_with_lower_bound():
     ref = TakeRef(base="BUS", use="level", ref_ndim=1,
                   row=Take(kind="all", op="or", lower=1), row_size="NR")

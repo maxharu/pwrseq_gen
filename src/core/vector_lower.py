@@ -36,9 +36,14 @@ def _size(name: str, params) -> int:
     return eval_width(name, params)
 
 
-def _eval_index(expr: str, gv_row: int, gv_col: int | None) -> int:
-    """take 的索引算式（如 gv_row-1、gv_col+2、絕對 0）在具體 genvar 下求值。"""
-    env = {"gv_row": gv_row}
+def _eval_index(expr: str, gv_row: int | None, gv_col: int | None) -> int:
+    """take 的索引算式（如 gv_row-1、gv_col+2、絕對 0）在具體 genvar 下求值。
+
+    純量 owner 沒有迴圈變數，只有固定索引，因此 gv 為 None 時不放進環境。
+    """
+    env = {}
+    if gv_row is not None:
+        env["gv_row"] = gv_row
     if gv_col is not None:
         env["gv_col"] = gv_col
     return eval_width(expr, env)
