@@ -403,17 +403,14 @@ def _parse_nodes(rows: list[tuple], defaults: dict[str, Any]) -> list[PowerRail]
         seq_type = "input" if seq_raw == "input" else "output"
 
         width_expr = _node_width_expr(row)
-        if width_expr is None:
+        if width_expr is None or eval_width(width_expr) == 1:
             rails.append(_build_node_rail(name, seq_type, row, defaults))
             continue
-        # vector：Width 欄展開成 N 個 base[i]，共用物理 + 群組 metadata（條件由 Conditions 以 bit 名填）
-        n = eval_width(width_expr)
-        for i in range(n):
-            bit = _build_node_rail(f"{name}[{i}]", seq_type, row, defaults)
-            bit.group_base = name
-            bit.bit_index = i
-            bit.width_expr = width_expr
-            rails.append(bit)
+        # Excel 尚未支援向量（Q20 a）：不產生無維度的 base[i]，直接報錯。
+        raise ValueError(
+            f"Excel 匯入暫不支援向量（節點 {name} 的 Width/Bits = {width_expr}）；"
+            "請改用 JSON 專案，或將 Width/Bits 留空／填 1 以建立純量節點。"
+        )
     return rails
 
 

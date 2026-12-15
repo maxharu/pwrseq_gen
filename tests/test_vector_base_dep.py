@@ -52,12 +52,6 @@ class TestRailIndex:
         en = PowerRail("EN", "output")
         assert rail_index([en])["EN"] is en
 
-    def test_no_dim_legacy_vector_has_no_base_alias(self):
-        legacy = [PowerRail(f"OLD[{i}]", "output", group_base="OLD", bit_index=i) for i in range(2)]
-        idx = rail_index(legacy)
-        assert "OLD" not in idx
-        assert idx["OLD[1]"] is legacy[1]
-
 
 class TestBaseDependency:
     def test_base_dep_with_take_validates(self):

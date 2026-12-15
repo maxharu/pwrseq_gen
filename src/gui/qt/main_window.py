@@ -630,7 +630,6 @@ class QtMainWindow(QMainWindow):
             self.condition_editor.set_node(
                 head,
                 self.config.rails,
-                node_rails=node if head.group_base is not None else None,
                 parameters=self.config.parameters,
             )
         self.input_wave_editor.set_node(
@@ -663,9 +662,8 @@ class QtMainWindow(QMainWindow):
 
         head = node[0]
         dimensions = list(self.config.dimensions)
-        vector = head.group_base is not None
         current_dims = list(head.dim_params or [])
-        count = len(current_dims) if current_dims else (1 if vector else 0)
+        count = len(current_dims)
         with QSignalBlocker(self.dimension_count_selector):
             self.dimension_count_selector.setCurrentIndex(
                 max(0, self.dimension_count_selector.findData(count))
@@ -679,9 +677,7 @@ class QtMainWindow(QMainWindow):
             selector = QComboBox(row)
             selector.setObjectName(f"nodeDimension-{axis_index}")
             selected = current_dims[axis_index] if axis_index < len(current_dims) else None
-            if vector and not current_dims:
-                selector.addItem(f"Legacy width: {head.width_expr}", None)
-            elif not dimensions and selected is None:
+            if not dimensions and selected is None:
                 selector.addItem("(No dimensions declared)", None)
             for name in dimensions:
                 selector.addItem(name, name)
@@ -689,8 +685,6 @@ class QtMainWindow(QMainWindow):
                 selector.addItem(f"{selected} (existing)", selected)
             if selected:
                 selected_index = selector.findData(selected)
-            elif vector and not current_dims:
-                selected_index = 0
             elif dimensions:
                 selected_index = min(axis_index, len(dimensions) - 1)
             else:
@@ -708,9 +702,7 @@ class QtMainWindow(QMainWindow):
         if count is None or not node:
             return
         head = node[0]
-        current_count = len(head.dim_params) if head.dim_params else (
-            1 if head.group_base is not None else 0
-        )
+        current_count = len(head.dim_params)
         if count == current_count:
             return
         dimensions = list(self.config.dimensions)

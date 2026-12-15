@@ -3,7 +3,7 @@
 - 已有 Take：只把名稱改成 base，Take 原樣保留（Take 本來就決定引用哪個元素）。
 - 沒有 Take：補上等價的固定索引 Take（1 維 ABS_ROW k；2 維 ABS_2D row=k//M、col=k%M）。
 - 涵蓋 rail 的 Hi/Lo/Force、slice 分支的條件、input 波形（含 wave_slices）的 hi/lo 條件。
-- 遇到沒有維度的舊向量直接拒絕（列出名稱）；重跑是冪等的（第二次回傳 0）。
+- 沒有維度的舊向量已在載入時被拒絕（第 6 步），這裡不再處理；重跑是冪等的（第二次回傳 0）。
 """
 from __future__ import annotations
 
@@ -18,14 +18,6 @@ KINDS = ("hi", "lo", "force")
 INPUT_WAVE_KINDS = ("hi", "lo")
 
 
-class NoDimVectorError(ValueError):
-    """專案含沒有維度的舊向量，無法決定 row/col 幾何，拒絕遷移。"""
-
-    def __init__(self, names: list[str]):
-        self.names = sorted(names)
-        super().__init__("沒有維度的舊向量無法遷移：" + ", ".join(self.names))
-
-
 @dataclass(frozen=True)
 class _ElemRef:
     base: str
@@ -35,10 +27,6 @@ class _ElemRef:
 
 def _element_refs(cfg: PowerSeqConfig) -> dict[str, _ElemRef]:
     """節點名 → (base, row, col)。只收有維度的向量元素。"""
-    no_dim = sorted({r.group_base for r in cfg.rails
-                     if r.group_base is not None and not r.dim_params})
-    if no_dim:
-        raise NoDimVectorError(no_dim)
     refs: dict[str, _ElemRef] = {}
     for rail in cfg.rails:
         if rail.group_base is None or not rail.dim_params:

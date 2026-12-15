@@ -32,7 +32,6 @@ from core.config_models import (
     Parameter,
     PowerRail,
     PowerSeqConfig,
-    VectorNode,
     build_timing_scenario,
 )
 from core.constants import DEP_HIGH
@@ -48,6 +47,7 @@ from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.main_window import QtMainWindow
 from gui.settings import GuiSettings, RecentFiles
+from tests.vector_fixtures import dim_group, dim_vector
 
 
 @pytest.fixture(scope="session")
@@ -387,9 +387,7 @@ def test_qt_launch_blocks_expired_trial(qapp, monkeypatch):
 def test_node_list_shows_vector_shape_like_tk_version(window, tmp_path):
     # Node 清單顯示維度形狀：2 維→`[row×col]`、1 維→`[×N]`（與 Tk 版 vector_shape_label 一致，Q1 a、Q2 a）。
     # 2 維：ROWS=2、COLS=4 共 8 bits → "2×4"；不再顯示 "8 bits"。
-    vin = VectorNode(base="VIN", seq_type="input", width_expr="8").elaborate()
-    for rail in vin:
-        rail.dim_params = ["ROWS", "COLS"]
+    vin = dim_group("VIN", "input", ["ROWS", "COLS"], {"ROWS": 2, "COLS": 4})
     config = PowerSeqConfig(
         rails=vin,
         parameters=[Parameter("ROWS", 2), Parameter("COLS", 4)],
@@ -401,9 +399,7 @@ def test_node_list_shows_vector_shape_like_tk_version(window, tmp_path):
     assert window.node_list.item(0).text() == "VIN  [2\u00d74]"
 
     # 1 維：NUM=3 共 3 bits → "×3"。
-    vout = VectorNode(base="VOUT", seq_type="output", width_expr="3").elaborate()
-    for rail in vout:
-        rail.dim_params = ["NUM"]
+    vout = dim_vector("VOUT", "output", 3, dim="NUM")
     config = PowerSeqConfig(
         rails=vout,
         parameters=[Parameter("NUM", 3)],
@@ -645,9 +641,7 @@ def test_node_crud_and_undo_redo(window):
 
 
 def test_json_open_save_preserves_vector_config_and_sets_saved_point(window, tmp_path):
-    vector_rails = VectorNode(base="BUS", seq_type="output", width_expr="2").elaborate()
-    for rail in vector_rails:
-        rail.dim_params = ["ROWS"]
+    vector_rails = dim_vector("BUS", "output", 2, dim="ROWS")
     rails = [
         PowerRail("ENABLE", seq_type="input"),
         *vector_rails,
@@ -867,18 +861,8 @@ def test_input_timing_edits_wave_debounce_and_undo(window, tmp_path):
 
 def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
     enable = PowerRail("ENABLE", seq_type="input")
-    dependency_bits = VectorNode(
-        base="DEP",
-        seq_type="output",
-        width_expr="3",
-    ).elaborate()
-    output_bits = VectorNode(
-        base="OUT",
-        seq_type="output",
-        width_expr="3",
-    ).elaborate()
-    set_group_metadata(dependency_bits, "DEP", "ROWS", ["ROWS"])
-    set_group_metadata(output_bits, "OUT", "ROWS", ["ROWS"])
+    dependency_bits = dim_group("DEP", "output", ["ROWS"], {"ROWS": 3})
+    output_bits = dim_group("OUT", "output", ["ROWS"], {"ROWS": 3})
     config = PowerSeqConfig(
         rails=[enable, *dependency_bits, *output_bits],
         parameters=[Parameter("ROWS", 3)],
@@ -934,12 +918,7 @@ def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
 
 
 def test_two_dimensional_slice_axis_switch_resets_groups_and_undoes(window, tmp_path):
-    output_bits = VectorNode(
-        base="BUS",
-        seq_type="output",
-        width_expr="6",
-    ).elaborate()
-    set_group_metadata(output_bits, "BUS", "ROWS*COLS", ["ROWS", "COLS"])
+    output_bits = dim_group("BUS", "output", ["ROWS", "COLS"], {"ROWS": 2, "COLS": 3})
     config = PowerSeqConfig(
         rails=output_bits,
         parameters=[Parameter("ROWS", 2), Parameter("COLS", 3)],
@@ -982,15 +961,10 @@ def _select_wave_slice_group(wave, label: str) -> None:
 
 def test_two_dimensional_input_slice_col_group_and_lowering(window, tmp_path):
     """2D input 改用 slice：col 軸把 col0 指成一組，組內 Hi 套用到該 col 的所有 row。"""
-    input_bits = VectorNode(
-        base="VIN",
-        seq_type="input",
-        width_expr="6",
-    ).elaborate()
+    input_bits = dim_group("VIN", "input", ["ROWS", "COLS"], {"ROWS": 2, "COLS": 3})
     for index, rail in enumerate(input_bits):
         rail.hi_mode = "custom"
         rail.hi_wave = f"bit{index}"
-    set_group_metadata(input_bits, "VIN", "ROWS*COLS", ["ROWS", "COLS"])
     config = PowerSeqConfig(
         rails=input_bits,
         parameters=[Parameter("ROWS", 2), Parameter("COLS", 3)],
@@ -1112,10 +1086,8 @@ def test_dimension_max_spin_fits_two_digits_at_larger_font(window):
 
 def _open_two_d_take_input(window, tmp_path, name):
     # 2D 維度的輸入 Hi 條件，依賴 VOUT[0]（2D 向量），會出現 Take 列（含 n／m 欄）。
-    vin = VectorNode(base="VIN", seq_type="input", width_expr="4").elaborate()
-    vout = VectorNode(base="VOUT", seq_type="output", width_expr="4").elaborate()
-    for rail in vin + vout:
-        rail.dim_params = ["ROWS", "COLS"]
+    vin = dim_group("VIN", "input", ["ROWS", "COLS"], {"ROWS": 2, "COLS": 2})
+    vout = dim_group("VOUT", "output", ["ROWS", "COLS"], {"ROWS": 2, "COLS": 2})
     for rail in vin:
         rail.hi_mode = "depends"
         rail.hi_groups = [["VOUT[0]"]]
@@ -1181,12 +1153,11 @@ def test_take_offset_spins_fit_two_digits_at_larger_font(window, tmp_path):
         _settle_layout()
 
 
-def _open_vector_take_input(window, tmp_path, name, dims, parameters, width, take=None):
+def _open_vector_take_input(window, tmp_path, name, dims, parameters, take=None):
     # 輸入 VIN 的 Hi 條件依賴向量 VOUT[0]；dims 為維度名、parameters 提供各維度上限，take 可預先存入既有取法。
-    vin = VectorNode(base="VIN", seq_type="input", width_expr=width).elaborate()
-    vout = VectorNode(base="VOUT", seq_type="output", width_expr=width).elaborate()
-    for rail in vin + vout:
-        rail.dim_params = list(dims)
+    sizes = {param.name: param.value for param in parameters}
+    vin = dim_group("VIN", "input", dims, sizes)
+    vout = dim_group("VOUT", "output", dims, sizes)
     for rail in vin:
         rail.hi_mode = "depends"
         rail.hi_groups = [["VOUT[0]"]]
@@ -1208,7 +1179,7 @@ def _open_vector_take_input(window, tmp_path, name, dims, parameters, width, tak
 def test_all_row_take_shows_lower_slider_and_upper_controls(window, tmp_path):
     # 1D 全 OR：下界沿用 n 欄，右側出現滑桿與上界數值框；上下界範圍皆為 0..Max-1，m 欄隱藏。
     section = _open_vector_take_input(
-        window, tmp_path, "all-row-range.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "all-row-range.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1235,7 +1206,7 @@ def _next_focus_outside(widget):
 def test_all_row_take_places_upper_left_of_slider_and_lower_right(window, tmp_path):
     # 1D 全 OR：版面為 上界［spin］—滑桿—下界［spin］（上界在左、下界在右）。
     section = _open_vector_take_input(
-        window, tmp_path, "all-row-order-layout.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "all-row-order-layout.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1253,7 +1224,7 @@ def test_two_d_col_all_take_places_row_offset_first_then_col_upper_left(window, 
     # 2D row 偏移＋全 col：row偏移［n］ col上界［spin］—滑桿—col下界［m］。
     section = _open_vector_take_input(
         window, tmp_path, "col-range-layout.json", ["ROWS", "COLS"],
-        [Parameter("ROWS", 2), Parameter("COLS", 5)], "10",
+        [Parameter("ROWS", 2), Parameter("COLS", 5)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
@@ -1270,7 +1241,7 @@ def test_two_d_col_all_take_places_row_offset_first_then_col_upper_left(window, 
 def test_all_row_tab_order_visits_upper_then_slider_then_lower(window, tmp_path):
     # Tab 焦點順序跟畫面一致：上界 → 滑桿（上界把手、下界把手）→ 下界。
     section = _open_vector_take_input(
-        window, tmp_path, "all-row-tab-order.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "all-row-tab-order.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1284,7 +1255,7 @@ def test_all_row_tab_order_visits_upper_then_slider_then_lower(window, tmp_path)
 def test_all_row_upper_defaults_to_unlimited_and_bounds_write_keys(window, tmp_path):
     # 預設上界＝Max-1（不限上界，不寫 upper 鍵）；設定下界／上界才寫入對應鍵。
     section = _open_vector_take_input(
-        window, tmp_path, "all-row-keys.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "all-row-keys.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1306,7 +1277,7 @@ def test_all_row_upper_defaults_to_unlimited_and_bounds_write_keys(window, tmp_p
 
 def test_lower_spin_cannot_exceed_upper(window, tmp_path):
     section = _open_vector_take_input(
-        window, tmp_path, "all-row-order.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "all-row-order.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1323,7 +1294,7 @@ def test_lower_spin_cannot_exceed_upper(window, tmp_path):
 
 def test_slider_drag_writes_both_bounds_as_one_undo_step(window, tmp_path):
     section = _open_vector_take_input(
-        window, tmp_path, "all-row-slider.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "all-row-slider.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1343,7 +1314,7 @@ def test_slider_drag_writes_both_bounds_as_one_undo_step(window, tmp_path):
 
 def test_slider_rightmost_means_unlimited_upper(window, tmp_path):
     section = _open_vector_take_input(
-        window, tmp_path, "all-row-rightmost.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "all-row-rightmost.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1359,7 +1330,7 @@ def test_two_d_col_all_take_shows_col_bounds(window, tmp_path):
     # 2D row 偏移＋全 col：m 欄為 col 下界、右側為 col 上界；n 仍是 row 偏移（不受上下界範圍限制）。
     section = _open_vector_take_input(
         window, tmp_path, "col-range.json", ["ROWS", "COLS"],
-        [Parameter("ROWS", 2), Parameter("COLS", 5)], "10",
+        [Parameter("ROWS", 2), Parameter("COLS", 5)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
@@ -1383,7 +1354,7 @@ def test_two_d_col_all_take_shows_col_bounds(window, tmp_path):
 
 def test_non_all_take_form_hides_slider_and_upper(window, tmp_path):
     section = _open_vector_take_input(
-        window, tmp_path, "non-all-range.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "non-all-range.json", ["ROW"], [Parameter("ROW", 8)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ABS_ROW))
@@ -1394,7 +1365,7 @@ def test_non_all_take_form_hides_slider_and_upper(window, tmp_path):
 
 def test_saved_bounds_are_restored_into_controls(window, tmp_path):
     section = _open_vector_take_input(
-        window, tmp_path, "saved-range.json", ["ROW"], [Parameter("ROW", 8)], "8",
+        window, tmp_path, "saved-range.json", ["ROW"], [Parameter("ROW", 8)],
         take={"row": {"kind": "all", "op": "and", "lower": 1, "upper": 3}},
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
@@ -1406,7 +1377,7 @@ def test_saved_bounds_are_restored_into_controls(window, tmp_path):
 def test_large_max_slider_rightmost_is_unlimited(window, tmp_path):
     # Max=250：滑桿以 100 格映射，精確值靠數值框；最右端仍是不限上界（不寫 upper）。
     section = _open_vector_take_input(
-        window, tmp_path, "large-max-range.json", ["ROW"], [Parameter("ROW", 250)], "8",
+        window, tmp_path, "large-max-range.json", ["ROW"], [Parameter("ROW", 250)],
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
@@ -1593,10 +1564,9 @@ def test_output_timing_edits_cell_and_pulses_and_undo(window, tmp_path):
 
 
 def test_output_vector_timing_cell_and_pulse_shared(window, tmp_path):
-    vector_rails = VectorNode(base="VOUT", seq_type="output", width_expr="2").elaborate()
+    vector_rails = dim_vector("VOUT", "output", 2)
     for rail in vector_rails:
         rail.pulse_hi = "Pulse_1us"
-    set_group_metadata(vector_rails, "VOUT", "N", ["N"])
     source_path = tmp_path / "output-vector-timing.json"
     source_path.write_text(
         json.dumps(
@@ -1710,10 +1680,8 @@ def test_saved_take_is_marked_by_tooltip_instead_of_more_button(window, tmp_path
 
 
 def test_one_dimensional_slice_axis_row_is_hidden_for_output_and_input(window, tmp_path):
-    output_bits = VectorNode(base="FOO", seq_type="output", width_expr="2").elaborate()
-    input_bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
-    for rail in [*output_bits, *input_bits]:
-        rail.dim_params = ["NUM"]
+    output_bits = dim_vector("FOO", "output", 2, dim="NUM")
+    input_bits = dim_vector("VIN", "input", 2, dim="NUM")
     config = PowerSeqConfig(
         rails=[*input_bits, *output_bits],
         parameters=[Parameter("NUM", 2)],
@@ -1735,9 +1703,7 @@ def test_one_dimensional_slice_axis_row_is_hidden_for_output_and_input(window, t
 
 
 def test_two_dimensional_slice_axis_row_stays_visible(window, tmp_path):
-    bits = VectorNode(base="FOO", seq_type="output", width_expr="4").elaborate()
-    for rail in bits:
-        rail.dim_params = ["ROWS", "COLS"]
+    bits = dim_group("FOO", "output", ["ROWS", "COLS"], {"ROWS": 2, "COLS": 2})
     config = PowerSeqConfig(
         rails=bits,
         parameters=[Parameter("ROWS", 2), Parameter("COLS", 2)],
@@ -1885,9 +1851,7 @@ def test_compact_scalar_signal_timing_sits_at_top(window, tmp_path):
 
 
 def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
-    bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
-    for rail in bits:
-        rail.dim_params = ["NUM"]
+    bits = dim_vector("VIN", "input", 2, dim="NUM")
     bits[0].hi_mode = "constant_0"
     bits[0].lo_mode = "constant_0"
     config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
@@ -1902,9 +1866,7 @@ def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
 
 
 def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp_path):
-    bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
-    for rail in bits:
-        rail.dim_params = ["NUM"]
+    bits = dim_vector("VIN", "input", 2, dim="NUM")
     bits[0].hi_mode = "constant_0"
     bits[0].lo_mode = "depends"
     config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
@@ -1931,9 +1893,7 @@ def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, ki
         config = PowerSeqConfig(rails=[PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input")])
         node_row = 1
     else:
-        bits = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
-        for rail in bits:
-            rail.dim_params = ["NUM"]
+        bits = dim_vector("VIN", "input", 2, dim="NUM")
         config = PowerSeqConfig(rails=bits, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
         node_row = 0
     _open_input_signal_timing(window, tmp_path, config, f"input-frameless-{kind}.json")
@@ -1986,10 +1946,8 @@ def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
         ]
         config = PowerSeqConfig(rails=rails)
     else:
-        vin = VectorNode(base="VIN", seq_type="input", width_expr="2").elaborate()
-        vout = VectorNode(base="VOUT", seq_type="output", width_expr="2").elaborate()
-        for rail in vin + vout:
-            rail.dim_params = ["NUM"]
+        vin = dim_vector("VIN", "input", 2, dim="NUM")
+        vout = dim_vector("VOUT", "output", 2, dim="NUM")
         for rail in vin:
             rail.hi_mode = "depends"
             rail.depends_on_hi_groups = [["A"]]
@@ -2054,11 +2012,9 @@ def _page_pos(widget, page):
 def _slice_config(kind):
     dims = ["NUM"] if kind == "1D" else ["ROWS", "COLS"]
     params = [Parameter("NUM", 2)] if kind == "1D" else [Parameter("ROWS", 2), Parameter("COLS", 2)]
-    width = "2" if kind == "1D" else "4"
-    vin = VectorNode(base="VIN", seq_type="input", width_expr=width).elaborate()
-    vout = VectorNode(base="VOUT", seq_type="output", width_expr=width).elaborate()
-    for rail in vin + vout:
-        rail.dim_params = list(dims)
+    sizes = {param.name: param.value for param in params}
+    vin = dim_group("VIN", "input", dims, sizes)
+    vout = dim_group("VOUT", "output", dims, sizes)
     for rail in vin:
         rail.hi_mode = "depends"
         rail.depends_on_hi_groups = [["A"]]
@@ -2135,13 +2091,11 @@ def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind):
                              depends_on_hi_inv_groups=[[False]], depends_on_hi_use_groups=[["self"]])
         config = PowerSeqConfig(rails=[rails_a, in_rail, out_rail])
     else:
-        width = "2" if kind == "1D" else "4"
         dims = ["NUM"] if kind == "1D" else ["ROWS", "COLS"]
         params = [Parameter("NUM", 2)] if kind == "1D" else [Parameter("ROWS", 2), Parameter("COLS", 2)]
-        vin = VectorNode(base="VIN", seq_type="input", width_expr=width).elaborate()
-        vout = VectorNode(base="VOUT", seq_type="output", width_expr=width).elaborate()
-        for rail in vin + vout:
-            rail.dim_params = list(dims)
+        sizes = {param.name: param.value for param in params}
+        vin = dim_group("VIN", "input", dims, sizes)
+        vout = dim_group("VOUT", "output", dims, sizes)
         for rail in vin:
             rail.hi_mode = "depends"
             rail.depends_on_hi_groups = [["A"]]

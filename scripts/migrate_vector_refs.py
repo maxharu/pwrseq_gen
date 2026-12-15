@@ -22,7 +22,7 @@ if _SRC not in sys.path:
 
 from codegen import generate_verilog
 from core.config_models import PowerSeqConfig
-from core.vector_ref_migration import NoDimVectorError, migrate_config
+from core.vector_ref_migration import migrate_config
 
 
 def _assign_lines(cfg: PowerSeqConfig) -> list[str]:
@@ -40,18 +40,18 @@ def process(path: Path, write: bool) -> int:
     if not isinstance(data, dict) or not isinstance(data.get("rails"), list):
         print(f"skip   {path.name}: 不是專案檔")
         return 0
-    cfg = PowerSeqConfig.from_dict(data)
+    try:
+        cfg = PowerSeqConfig.from_dict(data)  # 沒有維度的舊向量在此被拒絕（第 6 步）
+    except ValueError as exc:
+        print(f"ERROR  {path.name}: {exc}")
+        return 1
     try:
         before = _assign_lines(cfg)
     except Exception as exc:  # 無法產生 Verilog 的專案不靜默遷移
         print(f"ERROR  {path.name}: 無法產生 Verilog（{exc}），略過")
         return 1
     migrated = copy.deepcopy(cfg)
-    try:
-        count = migrate_config(migrated)
-    except NoDimVectorError as exc:
-        print(f"ERROR  {path.name}: {exc}")
-        return 1
+    count = migrate_config(migrated)
     if count == 0:
         print(f"ok     {path.name}: 無需遷移")
         return 0

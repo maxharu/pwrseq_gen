@@ -518,35 +518,6 @@ for _cond_field in _COND_FIELDS:
 del _cond_field
 
 
-@dataclass
-class VectorNode:
-    """vector 作者層模型：一個 base 展開成 N 個獨立 PowerRail（canonical 名 base[i]）。
-
-    只保存身份（base/seq_type）、寬度（width_expr 字串）與每 bit 的條件（ConditionConfig）；
-    物理參數（pulse/deb/cycle）全 bit 共用，由上層填進 elaborate 出來的 rail。elaborate() 是
-    Elaboration/Builder：width_expr → N（eval_width）→ N 個 PowerRail，每個帶群組 metadata。
-    config 的持久化走 PowerSeqConfig.to_dict/from_dict（扁平 rails + 群組 metadata），不經此類別。
-    """
-    base: str
-    seq_type: str = "output"
-    width_expr: str = "1"
-    bit_conds: list[ConditionConfig] = field(default_factory=list)
-
-    def elaborate(self) -> list[PowerRail]:
-        """展開成 N 個 PowerRail（base[0]..base[N-1]），每個帶群組 metadata 與自己的條件。"""
-        n = eval_width(self.width_expr)
-        rails: list[PowerRail] = []
-        for i in range(n):
-            cond = self.bit_conds[i] if i < len(self.bit_conds) else ConditionConfig()
-            rail = PowerRail(name=_bit_name(self.base, i), seq_type=self.seq_type)
-            rail.cond = cond
-            rail.group_base = self.base
-            rail.bit_index = i
-            rail.width_expr = self.width_expr
-            rails.append(rail)
-        return rails
-
-
 _INPUT_WAVE_RAIL_KEYS = frozenset({
     "hi_mode", "lo_mode", "hi_wave", "lo_wave",
     "hi_groups", "lo_groups", "hi_inv_groups", "lo_inv_groups",
@@ -1094,10 +1065,10 @@ def rail_index(rails) -> dict[str, PowerRail]:
 
     除了每個 rail 的節點名（`SIGB[1]`），有維度的向量還登記 base 名（`SIGB`）指向 head（bit 0）。
     依賴存 base 名、元素由 Take 決定（第 4 步）；元素名仍可查，供遷移前的舊檔使用。
-    無維度的舊向量不登記 base 名（第 7 步移除）。"""
+    """
     index = {r.name: r for r in rails}
     for r in rails:
-        if r.group_base is not None and r.dim_params and r.bit_index == 0:
+        if r.group_base is not None and r.bit_index == 0:
             index.setdefault(r.group_base, r)
     return index
 

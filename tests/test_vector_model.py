@@ -1,7 +1,7 @@
 """A2 vector 模型 + 序列化測試。
 
 守住三件事：
-  1. VectorNode.elaborate() 展開成 base[i] 並帶正確的群組 metadata。
+  1. 維度向量展開成 base[i] 並帶正確的群組 metadata（dim_vector 夾具）。
   2. 含 vector 的 config 經 to_dict→from_dict 收合/展開後 round-trip 相等。
   3. 無 vector 的既有存檔（templates/demo_json.json）載入後 to_dict 不變——
      加了群組 metadata 不能改到舊檔的序列化。
@@ -14,12 +14,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 
 from core.config_models import (
     ConditionConfig,
-    Parameter,
     PowerRail,
     PowerSeqConfig,
-    VectorNode,
     eval_width,
 )
+from tests.vector_fixtures import dim_config, dim_vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEMO_JSON = os.path.join(ROOT, "templates", "demo_json.json")
@@ -30,54 +29,24 @@ def test_eval_width_integer_string():
     assert eval_width(" 4 ") == 4
 
 
-class TestVectorNodeElaborate:
-    def test_names_and_metadata(self):
-        vn = VectorNode(base="FOO", seq_type="output", width_expr="3")
-        rails = vn.elaborate()
-        assert [r.name for r in rails] == ["FOO[0]", "FOO[1]", "FOO[2]"]
-        assert all(r.group_base == "FOO" for r in rails)
-        assert [r.bit_index for r in rails] == [0, 1, 2]
-        assert all(r.width_expr == "3" for r in rails)
-
-    def test_per_bit_conditions_are_independent(self):
-        bit0 = ConditionConfig(depends_on_hi_groups=[["EN"]])
-        bit1 = ConditionConfig(depends_on_lo_groups=[["EN"]])
-        vn = VectorNode(base="FOO", width_expr="2", bit_conds=[bit0, bit1])
-        rails = vn.elaborate()
-        assert rails[0].get_hi_groups() == [["EN"]]
-        assert rails[0].get_lo_groups() == []
-        assert rails[1].get_hi_groups() == []
-        assert rails[1].get_lo_groups() == [["EN"]]
-        # 條件物件不共用
-        assert rails[0].cond is not rails[1].cond
-
-
 class TestVectorRoundTrip:
     def _vector_config(self) -> PowerSeqConfig:
-        bit0 = ConditionConfig(depends_on_hi_groups=[["EN"]])
-        bit1 = ConditionConfig(
-            depends_on_hi_groups=[["EN"]],
-            depends_on_lo_groups=[["EN"]],
+        head = ConditionConfig(depends_on_hi_groups=[["EN"]], depends_on_lo_groups=[["EN"]])
+        rails = [PowerRail(name="EN", seq_type="input", deb_enable=True)] + dim_vector(
+            "VOUT", "output", 2, head,
         )
-        vn = VectorNode(base="VOUT", seq_type="output", width_expr="2", bit_conds=[bit0, bit1])
-        rails = [PowerRail(name="EN", seq_type="input", deb_enable=True)] + vn.elaborate()
-        for r in rails[1:]:  # 沒有維度的向量已不再支援：補上 1D 維度 NUM_CPU=2
-            r.width_expr = "NUM_CPU"
-            r.dim_params = ["NUM_CPU"]
-        return PowerSeqConfig(rails=rails, parameters=[Parameter("NUM_CPU", 2)],
-                              dimensions=["NUM_CPU"])
+        return dim_config(rails)
 
     def test_to_dict_collapses_group_to_one_entry(self):
         d = self._vector_config().to_dict()
         names = [r["name"] for r in d["rails"]]
         assert names == ["EN", "VOUT"]  # 群組收合成一筆
         vout = d["rails"][1]
-        assert vout["width_expr"] == "NUM_CPU"
-        assert len(vout["bits"]) == 2
-        # 共用物理在頂層，逐 bit 條件在 bits
+        assert vout["width_expr"] == "N"
+        assert vout["dim_params"] == ["N"]
+        # 共用物理在頂層，條件在 head（bit 0）
         assert "cycle_hi" in vout
-        assert vout["bits"][0] == {"depends_on_hi_groups": [["EN"]]}
-        assert "depends_on_lo_groups" in vout["bits"][1]
+        assert vout["bits"][0]["depends_on_hi_groups"] == [["EN"]]
 
     def test_round_trip_equal_and_expands(self):
         cfg = self._vector_config()
@@ -90,7 +59,6 @@ class TestVectorRoundTrip:
         vout = [r for r in cfg2.rails if r.group_base == "VOUT"]
         assert [r.bit_index for r in vout] == [0, 1]
         assert vout[0].get_hi_groups() == [["EN"]]
-        assert vout[1].get_lo_groups() == [["EN"]]
 
 
 def test_legacy_json_to_dict_unchanged():

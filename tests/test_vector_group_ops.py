@@ -10,11 +10,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from core.config_edit import group_span, move_group
-from core.config_models import PowerRail, PowerSeqConfig, VectorNode
+from core.config_models import PowerRail, PowerSeqConfig
+from tests.vector_fixtures import dim_vector
 
 
 def _config_with_group() -> PowerSeqConfig:
-    vn = VectorNode(base="VOUT", seq_type="output", width_expr="2")
     rails = [
         PowerRail(
             "BAR",
@@ -33,7 +33,7 @@ def _config_with_group() -> PowerSeqConfig:
             hi_groups=[["VOUT[0]"]],
         ),
     ]
-    rails = vn.elaborate() + rails
+    rails = dim_vector("VOUT", "output", 2) + rails
     return PowerSeqConfig(rails=rails)
 
 

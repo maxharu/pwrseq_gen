@@ -41,7 +41,6 @@ from core.take_rules import (
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.row_reorder import RowReorder
 from gui.qt.spin_width import two_digit_spin_width
-from gui.qt.vector_edit import LinkedBitCheckBox, copy_output_conditions
 
 ConditionEdit = Callable[[PowerRail, str, CondEditModel, Callable[[], object]], None]
 SliceConditionEdit = Callable[[PowerRail, Callable[[], object]], None]
@@ -119,16 +118,12 @@ class ScalarConditionEditor(QWidget):
         self._slice_axis_selector: QComboBox | None = None
         self._slice_condition_host: QWidget | None = None
         self._slice_condition_layout: QVBoxLayout | None = None
-        self._legacy_vector_rails: Sequence[PowerRail] = ()
-        self._legacy_vector_checks: list[LinkedBitCheckBox] = []
-        self._legacy_vector_anchor = 0
 
     def set_node(
         self,
         rail: PowerRail | None,
         rails: Sequence[PowerRail],
         *,
-        node_rails: Sequence[PowerRail] | None = None,
         parameters: Sequence[Parameter] = (),
     ) -> None:
         if self.sections:
@@ -139,8 +134,6 @@ class ScalarConditionEditor(QWidget):
         self.sections = {}
         self._slice_owner = None
         self._slice_rails = {}
-        self._legacy_vector_rails = ()
-        self._legacy_vector_checks = []
         self._all_condition_rails = rails
         self._parameters = parameters
         self._details_host = QWidget(self)
@@ -156,35 +149,6 @@ class ScalarConditionEditor(QWidget):
             "internal",
         ):
             self._show_slice_editor(rail, parameters)
-            return
-
-        if (
-            node_rails
-            and rail.group_base is not None
-            and rail.seq_type in ("output", "internal")
-        ):
-            bit_row = QWidget(self)
-            bit_layout = QHBoxLayout(bit_row)
-            bit_layout.setContentsMargins(0, 0, 0, 4)
-            bit_layout.addWidget(QLabel("Bit"))
-            self._legacy_vector_rails = node_rails
-            self._legacy_vector_anchor = 0
-            for index, bit in enumerate(node_rails):
-                checkbox = LinkedBitCheckBox(str(bit.bit_index), bit_row)
-                checkbox.setObjectName(f"conditionBitLink-{index}")
-                checkbox.setChecked(index == 0)
-                checkbox.toggled.connect(
-                    lambda checked, selected=index:
-                    self._on_legacy_vector_bit_toggled(selected, checked)
-                )
-                checkbox.shiftClicked.connect(
-                    lambda selected=index: self._shift_select_legacy_vector_bits(selected)
-                )
-                bit_layout.addWidget(checkbox)
-                self._legacy_vector_checks.append(checkbox)
-            bit_layout.addStretch(1)
-            self._layout.insertWidget(0, bit_row)
-            self._show_rail_conditions(rail, rails, self._on_legacy_vector_edit)
             return
 
         self._show_rail_conditions(rail, rails)
@@ -529,58 +493,6 @@ class ScalarConditionEditor(QWidget):
         )
         tabs.setCurrentIndex(target_index)
         self._details_layout.addWidget(tabs)
-
-    def _on_legacy_vector_bit_toggled(self, index: int, checked: bool) -> None:
-        if (
-            not 0 <= index < len(self._legacy_vector_rails)
-            or checked != self._legacy_vector_checks[index].isChecked()
-        ):
-            return
-        self._legacy_vector_anchor = index
-        self._select_legacy_vector_bit(index)
-
-    def _shift_select_legacy_vector_bits(self, index: int) -> None:
-        if not 0 <= index < len(self._legacy_vector_checks):
-            return
-        checked = not self._legacy_vector_checks[index].isChecked()
-        low, high = sorted((self._legacy_vector_anchor, index))
-        for selected in range(low, high + 1):
-            with QSignalBlocker(self._legacy_vector_checks[selected]):
-                self._legacy_vector_checks[selected].setChecked(checked)
-        self._select_legacy_vector_bit(index)
-
-    def _select_legacy_vector_bit(self, index: int) -> None:
-        if not 0 <= index < len(self._legacy_vector_rails):
-            return
-        self._show_rail_conditions(
-            self._legacy_vector_rails[index],
-            self._all_condition_rails,
-            self._on_legacy_vector_edit,
-        )
-
-    def _on_legacy_vector_edit(
-        self,
-        rail: PowerRail,
-        kind: str,
-        model: CondEditModel,
-        mutation: Callable[[], object],
-    ) -> None:
-        def apply() -> None:
-            mutation()
-            model.apply_to_rail(rail, kind)
-            source_index = rail.bit_index
-            for index, checkbox in enumerate(self._legacy_vector_checks):
-                target = self._legacy_vector_rails[index]
-                if checkbox.isChecked() and target is not rail:
-                    copy_output_conditions(
-                        rail,
-                        target,
-                        source_index,
-                        target.bit_index,
-                        self._all_condition_rails,
-                    )
-
-        self._on_edit(rail, kind, model, apply)
 
     def _show_message(self, text: str) -> None:
         parent = self._details_host if self._details_host is not None else self

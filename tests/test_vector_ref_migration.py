@@ -5,12 +5,10 @@
 """
 import copy
 
-import pytest
-
 from codegen.verilog_generator import generate_verilog
 from core.config_models import Parameter, PowerRail, PowerSeqConfig
 from core.take_rules import ABS_2D, ABS_ROW, REL_ROW, form_to_take
-from core.vector_ref_migration import NoDimVectorError, migrate_config
+from core.vector_ref_migration import migrate_config
 
 
 def _vec(base, n, dims=("NUM_CPU",)):
@@ -118,13 +116,6 @@ class TestContract:
         cfg = _owner_with_hi("SIGB[1]", take=None)
         assert migrate_config(cfg) == 1
         assert migrate_config(cfg) == 0
-
-    def test_no_dim_vector_is_rejected_with_names(self):
-        legacy = [PowerRail(f"OLD[{i}]", "output", group_base="OLD", bit_index=i) for i in range(2)]
-        cfg = _cfg(legacy)
-        with pytest.raises(NoDimVectorError) as exc:
-            migrate_config(cfg)
-        assert "OLD" in str(exc.value)
 
     def test_unrelated_refs_are_untouched(self):
         cfg = _owner_with_hi("SIGB", take=form_to_take(REL_ROW, 0, 0))

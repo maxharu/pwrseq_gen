@@ -560,7 +560,7 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
     renderer = _VerilogCond(name_to_rail)
     if sequenced:
         # iHi, iLo assignments (F-DEP-08: group 內 &，group 間 |)
-        # 群組逐 bit 索引展開（每 bit 渲染自己的條件，condition wire/PSEQCELL 仍是整條 bus）；
+        # 維度向量由 _emit_dim_vector_cond 依 (gv_row, gv_col) 展開（condition wire/PSEQCELL 仍是整條 bus）；
         # 非群組維持原樣（單一 assign，無索引）。
         for r in sequenced:
             s = _group_sig(r)
@@ -571,20 +571,8 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
                     note = f"  {no_cond_note}" if isinstance(tree, Const) else ""
                     lines.append(f"    assign {s}_{kind} = {expr};{note}")
                 lines.append("")
-            elif r.dim_params:
-                _emit_dim_vector_cond(lines, r, s, renderer, name_to_rail)
             else:
-                bits = sorted(
-                    (x for x in node_order_rails if x.group_base == r.group_base),
-                    key=lambda x: x.bit_index,
-                )
-                for b in bits:
-                    for kind, no_cond_note in _NO_CONDITION_NOTES.items():
-                        tree = resolve_condition(b, kind, name_to_rail)
-                        expr = tree.accept(renderer)
-                        note = f"  {no_cond_note}" if isinstance(tree, Const) else ""
-                        lines.append(f"    assign {s}_{kind}[{b.bit_index}] = {expr};{note}")
-                    lines.append("")
+                _emit_dim_vector_cond(lines, r, s, renderer, name_to_rail)
 
         # PSEQCELL instances (per-rail pulse selection)
         # Parameter order per src/reference/PSEQCELL.v
