@@ -42,12 +42,13 @@ from core.take_rules import (
     ROWOFF_ALLCOL_OR,
     ROWOFF_COLOFF,
     ROWOFF_SPEC_COL,
+    form_to_take,
 )
 from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.main_window import QtMainWindow
 from gui.settings import GuiSettings, RecentFiles
-from tests.vector_fixtures import dim_group, dim_vector
+from tests.vector_fixtures import dim_config, dim_group, dim_vector
 
 
 @pytest.fixture(scope="session")
@@ -2341,3 +2342,25 @@ def test_always_on_top_before_show_sets_flag_without_showing(window):
     window.pin_button.setChecked(True)
     assert window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
     assert not window.isVisible()
+
+
+def test_scalar_owner_take_dropdown_offers_only_fixed_index(window, tmp_path):
+    # 純量 owner 也能設定 Take：依賴為 1 維向量時下拉只有固定索引 ABS_ROW，改索引會寫回 Take。
+    out = PowerRail(
+        "OUT", seq_type="output", depends_on_hi_groups=[["VOUT"]],
+        depends_on_hi_take_groups=[[form_to_take(ABS_ROW, 0, 0)]],
+    )
+    config = dim_config([out, *dim_vector("VOUT", "output", 3, dim="NUM")], {"NUM": 3})
+    path = tmp_path / "scalar-owner-take.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+
+    selector = window.condition_editor.findChild(QComboBox, "conditionTake-0-0")
+    assert selector is not None
+    assert [selector.itemData(i) for i in range(selector.count())] == [ABS_ROW]
+    take_index = window.condition_editor.findChild(QSpinBox, "takeN-0-0")
+    assert take_index is not None
+    take_index.setValue(2)
+    assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ROW, 2, 0)]]

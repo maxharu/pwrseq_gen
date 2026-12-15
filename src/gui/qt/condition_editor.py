@@ -750,9 +750,10 @@ class ConditionSectionWidget(QWidget):
         owner_ndim = len(self.rail.dim_params or [])
         target = self._rail_by_name.get(name)
         dep_ndim = len(target.dim_params or []) if target is not None else 0
-        if owner_ndim < 1 or dep_ndim < 1:
+        if dep_ndim < 1:
             return None
 
+        # 純量 owner 沒有 gv 迴圈變數，take_forms 只回固定索引形狀（ABS_ROW／ABS_2D），預設索引 0。
         forms = take_forms(owner_ndim, dep_ndim)
         if not forms:
             return None
