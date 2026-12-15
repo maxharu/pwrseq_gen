@@ -795,6 +795,7 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   - 第 8 步：純量 owner 可設定對向量依賴的取法（1 維 `ABS_ROW`、2 維 `ABS_2D`），不再整列隱藏（`e20be78`）。
   - 第 9 步：Excel 匯出含向量的專案由匯出閘門阻擋，比照 input take 的既有先例；純量專案匯出不受影響；Excel 範本與模組本身未修改（`6afdfbb`）。
   - 第 10 步：文件同步（README、ROADMAP、`doc/FUTURE.md`、`project-standards`）。
+  - 補充（第 10 步之後）：純量 input 依賴向量的固定索引 Take 在時序模擬仍被擋（`scalar input cannot use vector take`），導致 Schemdraw 無法預覽遷移後的舊檔；已改為純量 input 不需座標，固定索引照常求值（`83d04f0`）。
   **刻意的行為變更（需遷移，見 README「舊檔相容」）**：無維度向量拒絕載入；元素名引用（`VOUT[0]`）拒絕；Width 1 視為純量；Excel 匯入向量報錯、匯出含向量被阻擋。Excel 向量的後續待辦見 `doc/FUTURE.md`「Excel 向量與 take 支援」。
   **已知缺口**：C 與 Excel 仍不寫 output 條件的 take（既有缺口）；`row=All 且 col=All` 的 2D 歸約無法表達 col 範圍（已由驗證器擋下）。
   `tests/test_vector_ref_migration.py`、`tests/test_vector_strict_load.py`、`tests/test_vector_base_dep.py`、`tests/test_vector_generators.py`、`tests/test_excel_vector.py`、`tests/test_excel_export.py::TestExcelVectorExportGate`、`tests/test_qt_shell.py::test_scalar_owner_take_dropdown_offers_only_fixed_index`。
