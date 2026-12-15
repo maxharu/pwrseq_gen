@@ -744,6 +744,26 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （PSEQCELL 條件 wire 之後、`Task Define` 之前），頂格、與前面的 wire 之間隔一空行。同一軸只宣告一次（row／col 由
   sequenced 與 internal 維度共同決定）。`tests/test_internal_type.py::test_verilog_genvar_declared_last_in_internal_signal_section`
   （紅→綠）。黃金輸出不受影響（goldens 無 genvar 或不含此排列）。
+- **Always on top 改為右上角圖示鈕（已完成）**：原本是 `Workspace` 工具列上的文字勾選項（偏左）。現改為選單列最右端
+  （`QMenuBar` corner widget）的圖示切換鈕 `PinButton`（[src/gui/qt/pin_button.py](src/gui/qt/pin_button.py)），
+  只有圖示、滑鼠停留顯示提示 "Always on top"。圖示用 📌 文字符號繪成兩張：未釘選＝橫放且淡化、已釘選＝正放完整，
+  啟用時按鈕呈按下狀態（強調色底）。工具列不再保留該項；狀態仍不寫入 `GuiSettings`（每次啟動預設關閉）。
+  `tests/test_qt_shell.py`（位置與圖示鈕、旗標切換與兩態圖示不同，紅→綠）。
+- **Always on top 切換不閃爍且保留最大化（已完成）**：原本 `setWindowFlag` 加 `show()` 會隱藏並重建原生視窗（量測到
+  Hide、WinIdChange、Show，且開啟時失去焦點）。改用 `windowHandle().setFlag` 雖不閃，但會清掉原生最大化狀態（Win32
+  `IsZoomed` 變 False，外觀像最大化、按鈕與還原行為卻不對）。最終改為 Win32 `SetWindowPos(HWND_TOPMOST／HWND_NOTOPMOST,
+  SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)`（[src/gui/qt/pin_button.py](src/gui/qt/pin_button.py) `set_native_topmost`）：
+  只改 Z 順序，不改樣式、不重建視窗、保留最大化、不搶焦點。尚未建立原生視窗時只設 Widget 旗標。置頂以 Win32
+  `WS_EX_TOPMOST` 判斷（Qt 的 `windowFlags()` 不反映）。  `tests/test_qt_shell.py`（無閃爍事件、未顯示時不顯示視窗、
+  真實 Windows 子程序驗證最大化保留與置頂切換，紅→綠）。
+- **Take 數值框寬度與標籤（已完成）**：Take 的 n／m 數值框原本沒有固定寬度，依 32 位元範圍撐開（約 256px）。現與
+  Dimensions Max 相同，寬度固定為 Qt 量測的兩位數自然寬度（共用 [src/gui/qt/spin_width.py](src/gui/qt/spin_width.py)），
+  數值範圍不變；output 與 input 條件區共用同一元件，兩者皆生效。標籤依取法形狀顯示：偏移欄位（n 於 row 偏移類形狀、
+  m 於 row偏移+col偏移）改為 `row offset`／`col offset`，其餘保留形狀的中文說明（如「索引」「下界」「欄索引」「col下界」）。
+  核心 `core/take_rules.py` 不變。`tests/test_qt_shell.py`（14pt 下寬度落在兩位數與完整範圍之間、標籤隨形狀切換，紅→綠）。
+- **Node 清單顯示維度形狀（已完成）**：PySide6 遷移（`84e7f18`）時，Node 清單改為 `[N bits]`，丟失 Tk 版的形狀資訊。
+  現還原為與 Tk 版相同的 `vector_shape_label`：2 維 `VIN  [2×4]`、1 維 `VOUT  [×3]`，無法由 dim_params 還原時退回 `[×N]`。
+  只改 Node 清單的後綴，其他位置不變。`tests/test_qt_shell.py::test_node_list_shows_vector_shape_like_tk_version`（紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴

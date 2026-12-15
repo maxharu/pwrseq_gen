@@ -16,20 +16,10 @@ from PySide6.QtWidgets import (
 )
 
 from core.config_models import Parameter
+from gui.qt.spin_width import two_digit_spin_width
 
 DimensionEdit = Callable[[list[Parameter], list[str]], None]
 _AXES = ("row", "col")
-
-
-def _two_digit_spin_width(parent: QWidget) -> int:
-    # 讓 Qt 依目前字型與樣式量測「Max 99」的自然寬度（含箭頭與框線）；
-    # 數值範圍（1 到 2147483647）不變，寬度只為兩位數顯示。
-    probe = QSpinBox(parent)
-    probe.setPrefix("Max ")
-    probe.setRange(1, 99)
-    width = probe.sizeHint().width()
-    probe.deleteLater()
-    return width
 
 
 class DimensionEditor(QGroupBox):
@@ -103,7 +93,7 @@ class DimensionEditor(QGroupBox):
             value_edit.setRange(1, 2_147_483_647)
             value_edit.setValue(parameter.value)
             value_edit.setPrefix("Max ")
-            value_edit.setFixedWidth(_two_digit_spin_width(self.rows_host))
+            value_edit.setFixedWidth(two_digit_spin_width(self.rows_host, "Max "))
             self.rows_layout.addWidget(axis_label, index, 0)
             self.rows_layout.addWidget(name_edit, index, 1)
             self.rows_layout.addWidget(value_edit, index, 2)
