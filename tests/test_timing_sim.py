@@ -422,6 +422,40 @@ class TestVectorTakeInInputWaveSpec:
             hi_take_groups=[[take]],
         )
 
+    def test_scalar_input_fixed_index_take_reads_selected_element(self):
+        # 純量 input 沒有座標，但固定索引不需要：依賴 base 名 OUT 取第 1 個元素的 Hi 條件。
+        scalar_in = PowerRail("IN", "input", deb_enable=False)
+        outputs = [
+            PowerRail(
+                f"OUT[{i}]", "output", group_base="OUT", bit_index=i,
+                width_expr="N", dim_params=["N"],
+                **({"depends_on_hi_groups": [["__LOW__"]],
+                    "slices": [SliceGroup(
+                        rows=[1], cond=ConditionConfig(depends_on_hi_groups=[["__HIGH__"]]),
+                    )]} if i == 0 else {}),
+            )
+            for i in range(2)
+        ]
+        cfg = PowerSeqConfig(
+            rails=[scalar_in, *outputs],
+            parameters=[Parameter("N", 2)],
+            dimensions=["N"],
+        )
+        scenario = TimingScenario(
+            steps=8,
+            inputs={"IN": InputWaveSpec(
+                hi_mode="depends",
+                hi_groups=[["OUT"]],
+                hi_use_groups=[["hi"]],
+                hi_take_groups=[[{"row": {"kind": "specific", "index": "1"}}]],
+            )},
+        )
+
+        result = simulate(cfg, scenario)
+
+        assert result.raw_inputs["IN"][0] == 0
+        assert result.raw_inputs["IN"][1] == 1
+
     def test_1d_same_take_reads_matching_output_hi_condition_next_step(self):
         take = {"row": {"kind": "same"}}
         inputs = [

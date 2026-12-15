@@ -20,22 +20,27 @@ from PySide6.QtWidgets import (
 )
 
 from core.cond_edit import CondEditModel, is_const_dep
-from core.config_models import Parameter, PowerRail, SliceGroup
+from core.config_models import Parameter, PowerRail, SliceGroup, rail_index
 from core.constants import DEP_HIGH, DEP_LOW
 from core.take_rules import (
+    ALL_ROW_AND,
+    ALL_ROW_OR,
     REL_ROW,
     ROWOFF_ALLCOL_AND,
     ROWOFF_ALLCOL_OR,
     ROWOFF_COLOFF,
     ROWOFF_SPEC_COL,
     default_form,
+    default_take,
     form_to_take,
+    has_upper_bound,
     take_forms,
     take_to_form,
+    take_upper,
 )
+from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.row_reorder import RowReorder
 from gui.qt.spin_width import two_digit_spin_width
-from gui.qt.vector_edit import LinkedBitCheckBox, copy_output_conditions
 
 ConditionEdit = Callable[[PowerRail, str, CondEditModel, Callable[[], object]], None]
 SliceConditionEdit = Callable[[PowerRail, Callable[[], object]], None]
@@ -43,6 +48,30 @@ SliceConditionEdit = Callable[[PowerRail, Callable[[], object]], None]
 _ROW_OFFSET_FORMS = frozenset(
     {REL_ROW, ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ROWOFF_COLOFF}
 )
+# All 軸下界的欄位：1D 全 AND/OR 用 n，2D 全 col 用 m；上下界限制在 0..Max-1。
+_ONE_DIM_ALL_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR})
+_COL_ALL_FORMS = frozenset({ROWOFF_ALLCOL_AND, ROWOFF_ALLCOL_OR})
+_INT32_MIN = -2_147_483_648
+_INT32_MAX = 2_147_483_647
+
+
+def dependency_options(rails: Sequence[PowerRail]) -> list[tuple[str, str]]:
+    """引用清單：有維度的向量只列 base 名（元素由 Take 選），其餘列節點名。"""
+    options: list[tuple[str, str]] = []
+    for rail in rails:
+        if rail.group_base is not None and rail.dim_params:
+            if rail.bit_index == 0:
+                options.append((rail.group_base, rail.group_base))
+            continue
+        options.append((rail.name, rail.name))
+    return options
+
+
+def new_dependency_take(owner: PowerRail, rail_by_name: dict[str, PowerRail], name: str) -> dict | None:
+    """加入引用時寫入的預設 Take：形狀依 owner 與被引用向量的維度決定（Q4 a）。"""
+    target = rail_by_name.get(name)
+    dep_ndim = len(target.dim_params or []) if target is not None else 0
+    return default_take(len(owner.dim_params or []), dep_ndim)
 
 _USE_OPTIONS = (
     ("Node", "self"),
@@ -82,22 +111,19 @@ class ScalarConditionEditor(QWidget):
         self._slice_active_group = 0
         self._slice_next_group = 1
         self._slice_parameters: Sequence[Parameter] = ()
+        self._parameters: Sequence[Parameter] = ()
         self._slice_controls: QWidget | None = None
         self._slice_assignments: QGridLayout | None = None
         self._slice_group_selector: QComboBox | None = None
         self._slice_axis_selector: QComboBox | None = None
         self._slice_condition_host: QWidget | None = None
         self._slice_condition_layout: QVBoxLayout | None = None
-        self._legacy_vector_rails: Sequence[PowerRail] = ()
-        self._legacy_vector_checks: list[LinkedBitCheckBox] = []
-        self._legacy_vector_anchor = 0
 
     def set_node(
         self,
         rail: PowerRail | None,
         rails: Sequence[PowerRail],
         *,
-        node_rails: Sequence[PowerRail] | None = None,
         parameters: Sequence[Parameter] = (),
     ) -> None:
         if self.sections:
@@ -108,9 +134,8 @@ class ScalarConditionEditor(QWidget):
         self.sections = {}
         self._slice_owner = None
         self._slice_rails = {}
-        self._legacy_vector_rails = ()
-        self._legacy_vector_checks = []
         self._all_condition_rails = rails
+        self._parameters = parameters
         self._details_host = QWidget(self)
         self._details_layout = QVBoxLayout(self._details_host)
         self._details_layout.setContentsMargins(0, 0, 0, 0)
@@ -124,35 +149,6 @@ class ScalarConditionEditor(QWidget):
             "internal",
         ):
             self._show_slice_editor(rail, parameters)
-            return
-
-        if (
-            node_rails
-            and rail.group_base is not None
-            and rail.seq_type in ("output", "internal")
-        ):
-            bit_row = QWidget(self)
-            bit_layout = QHBoxLayout(bit_row)
-            bit_layout.setContentsMargins(0, 0, 0, 4)
-            bit_layout.addWidget(QLabel("Bit"))
-            self._legacy_vector_rails = node_rails
-            self._legacy_vector_anchor = 0
-            for index, bit in enumerate(node_rails):
-                checkbox = LinkedBitCheckBox(str(bit.bit_index), bit_row)
-                checkbox.setObjectName(f"conditionBitLink-{index}")
-                checkbox.setChecked(index == 0)
-                checkbox.toggled.connect(
-                    lambda checked, selected=index:
-                    self._on_legacy_vector_bit_toggled(selected, checked)
-                )
-                checkbox.shiftClicked.connect(
-                    lambda selected=index: self._shift_select_legacy_vector_bits(selected)
-                )
-                bit_layout.addWidget(checkbox)
-                self._legacy_vector_checks.append(checkbox)
-            bit_layout.addStretch(1)
-            self._layout.insertWidget(0, bit_row)
-            self._show_rail_conditions(rail, rails, self._on_legacy_vector_edit)
             return
 
         self._show_rail_conditions(rail, rails)
@@ -417,7 +413,7 @@ class ScalarConditionEditor(QWidget):
             kinds = ("hi",)
         else:
             kinds = ("hi", "lo", "force")
-        options = [(item.name, item.name) for item in self._all_condition_rails]
+        options = dependency_options(self._all_condition_rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
         tabs = QTabWidget(self._slice_condition_host)
         tabs.setObjectName("sliceConditionSegments")
@@ -429,6 +425,7 @@ class ScalarConditionEditor(QWidget):
                 self._all_condition_rails,
                 self._on_slice_condition_edit,
                 parent=self._slice_condition_host,
+                parameters=self._parameters,
             )
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
@@ -473,7 +470,7 @@ class ScalarConditionEditor(QWidget):
             "lo",
             "force",
         )
-        options = [(item.name, item.name) for item in rails]
+        options = dependency_options(rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
 
         tabs = QTabWidget(self)
@@ -486,6 +483,7 @@ class ScalarConditionEditor(QWidget):
                 rails,
                 on_edit or self._on_edit,
                 parent=self._details_host,
+                parameters=self._parameters,
             )
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
@@ -495,58 +493,6 @@ class ScalarConditionEditor(QWidget):
         )
         tabs.setCurrentIndex(target_index)
         self._details_layout.addWidget(tabs)
-
-    def _on_legacy_vector_bit_toggled(self, index: int, checked: bool) -> None:
-        if (
-            not 0 <= index < len(self._legacy_vector_rails)
-            or checked != self._legacy_vector_checks[index].isChecked()
-        ):
-            return
-        self._legacy_vector_anchor = index
-        self._select_legacy_vector_bit(index)
-
-    def _shift_select_legacy_vector_bits(self, index: int) -> None:
-        if not 0 <= index < len(self._legacy_vector_checks):
-            return
-        checked = not self._legacy_vector_checks[index].isChecked()
-        low, high = sorted((self._legacy_vector_anchor, index))
-        for selected in range(low, high + 1):
-            with QSignalBlocker(self._legacy_vector_checks[selected]):
-                self._legacy_vector_checks[selected].setChecked(checked)
-        self._select_legacy_vector_bit(index)
-
-    def _select_legacy_vector_bit(self, index: int) -> None:
-        if not 0 <= index < len(self._legacy_vector_rails):
-            return
-        self._show_rail_conditions(
-            self._legacy_vector_rails[index],
-            self._all_condition_rails,
-            self._on_legacy_vector_edit,
-        )
-
-    def _on_legacy_vector_edit(
-        self,
-        rail: PowerRail,
-        kind: str,
-        model: CondEditModel,
-        mutation: Callable[[], object],
-    ) -> None:
-        def apply() -> None:
-            mutation()
-            model.apply_to_rail(rail, kind)
-            source_index = rail.bit_index
-            for index, checkbox in enumerate(self._legacy_vector_checks):
-                target = self._legacy_vector_rails[index]
-                if checkbox.isChecked() and target is not rail:
-                    copy_output_conditions(
-                        rail,
-                        target,
-                        source_index,
-                        target.bit_index,
-                        self._all_condition_rails,
-                    )
-
-        self._on_edit(rail, kind, model, apply)
 
     def _show_message(self, text: str) -> None:
         parent = self._details_host if self._details_host is not None else self
@@ -577,14 +523,17 @@ class ConditionSectionWidget(QWidget):
         on_edit: ConditionEdit,
         parent: QWidget | None = None,
         model: CondEditModel | None = None,
+        parameters: Sequence[Parameter] = (),
     ):
         super().__init__(parent)
         self.rail = rail
         self.kind = kind
         self.model = model if model is not None else CondEditModel.from_rail(rail, kind)
+        self._parameter_values = {item.name: int(item.value) for item in parameters}
         self._options = list(options)
         self._label_to_value = {label: value for value, label in self._options}
         self._all_rails = list(rails)
+        self._rail_by_name = rail_index(self._all_rails)
         self._on_edit = on_edit
         self.group_cards: list[dict] = []
 
@@ -762,7 +711,7 @@ class ConditionSectionWidget(QWidget):
             )
             controls.addWidget(invert)
 
-            target = next((candidate for candidate in self._all_rails if candidate.name == name), None)
+            target = self._rail_by_name.get(name)
             if target is not None and target.has_pseqcell:
                 use = QComboBox(row)
                 use.setObjectName(f"conditionUse-{gi}-{ii}")
@@ -799,17 +748,19 @@ class ConditionSectionWidget(QWidget):
         name: str,
     ) -> QWidget | None:
         owner_ndim = len(self.rail.dim_params or [])
-        target = next((candidate for candidate in self._all_rails if candidate.name == name), None)
+        target = self._rail_by_name.get(name)
         dep_ndim = len(target.dim_params or []) if target is not None else 0
-        if owner_ndim < 1 or dep_ndim < 1:
+        if dep_ndim < 1:
             return None
 
+        # 純量 owner 沒有 gv 迴圈變數，take_forms 只回固定索引形狀（ABS_ROW／ABS_2D），預設索引 0。
         forms = take_forms(owner_ndim, dep_ndim)
         if not forms:
             return None
         current_take = self.model.take[gi][ii]
         try:
             form_id, n, m = take_to_form(current_take)
+            upper = take_upper(current_take)
         except (TypeError, ValueError):
             invalid = QLabel("Saved Take settings are invalid and were left unchanged.", parent)
             invalid.setWordWrap(True)
@@ -851,23 +802,87 @@ class ConditionSectionWidget(QWidget):
         n_label.setObjectName(f"takeNLabel-{gi}-{ii}")
         n_value = QSpinBox(editor)
         n_value.setObjectName(f"takeN-{gi}-{ii}")
-        n_value.setRange(-2_147_483_648, 2_147_483_647)
         n_value.setFixedWidth(two_digit_spin_width(editor))
-        n_value.setValue(n)
         m_label = QLabel(editor)
         m_label.setObjectName(f"takeMLabel-{gi}-{ii}")
         m_value = QSpinBox(editor)
         m_value.setObjectName(f"takeM-{gi}-{ii}")
-        m_value.setRange(-2_147_483_648, 2_147_483_647)
         m_value.setFixedWidth(two_digit_spin_width(editor))
-        m_value.setValue(m)
+        # All 軸是依賴向量的最後一維（1D：row；2D：col）；上限為該維度 parameter 的 Max-1，未知則不設限。
+        axis_dim = list(target.dim_params or [])[-1]
+        axis_max = self._parameter_values.get(axis_dim)
+        top = axis_max - 1 if axis_max is not None and axis_max >= 1 else _INT32_MAX
+        slider = DualRangeSlider(top, editor)
+        slider.setObjectName(f"takeRange-{gi}-{ii}")
+        upper_label = QLabel(editor)
+        upper_label.setObjectName(f"takeUpperLabel-{gi}-{ii}")
+        upper_value = QSpinBox(editor)
+        upper_value.setObjectName(f"takeUpper-{gi}-{ii}")
+        upper_value.setFixedWidth(two_digit_spin_width(editor))
         layout.addWidget(n_label)
         layout.addWidget(n_value)
         layout.addWidget(m_label)
         layout.addWidget(m_value)
+        layout.addWidget(slider, stretch=1)
+        layout.addWidget(upper_label)
+        layout.addWidget(upper_value)
+
+        def apply_form_ranges(form_id: str) -> None:
+            """依形狀設定數值框範圍（不發出編輯）：All 軸的下界與上界限制在 0..top，其餘維持 32 位元範圍。"""
+            n_range = (0, top) if form_id in _ONE_DIM_ALL_FORMS else (_INT32_MIN, _INT32_MAX)
+            m_range = (0, top) if form_id in _COL_ALL_FORMS else (_INT32_MIN, _INT32_MAX)
+            for spin, value_range in (
+                (n_value, n_range),
+                (m_value, m_range),
+                (upper_value, (0, top)),
+            ):
+                with QSignalBlocker(spin):
+                    spin.setRange(*value_range)
+
+        def lower_spin_for(form_id: str) -> QSpinBox:
+            return n_value if form_id in _ONE_DIM_ALL_FORMS else m_value
+
+        def constrain_range() -> None:
+            """All 形狀的上下界互相限制（下界 ≤ 上界）並同步滑桿；不發出編輯。"""
+            form_id = selector.currentData()
+            if not has_upper_bound(form_id):
+                return
+            lower_spin = lower_spin_for(form_id)
+            with QSignalBlocker(lower_spin), QSignalBlocker(upper_value):
+                upper_value.setMinimum(lower_spin.value())
+                lower_spin.setMaximum(upper_value.value())
+            slider.set_values(lower_spin.value(), upper_value.value())
+
+        def write_range(lower: int, upper: int) -> None:
+            """滑桿拖動：一次寫入上下界，數值框與模型各只發出一次編輯（一步 undo）。"""
+            lower_spin = lower_spin_for(selector.currentData())
+            with QSignalBlocker(lower_spin), QSignalBlocker(upper_value):
+                lower_spin.setMaximum(top)
+                upper_value.setMinimum(0)
+                lower_spin.setValue(lower)
+                upper_value.setValue(upper)
+            constrain_range()
+            commit()
+
+        def arrange_widgets(form_id: str) -> None:
+            """依形狀排列版面與 Tab 順序：全軸為 上界—滑桿—下界（畫面左上界、右下界）；2D col 前面保留 row 偏移。"""
+            if form_id in _ONE_DIM_ALL_FORMS:
+                ordered = [upper_label, upper_value, slider, n_label, n_value, m_label, m_value]
+            elif form_id in _COL_ALL_FORMS:
+                ordered = [n_label, n_value, upper_label, upper_value, slider, m_label, m_value]
+            else:
+                ordered = [n_label, n_value, m_label, m_value, slider, upper_label, upper_value]
+            for widget in ordered:
+                layout.removeWidget(widget)
+            for widget in ordered:
+                layout.addWidget(widget, stretch=1 if widget is slider else 0)
+            focus_chain = [widget for widget in ordered if widget in (n_value, m_value, upper_value, slider)]
+            for before, after in zip(focus_chain, focus_chain[1:]):
+                QWidget.setTabOrder(before, after)
 
         def update_visibility() -> None:
             form_id = selector.currentData()
+            arrange_widgets(form_id)
             needs = needs_by_id.get(form_id, ())
             n_label.setText(field_label(form_id, "n"))
             m_label.setText(field_label(form_id, "m"))
@@ -875,25 +890,49 @@ class ConditionSectionWidget(QWidget):
             n_value.setVisible(any(need[0] == "n" for need in needs))
             m_label.setVisible(any(need[0] == "m" for need in needs))
             m_value.setVisible(any(need[0] == "m" for need in needs))
+            ranged = has_upper_bound(form_id)
+            upper_label.setText("col上界" if form_id in _COL_ALL_FORMS else "上界")
+            slider.setVisible(ranged)
+            upper_label.setVisible(ranged)
+            upper_value.setVisible(ranged)
+            apply_form_ranges(form_id)
+            constrain_range()
 
         def commit() -> None:
             selected_form = selector.currentData()
-            updated_take = form_to_take(selected_form, n_value.value(), m_value.value())
+            upper = None
+            if has_upper_bound(selected_form) and upper_value.value() < top:
+                upper = upper_value.value()  # 等於 top（Max-1）即為不限上界，不寫 upper 鍵
+            updated_take = form_to_take(
+                selected_form, n_value.value(), m_value.value(), upper,
+            )
             if self.model.take[gi][ii] != updated_take:
                 self._edit(
                     lambda: self.model.take[gi].__setitem__(ii, updated_take)
                 )
 
+        def on_spin_changed(*_: object) -> None:
+            constrain_range()
+            commit()
+
+        # 先設範圍再設值：存檔的值不會被預設的 32 位元範圍或 All 範圍錯誤截斷。
+        apply_form_ranges(form_id)
+        n_value.setValue(n)
+        m_value.setValue(m)
+        upper_value.setValue(top if upper is None else upper)
+
         selector.currentIndexChanged.connect(update_visibility)
         selector.currentIndexChanged.connect(commit)
-        n_value.valueChanged.connect(commit)
-        m_value.valueChanged.connect(commit)
+        n_value.valueChanged.connect(on_spin_changed)
+        m_value.valueChanged.connect(on_spin_changed)
+        upper_value.valueChanged.connect(on_spin_changed)
+        slider.rangeChanged.connect(write_range)
         update_visibility()
         return editor
 
     def _allowed_use_values(self, name: str) -> list[tuple[str, str]]:
         values = list(_USE_OPTIONS)
-        if name == self.rail.name:
+        if name in (self.rail.name, self.rail.group_base):
             values = [
                 (label, value)
                 for label, value in values
@@ -905,7 +944,8 @@ class ConditionSectionWidget(QWidget):
         value = self._label_to_value.get(picker.currentText())
         if not value:
             return
-        self._edit(lambda: self.model.add_dep(gi, value), rebuild=True)
+        take = new_dependency_take(self.rail, self._rail_by_name, value)
+        self._edit(lambda: self.model.add_dep(gi, value, take=take), rebuild=True)
 
     def _add_group(self) -> None:
         self._edit(self.model.add_group, rebuild=True)

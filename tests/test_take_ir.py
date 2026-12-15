@@ -139,7 +139,7 @@ class TestResolveTakeRef:
             depends_on_hi=["SIG4[0]"],
             depends_on_hi_groups=[["SIG4[0]"]],
             depends_on_hi_use_groups=[["hi"]],
-            depends_on_hi_take_groups=[[{"row": {"kind": "all", "op": "or", "lo": 1}}]],
+            depends_on_hi_take_groups=[[{"row": {"kind": "all", "op": "or", "lower": 1}}]],
         )
         item = resolve_condition(sig2, "hi", {"SIG4[0]": sig4, "SIG2[0]": sig2}).groups[0].items[0]
         assert isinstance(item, TakeRef)
@@ -158,7 +158,7 @@ class TestResolveTakeRef:
             depends_on_hi_groups=[["SIG4[0]"]],
             depends_on_hi_use_groups=[["hi"]],
             depends_on_hi_take_groups=[[
-                {"row": {"kind": "same"}, "col": {"kind": "all", "op": "or", "lo": 1}}]],
+                {"row": {"kind": "same"}, "col": {"kind": "all", "op": "or", "lower": 1}}]],
         )
         item = resolve_condition(sig2, "hi", {"SIG4[0]": sig4, "SIG2[0]": sig2}).groups[0].items[0]
         assert isinstance(item, TakeRef)

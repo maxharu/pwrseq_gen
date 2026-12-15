@@ -12,6 +12,7 @@ from core.config_models import (
     PowerSeqConfig,
     build_timing_scenario,
     parse_pulse_period,
+    rail_index,
 )
 from core.constants import DEP_HIGH, DEP_LOW
 from core.group_logic import eval_intra_op
@@ -293,7 +294,7 @@ def _input_take_coordinates(
         return None, None
     dims = rail.dim_params or []
     if not dims:
-        raise ValueError(f"{rail.name}: scalar input cannot use vector take")
+        return None, None  # 純量 input 沒有座標；固定索引 take 不需要 gv
     if len(dims) == 1:
         return rail.bit_index, None
     if len(dims) == 2:
@@ -550,7 +551,7 @@ def _output_cond_predecessors(
                 use = get_use(gi, ii, dep)
                 if dr.seq_type == "output":
                     if use in ("hi", "lo", "force"):
-                        preds.add(dep)
+                        preds.add(dr.name)  # base 名 → head；outputs 以節點名為 key
                 elif dr.seq_type == "input":
                     spec = input_specs.get(dep)
                     if spec:
@@ -559,7 +560,7 @@ def _output_cond_predecessors(
                                 for d2 in grp:
                                     r2 = name_to_rail.get(d2)
                                     if r2 and r2.seq_type == "output":
-                                        preds.add(d2)
+                                        preds.add(r2.name)
     return preds
 
 
@@ -579,7 +580,7 @@ def _outputs_topo_order(
 ) -> list[PowerRail]:
     """Topological order for output condition evaluation (hi/lo/force use edges)."""
     by_name = {r.name: r for r in outputs}
-    rail_index = {r.name: i for i, r in enumerate(outputs)}
+    order_pos = {r.name: i for i, r in enumerate(outputs)}
     preds = {
         r.name: _output_cond_predecessors(r, name_to_rail, input_specs) for r in outputs
     }
@@ -588,10 +589,10 @@ def _outputs_topo_order(
     while remaining:
         ready = sorted(
             (n for n in remaining if not (preds[n] & remaining)),
-            key=lambda n: rail_index[n],
+            key=lambda n: order_pos[n],
         )
         if not ready:
-            ready = [min(remaining, key=lambda n: rail_index[n])]
+            ready = [min(remaining, key=lambda n: order_pos[n])]
         for n in ready:
             ordered.append(by_name[n])
             remaining.remove(n)
@@ -619,7 +620,7 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
     steps = max(10, scenario.steps)
     pulses = list(config.pulses or [DEFAULT_PULSE])
 
-    name_to_rail = {r.name: r for r in config.rails}
+    name_to_rail = rail_index(config.rails)
     inputs = [r for r in config.rails if r.seq_type == "input"]
     outputs = [r for r in config.rails if r.has_pseqcell]
     no_cell_outputs = [

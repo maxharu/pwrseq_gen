@@ -20,15 +20,16 @@ from core.config_edit import (
     resize_list,
     set_group_metadata,
 )
-from core.config_models import ConditionConfig, PowerRail, PowerSeqConfig, VectorNode
+from core.config_models import PowerRail, PowerSeqConfig
+from tests.vector_fixtures import dim_vector
 
 
 def _mixed_rails() -> list[PowerRail]:
     """A(scalar) / V[0..1](vector) / B(scalar) / W[0..2](vector)。"""
     a = PowerRail("A", seq_type="output", depends_on_hi=["__HIGH__"])
-    v = VectorNode("V", "output", "2", [ConditionConfig(), ConditionConfig()]).elaborate()
+    v = dim_vector("V", "output", 2)
     b = PowerRail("B", seq_type="input", deb_enable=False)
-    w = VectorNode("W", "output", "3", [ConditionConfig()] * 3).elaborate()
+    w = dim_vector("W", "output", 3, dim="M")
     return [a, *v, b, *w]
 
 
@@ -105,10 +106,10 @@ class TestDeleteNodes:
 class TestSetGroupMetadata:
     def test_stamp_vector(self):
         bits = [PowerRail("V[0]", seq_type="output"), PowerRail("V[1]", seq_type="output")]
-        set_group_metadata(bits, "V", "2")
+        set_group_metadata(bits, "V", "N", ["N"])
         assert [b.group_base for b in bits] == ["V", "V"]
         assert [b.bit_index for b in bits] == [0, 1]
-        assert all(b.width_expr == "2" for b in bits)
+        assert all(b.width_expr == "N" and b.dim_params == ["N"] for b in bits)
 
     def test_clear_to_scalar(self):
         bits = [PowerRail("X", seq_type="output", group_base="V", bit_index=3, width_expr="4")]
@@ -142,7 +143,7 @@ class TestVectorGroupReferenceIntegrity:
     """整組 rename/delete 後，其它節點的條件引用保持一致（接 A4）。"""
 
     def _cfg(self) -> PowerSeqConfig:
-        v = VectorNode("V", "output", "2", [ConditionConfig(), ConditionConfig()]).elaborate()
+        v = dim_vector("V", "output", 2)
         bar = PowerRail("BAR", seq_type="output", depends_on_hi_groups=[["V[0]"], ["V[1]"]])
         return PowerSeqConfig(rails=[*v, bar])
 

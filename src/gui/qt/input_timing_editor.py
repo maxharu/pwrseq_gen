@@ -30,8 +30,7 @@ from core.config_models import (
     rail_input_wave_spec,
 )
 from core.constants import DEP_HIGH, DEP_LOW
-from gui.qt.condition_editor import ConditionSectionWidget
-from gui.qt.vector_edit import LinkedBitCheckBox, copy_input_timing
+from gui.qt.condition_editor import ConditionSectionWidget, dependency_options
 
 InputTimingEdit = Callable[[PowerRail, Callable[[], object]], None]
 _UNLIMITED_HEIGHT = 16777215  # Qt 的 QWIDGETSIZE_MAX（PySide6 未匯出此常數）
@@ -266,11 +265,6 @@ class InputWaveEditor(QWidget):
         self.side_editors: dict[str, InputWaveSideWidget] = {}
         self._wave_group: QWidget | None = None
         self.wave_tabs: QTabWidget | None = None
-        # legacy 向量（無 dim_params）用的逐 bit 選擇器狀態。
-        self._active_rail: PowerRail | None = None
-        self._bit_checks: list[LinkedBitCheckBox] = []
-        self._bit_anchor = 0
-        self._wave_layout: QVBoxLayout | None = None
         # slice 狀態（維度向量用；鏡射 ScalarConditionEditor 的 slice 機制）。
         self._slice_owner: PowerRail | None = None
         self._slice_rails: dict[int, PowerRail] = {}
@@ -298,10 +292,6 @@ class InputWaveEditor(QWidget):
         self.side_editors = {}
         self._wave_group = None
         self.wave_tabs = None
-        self._wave_layout = None
-        self._bit_checks = []
-        self._bit_anchor = 0
-        self._active_rail = self._node_rails[0] if self._node_rails else None
         self._slice_owner = None
         self._slice_condition_host = None
         self._slice_rails = {}
@@ -317,16 +307,11 @@ class InputWaveEditor(QWidget):
         if rail.group_base is not None and rail.dim_params:
             # dimensioned 向量：slice 版面（比照 output）。
             self._show_slice_editor(rail, wave_layout)
-        elif rail.group_base is not None:
-            # legacy 向量（無維度）：維持逐 bit 選擇器 + linked 編輯。
-            self._build_bit_selector(wave_layout, wave_group)
-            self._wave_layout = wave_layout
-            self._build_wave_tabs()
         else:
             self._show_scalar_wave(rail, wave_layout)
 
     def _wave_options(self) -> list[tuple[str, str]]:
-        options = [(candidate.name, candidate.name) for candidate in self._all_rails]
+        options = dependency_options(self._all_rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
         return options
 
@@ -343,6 +328,7 @@ class InputWaveEditor(QWidget):
         for side in ("hi", "lo"):
             editor = InputWaveSideWidget(
                 rail, side, options, self._all_rails, on_edit, parent=self.wave_tabs,
+                parameters=self._parameters,
             )
             self.side_editors[side] = editor
             self.wave_tabs.addTab(editor, f"{side.title()} Cond")
@@ -374,98 +360,6 @@ class InputWaveEditor(QWidget):
 
     def _show_scalar_wave(self, rail: PowerRail, layout: QVBoxLayout) -> None:
         self._build_side_tabs(rail, layout, self._on_edit)
-
-    # --- legacy 向量（無維度）：逐 bit 選擇器 + linked 編輯 ---
-
-    def _build_wave_tabs(self) -> None:
-        if self._wave_layout is not None and self.wave_tabs is not None:
-            self._wave_layout.removeWidget(self.wave_tabs)
-            self.wave_tabs.deleteLater()
-            self.wave_tabs = None
-        if self._active_rail is None or self._wave_layout is None:
-            return
-        self._build_side_tabs(self._active_rail, self._wave_layout, self._apply_linked_edit)
-
-    def _select_bit(self, index: int) -> None:
-        if not 0 <= index < len(self._node_rails):
-            return
-        self._active_rail = self._node_rails[index]
-        self._build_wave_tabs()
-
-    def _build_bit_selector(self, layout: QVBoxLayout, parent: QWidget) -> None:
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Bit"))
-        columns = self._input_grid_columns()
-        if columns is None:
-            for index, bit in enumerate(self._node_rails):
-                row.addWidget(self._make_bit_checkbox(index, bit, parent))
-        else:
-            grid_host = QWidget(parent)
-            grid = QGridLayout(grid_host)
-            grid.setContentsMargins(0, 0, 0, 0)
-            grid.setHorizontalSpacing(8)
-            grid.setVerticalSpacing(2)
-            for index, bit in enumerate(self._node_rails):
-                checkbox = self._make_bit_checkbox(index, bit, grid_host)
-                row_index, column_index = divmod(index, columns)
-                checkbox.setToolTip(f"row {row_index}, col {column_index}")
-                grid.addWidget(checkbox, row_index, column_index)
-            row.addWidget(grid_host)
-        row.addStretch(1)
-        layout.addLayout(row)
-
-    def _make_bit_checkbox(self, index: int, bit: PowerRail, parent: QWidget) -> LinkedBitCheckBox:
-        checkbox = LinkedBitCheckBox(str(bit.bit_index), parent)
-        checkbox.setObjectName(f"inputTimingBit-{index}")
-        checkbox.setChecked(index == 0)
-        checkbox.toggled.connect(
-            lambda checked, selected=index: self._on_bit_toggled(selected, checked)
-        )
-        checkbox.shiftClicked.connect(
-            lambda selected=index: self._shift_select_bits(selected)
-        )
-        self._bit_checks.append(checkbox)
-        return checkbox
-
-    def _on_bit_toggled(self, index: int, checked: bool) -> None:
-        if not 0 <= index < len(self._bit_checks) or checked != self._bit_checks[index].isChecked():
-            return
-        self._bit_anchor = index
-        self._select_bit(index)
-
-    def _shift_select_bits(self, index: int) -> None:
-        if not 0 <= index < len(self._bit_checks):
-            return
-        checked = not self._bit_checks[index].isChecked()
-        low, high = sorted((self._bit_anchor, index))
-        for selected in range(low, high + 1):
-            with QSignalBlocker(self._bit_checks[selected]):
-                self._bit_checks[selected].setChecked(checked)
-        self._select_bit(index)
-
-    def _input_grid_columns(self) -> int | None:
-        if not self._node_rails or len(self._node_rails[0].dim_params or []) < 2:
-            return None
-        column_dimension = self._node_rails[0].dim_params[1]
-        parameter = next(
-            (item for item in self._parameters if getattr(item, "name", None) == column_dimension),
-            None,
-        )
-        if parameter is None:
-            return None
-        return max(1, min(len(self._node_rails), int(parameter.value)))
-
-    def _apply_linked_edit(self, rail: PowerRail, mutation: Callable[[], object]) -> None:
-        def apply() -> None:
-            mutation()
-            for index, checkbox in enumerate(self._bit_checks):
-                target = self._node_rails[index]
-                if checkbox.isChecked() and target is not rail:
-                    copy_input_timing(
-                        rail, target, rail.bit_index, target.bit_index, self._all_rails,
-                    )
-
-        self._on_edit(rail, apply)
 
     # --- 維度向量 slice（鏡射 ScalarConditionEditor，payload 換成 InputWaveSpec）---
 
@@ -735,6 +629,7 @@ class InputWaveSideWidget(QWidget):
         rails: Sequence[PowerRail],
         on_edit: InputTimingEdit,
         parent: QWidget | None = None,
+        parameters: Sequence[Parameter] = (),
     ):
         super().__init__(parent)
         self.rail = rail
@@ -783,6 +678,7 @@ class InputWaveSideWidget(QWidget):
             self._apply_condition_edit,
             parent=self,
             model=model,
+            parameters=parameters,
         )
         layout.addWidget(self.condition_section, stretch=1)
 

@@ -84,7 +84,7 @@ def _vec_reduce_config(op: str):
         dim_params=["NR"], width_expr="NR",
         depends_on_hi_groups=[["BUS[0]"]],
         depends_on_hi_use_groups=[["level"]],
-        depends_on_hi_take_groups=[[{"row": {"kind": "all", "op": op, "lo": 0}}]],
+        depends_on_hi_take_groups=[[{"row": {"kind": "all", "op": op, "lower": 0}}]],
     )
     out = [out_head] + [PowerRail(f"OUT[{i}]", "output", group_base="OUT", bit_index=i,
                                   dim_params=["NR"], width_expr="NR") for i in (1, 2, 3)]

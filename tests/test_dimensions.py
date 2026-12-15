@@ -149,10 +149,6 @@ class TestVectorShapeLabel:
         node = _dim_rails("V", "NUM_CPU", 2, ["NUM_CPU"])
         assert vector_shape_label(node, self._params) == "\u00d72"
 
-    def test_no_dims_shows_total(self):
-        node = _dim_rails("V", "8", 8, [])
-        assert vector_shape_label(node, self._params) == "\u00d78"
-
     def test_product_mismatch_falls_back(self):
         # dim_params 的乘積 (2*8=16) ≠ 實際 bit 數 (4) → 退回 ×N
         node = _dim_rails("V", "NUM_CPU*NUM_CPU_MEM", 4, ["NUM_CPU", "NUM_CPU_MEM"])

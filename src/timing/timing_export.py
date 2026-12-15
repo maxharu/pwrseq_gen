@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass
 
 from core.cond_ir import CondVisitor
-from core.config_models import PowerRail, PowerSeqConfig
+from core.config_models import PowerRail, PowerSeqConfig, rail_index
 from core.constants import DEP_HIGH, DEP_LOW
 from core.naming import internal_sig, safe_name
 from core.vector_lower import elem_label, tree_for_rail
@@ -262,7 +262,7 @@ def _collect_condition_edge_pending(
     """Dep/out lane pairs with simulation step indices."""
     kinds = edge_kinds if edge_kinds is not None else TIMING_EDGE_BOTH
     pending: list[ConditionEdgePending] = []
-    name_to_rail = {r.name: r for r in config.rails}
+    name_to_rail = rail_index(config.rails)
     params = config.parameters
 
     for rail in config.rails:

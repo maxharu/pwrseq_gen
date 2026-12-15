@@ -36,9 +36,14 @@ def _size(name: str, params) -> int:
     return eval_width(name, params)
 
 
-def _eval_index(expr: str, gv_row: int, gv_col: int | None) -> int:
-    """take 的索引算式（如 gv_row-1、gv_col+2、絕對 0）在具體 genvar 下求值。"""
-    env = {"gv_row": gv_row}
+def _eval_index(expr: str, gv_row: int | None, gv_col: int | None) -> int:
+    """take 的索引算式（如 gv_row-1、gv_col+2、絕對 0）在具體 genvar 下求值。
+
+    純量 owner 沒有迴圈變數，只有固定索引，因此 gv 為 None 時不放進環境。
+    """
+    env = {}
+    if gv_row is not None:
+        env["gv_row"] = gv_row
     if gv_col is not None:
         env["gv_col"] = gv_col
     return eval_width(expr, env)
@@ -52,6 +57,11 @@ def _leaf(ref: TakeRef, index: int):
     return Level(name)
 
 
+def _all_hi(axis, size: int) -> int:
+    """All 軸的上界索引（含）：有設 upper 用 upper，缺省為 size-1（不限上界）。"""
+    return size - 1 if axis.upper is None else axis.upper
+
+
 def materialize_take(ref: TakeRef, params, gv_row: int | None, gv_col: int | None):
     """把一個 TakeRef 在具體 genvar 下攤成具體 CondTree。
 
@@ -61,7 +71,7 @@ def materialize_take(ref: TakeRef, params, gv_row: int | None, gv_col: int | Non
         n = _size(ref.row_size, params)
         row = ref.row
         if row.kind == ALL:
-            idxs = range(row.lo, n)
+            idxs = range(row.lower, _all_hi(row, n) + 1)
             return Group(row.op, tuple(_leaf(ref, i) for i in idxs))
         idx = gv_row if row.kind == SAME else _eval_index(row.index, gv_row, gv_col)
         if 0 <= idx < n:
@@ -85,7 +95,7 @@ def materialize_take(ref: TakeRef, params, gv_row: int | None, gv_col: int | Non
             raise ValueError("All row 搭配逐 col 為跨步歸約，尚不支援")
         base_r = gv_row if row.kind == SAME else _eval_index(row.index, gv_row, gv_col)
         if col_all:
-            leaves = tuple(_leaf(ref, base_r * m + cc) for cc in range(col.lo, m))
+            leaves = tuple(_leaf(ref, base_r * m + cc) for cc in range(col.lower, _all_hi(col, m) + 1))
             return Group(col.op, leaves)
         c_idx = gv_col if col.kind == SAME else _eval_index(col.index, gv_row, gv_col)
         if 0 <= base_r < r_size and 0 <= c_idx < m:
@@ -110,7 +120,7 @@ def take_reduction(ref: TakeRef, params, gv_row: int | None, gv_col: int | None)
         if ref.row.kind != ALL:
             return None
         n = _size(ref.row_size, params)
-        return (ref.base, None, ref.row.lo, n - 1, ref.row.op)
+        return (ref.base, None, ref.row.lower, _all_hi(ref.row, n), ref.row.op)
     if ref.ref_ndim == 2:
         row, col = ref.row, ref.col
         if row.kind == ALL and col.kind == ALL:
@@ -122,7 +132,7 @@ def take_reduction(ref: TakeRef, params, gv_row: int | None, gv_col: int | None)
             return None  # 跨步歸約 / 單一元素
         m = _size(ref.col_size, params)
         base_r = gv_row if row.kind == SAME else _eval_index(row.index, gv_row, gv_col)
-        return (ref.base, base_r, col.lo, m - 1, col.op)
+        return (ref.base, base_r, col.lower, _all_hi(col, m), col.op)
     return None
 
 

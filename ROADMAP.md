@@ -764,7 +764,38 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - **Node 清單顯示維度形狀（已完成）**：PySide6 遷移（`84e7f18`）時，Node 清單改為 `[N bits]`，丟失 Tk 版的形狀資訊。
   現還原為與 Tk 版相同的 `vector_shape_label`：2 維 `VIN  [2×4]`、1 維 `VOUT  [×3]`，無法由 dim_params 還原時退回 `[×N]`。
   只改 Node 清單的後綴，其他位置不變。`tests/test_qt_shell.py::test_node_list_shows_vector_shape_like_tk_version`（紅→綠）。
+- **Take 全 AND/OR 上下界（已完成）**：All 軸（1D 全 AND/OR 的 row、2D 全 col）原本只有下界，現下界 `lower` 與上界 `upper` 皆可調。
+  產出 `|oneDim[upper : lower]`、`|bus[base*C + upper : base*C + lower]`；上界缺省＝不限上界（符號式 `NUM_ROW-1`／`NUM_COL-1`），
+  GUI 上最右端（Max-1）同樣記為不限上界、不寫 `upper` 鍵。JSON 鍵改名 `lo` → `lower`、新增 `upper`；舊鍵 `lo` 不再靜默當作 0，
+  `take_from_dict`／`take_to_form` 拋 ValueError，驗證器報錯並阻擋匯出（Q13 a）；本機的 `powerseq.json`（已列入 `.gitignore`，不進版控）已遷移。
+  Python 端 `Take.lo` 改為 `Take.lower` 並新增 `Take.upper`；validator `check_take_lower_bounds` 改名為 `check_take_bounds`。
+  驗證：`0 <= lower <= upper < Max`（`upper == lower` 允許），上下界只允許 All 形狀；row 範圍只允許 1 維來源、col 範圍只允許 2 維來源；越界報錯、不靜默夾值。
+  GUI：All 形狀顯示「上界［spin］—滑桿—下界［spin］」（2D col 為 row 偏移［n］ col上界［spin］—滑桿—col下界［spin］）。滑桿鏡射：
+  最左端＝不限上界（上界把手在左）、最右端＝0（下界把手在右）。新元件
+  [src/gui/qt/dual_range_slider.py](src/gui/qt/dual_range_slider.py)（無外部相依）：Max ≤ 100 一格一值；Max > 100 等比映射到 100 格，
+  精確值由數值框輸入。鍵盤跟畫面方向：←／↑ 增加數值、→／↓ 減少數值、PageUp／PageDown 十格、Home 到最左、End 到最右（皆受另一把手限制）；
+  Tab 依畫面順序先上界、再下界（Shift+Tab 反向）。拖動一次寫入上下界（一步 undo），上界不小於下界。
+  input／output 條件區共用：`ConditionSectionWidget` 接收 `parameters` 以取得各維度 Max。Draw.io 的 `_take_symbol_label` 同步使用上下界
+  （上界缺省仍為符號 `NUM_ROW-1`，既有輸出不變）。黃金輸出未變。
+  `row=All 且 col=All` 的 2D 歸約無法表達 col 範圍（會輸出整條 bus），validator 報錯並阻擋匯出，不默默輸出錯誤邏輯；
+  GUI 無法產生此組合（2D row 只能是偏移形狀），僅手改 JSON 會遇到。
+  **已知缺口（未處理）**：Excel 匯出仍不寫出 output 條件的 take（僅阻擋 input take），為既有缺口，本次未擴充 Excel。
+  `tests/test_take_expr.py::TestUpperBound`、`tests/test_take_rules.py::TestUpperBoundRules`、`tests/test_vector_lower.py`、
+  `tests/test_validator.py::TestTakeUpperBound`／`TestOldLowerKeyRejected`／`TestAllRowWithColRangeRejected`、`tests/test_drawio_cell.py`、`tests/test_dual_range_slider.py`、
+  `tests/test_qt_shell.py`（上下界控制、滑桿寫入、非 All 形狀隱藏、大 Max 映射，紅→綠）。
 - **後續**：§4.4 slice 的兩者軸（row＋col 巢狀）與區段選擇器（前 k 個／指定 k／其餘）；
   §3.6.2 自由運算式逃生口（part 已可用 internal 組合訊號＋現有歸約手動達成）；把 C／excel 的
   `take_ref`／slice 佔位換成具體材質化（可重用 `core/vector_lower.py`）；Draw.io `use=hi/lo` 歸約與其他依賴
   混用的 3 層巢狀閘渲染。
+- **Vector 參照語意重構（已完成，分支 `feat/take-upper-bound`）**：依賴改存 base 名、由取法決定引用哪個元素；沒有維度的向量與元素名引用退場。分步落地，每步一個本地 commit，`ci.bat` 全綠後才提交，未推送、未開 PR。
+  - 第 1–4 步：純量 owner 的固定索引不再崩潰（`952fe70`）；2D 固定索引形狀 `ABS_2D` 與越界報錯（`f20fb5a`）；`default_take` 依 owner 維度決定預設形狀（`4bcb896`）；依賴改存 base 名 `VOUT`，`rail_index` 指向 head、新增 `check_vector_base_refs`（`5f60f0f`）。
+  - 第 5 步：一次性遷移 `core/vector_ref_migration.py` 與 `scripts/migrate_vector_refs.py`（dry-run 預設、`--write` 才寫、寫回前比對 Verilog assign 行，`c8f0bff`）。
+  - 第 6 步：嚴格載入，沒有維度的向量載入即報錯；元素名引用與無 Take 的 base 引用改為驗證錯誤（`a883e9b`）。
+  - 第 7 步：移除 `VectorNode`、GUI legacy 逐 bit 選擇器與 linked 編輯、Node 清單 Legacy width 分支、Verilog 無維度分支；Excel 匯入 Width/Bits 大於 1 報錯（Width 1 仍為純量）；測試夾具統一為 `tests/vector_fixtures.py`（`c675227`）。
+  - 第 8 步：純量 owner 可設定對向量依賴的取法（1 維 `ABS_ROW`、2 維 `ABS_2D`），不再整列隱藏（`e20be78`）。
+  - 第 9 步：Excel 匯出含向量的專案由匯出閘門阻擋，比照 input take 的既有先例；純量專案匯出不受影響；Excel 範本與模組本身未修改（`6afdfbb`）。
+  - 第 10 步：文件同步（README、ROADMAP、`doc/FUTURE.md`、`project-standards`）。
+  - 補充（第 10 步之後）：純量 input 依賴向量的固定索引 Take 在時序模擬仍被擋（`scalar input cannot use vector take`），導致 Schemdraw 無法預覽遷移後的舊檔；已改為純量 input 不需座標，固定索引照常求值（`83d04f0`）。
+  **刻意的行為變更（需遷移，見 README「舊檔相容」）**：無維度向量拒絕載入；元素名引用（`VOUT[0]`）拒絕；Width 1 視為純量；Excel 匯入向量報錯、匯出含向量被阻擋。Excel 向量的後續待辦見 `doc/FUTURE.md`「Excel 向量與 take 支援」。
+  **已知缺口**：C 與 Excel 仍不寫 output 條件的 take（既有缺口）；`row=All 且 col=All` 的 2D 歸約無法表達 col 範圍（已由驗證器擋下）。
+  `tests/test_vector_ref_migration.py`、`tests/test_vector_strict_load.py`、`tests/test_vector_base_dep.py`、`tests/test_vector_generators.py`、`tests/test_excel_vector.py`、`tests/test_excel_export.py::TestExcelVectorExportGate`、`tests/test_qt_shell.py::test_scalar_owner_take_dropdown_offers_only_fixed_index`。

@@ -53,7 +53,7 @@ def test_to_dict_omits_unused_waves():
 
 def test_take_groups_roundtrip_in_timing_scenario():
     hi_take = {"row": {"kind": "specific", "index": "gv_row-1"}}
-    lo_take = {"row": {"kind": "all", "op": "or", "lo": 1}}
+    lo_take = {"row": {"kind": "all", "op": "or", "lower": 1}}
     scenario = TimingScenario(
         inputs={
             "IN[0]": InputWaveSpec(
