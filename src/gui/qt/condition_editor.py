@@ -3,7 +3,8 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QEvent, QSignalBlocker, Qt
+from PySide6.QtGui import QFontMetrics, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -23,6 +25,8 @@ from core.cond_edit import CondEditModel, is_const_dep
 from core.config_models import Parameter, PowerRail, SliceGroup, rail_index
 from core.constants import DEP_HIGH, DEP_LOW
 from core.take_rules import (
+    ABS_2D,
+    ABS_ROW,
     ALL_ROW_AND,
     ALL_ROW_OR,
     REL_ROW,
@@ -30,6 +34,7 @@ from core.take_rules import (
     ROWOFF_ALLCOL_OR,
     ROWOFF_COLOFF,
     ROWOFF_SPEC_COL,
+    all_forms,
     default_form,
     default_take,
     form_to_take,
@@ -42,12 +47,37 @@ from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.row_reorder import RowReorder
 from gui.qt.spin_width import two_digit_spin_width
 
+# Take 列內所有區段與控件之間的統一間距（px）。
+
+# Take 列內所有區段與控件之間的統一間距（px）。
+TAKE_GAP = 6
 ConditionEdit = Callable[[PowerRail, str, CondEditModel, Callable[[], object]], None]
 SliceConditionEdit = Callable[[PowerRail, Callable[[], object]], None]
-# 取法形狀中，n 代表 row 偏移值；只有 ROWOFF_COLOFF 的 m 是 col 偏移值。
-_ROW_OFFSET_FORMS = frozenset(
-    {REL_ROW, ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ROWOFF_COLOFF}
-)
+# 取法列由左到右的區段：S1、S2、滑桿（僅 All 形狀）、S3；值為該區段的欄位（n／m／upper），None 為不用。
+# S1、S2 不用時仍保留寬度，讓同一區段在各列的 x 位置一致；S3 不用時不佔空間。
+_TAKE_LAYOUT: dict[str, tuple[str | None, str | None, str | None]] = {
+    REL_ROW: ("n", None, None),
+    ABS_ROW: ("n", None, None),
+    ALL_ROW_AND: (None, "upper", "n"),
+    ALL_ROW_OR: (None, "upper", "n"),
+    ROWOFF_SPEC_COL: ("n", "m", None),
+    ROWOFF_ALLCOL_OR: ("n", "upper", "m"),
+    ROWOFF_ALLCOL_AND: ("n", "upper", "m"),
+    ROWOFF_COLOFF: ("n", "m", None),
+    ABS_2D: ("n", "m", None),
+}
+_FORM_BY_ID = {form.id: form for form in all_forms()}
+_FORM_HELP = {
+    REL_ROW: "Relative offset：取 gv_row 位置偏移 n 的元素（n 為 0 即同位）",
+    ABS_ROW: "Absolute：取固定索引 n 的元素",
+    ALL_ROW_AND: "All AND：取 row 下界 n 到上界之間的 AND（上界預設為最後一列）",
+    ALL_ROW_OR: "All OR：取 row 下界 n 到上界之間的 OR（上界預設為最後一列）",
+    ROWOFF_SPEC_COL: "Row + col index：row 偏移 n，col 固定為索引 m",
+    ROWOFF_ALLCOL_OR: "Row + all col OR：row 偏移 n 後，取該列 col 下界 m 到上界之間的 OR",
+    ROWOFF_ALLCOL_AND: "Row + all col AND：row 偏移 n 後，取該列 col 下界 m 到上界之間的 AND",
+    ROWOFF_COLOFF: "Row + col offset：row 偏移 n，col 偏移 m",
+    ABS_2D: "Absolute row+col：row 固定索引 n，col 固定索引 m",
+}
 # All 軸下界的欄位：1D 全 AND/OR 用 n，2D 全 col 用 m；上下界限制在 0..Max-1。
 _ONE_DIM_ALL_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR})
 _COL_ALL_FORMS = frozenset({ROWOFF_ALLCOL_AND, ROWOFF_ALLCOL_OR})
@@ -72,6 +102,39 @@ def new_dependency_take(owner: PowerRail, rail_by_name: dict[str, PowerRail], na
     target = rail_by_name.get(name)
     dep_ndim = len(target.dim_params or []) if target is not None else 0
     return default_take(len(owner.dim_params or []), dep_ndim)
+
+def _take_field_label(form_id: str, field: str) -> str:
+    if field == "upper":
+        return "Col upper" if form_id in _COL_ALL_FORMS else "Upper"
+    return dict(_FORM_BY_ID[form_id].needs)[field]
+
+
+def _take_slot_label_widths(font_metrics: QFontMetrics) -> tuple[int, int, int]:
+    """S1／S2／S3 各區段標籤的寬度：取該區段在所有形狀中最寬的文字，與目前形狀無關。"""
+    widths: list[int] = []
+    for slot in range(3):
+        texts = [
+            _take_field_label(form_id, fields[slot])
+            for form_id, fields in _TAKE_LAYOUT.items()
+            if fields[slot] is not None
+        ]
+        widths.append(max(font_metrics.horizontalAdvance(text) for text in texts))
+    return widths[0], widths[1], widths[2]
+
+
+def _take_dropdown_width(font) -> int:
+    """取法下拉的寬度：所有形狀中最寬的項目決定，各列一致。"""
+    probe = QComboBox()
+    probe.setFont(font)
+    probe.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    for form in all_forms():
+        probe.addItem(form.label)
+    return probe.sizeHint().width()
+
+
+def _take_tooltip(form_id: str) -> str:
+    return f"Take\n{_FORM_HELP[form_id]}"
+
 
 _USE_OPTIONS = (
     ("Node", "self"),
@@ -560,6 +623,24 @@ class ConditionSectionWidget(QWidget):
         self._group_reorder = RowReorder(self.group_host, self._move_group)
         self._render_groups()
 
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._apply_row_stripes()
+
+    def _apply_row_stripes(self) -> None:
+        """依賴列交替底色：每個群組卡片內從第一列重新計算（偶數列 Base、奇數列 AlternateBase）。"""
+        for row in self.findChildren(QWidget):
+            name = row.objectName()
+            if not name.startswith("conditionRow-"):
+                continue
+            ii = int(name.rsplit("-", 1)[1])
+            role = QPalette.ColorRole.Base if ii % 2 == 0 else QPalette.ColorRole.AlternateBase
+            palette = QPalette()
+            palette.setColor(QPalette.ColorRole.Window, self.palette().color(role))
+            row.setAutoFillBackground(True)
+            row.setPalette(palette)
+
     def _edit(self, mutation: Callable[[], object], *, rebuild: bool = False) -> None:
         self._on_edit(self.rail, self.kind, self.model, mutation)
         if rebuild:
@@ -651,10 +732,15 @@ class ConditionSectionWidget(QWidget):
             controls.addWidget(remove_group)
             card_layout.addLayout(controls)
 
+            # 依賴區塊放在無間距的子版面：區塊之間相接；卡片內其他列與第一個區塊之間的間距仍由 card_layout 決定。
+            blocks_layout = QVBoxLayout()
+            blocks_layout.setContentsMargins(0, 0, 0, 0)
+            blocks_layout.setSpacing(0)
+            card_layout.addLayout(blocks_layout)
             dependency_rows: list[QWidget] = []
             for ii, name in enumerate(group):
                 row = self._build_condition_row(card, gi, ii, name)
-                card_layout.addWidget(row)
+                blocks_layout.addWidget(row)
                 dependency_rows.append(row)
             RowReorder(
                 card,
@@ -675,6 +761,7 @@ class ConditionSectionWidget(QWidget):
             )
         self._group_reorder.set_rows(cards)
         self.group_layout.addStretch(1)
+        self._apply_row_stripes()
 
     def _update_picker_state(
         self,
@@ -701,16 +788,7 @@ class ConditionSectionWidget(QWidget):
         controls.addWidget(name_label, stretch=1)
 
         if not is_const_dep(name):
-            invert = QCheckBox("Inv", row)
-            invert.setObjectName(f"conditionInvert-{gi}-{ii}")
-            with QSignalBlocker(invert):
-                invert.setChecked(self.model.inv[gi][ii])
-            invert.toggled.connect(
-                lambda checked, group_index=gi, item_index=ii:
-                self._set_item_invert(group_index, item_index, checked)
-            )
-            controls.addWidget(invert)
-
+            # 順序：名稱 → 取法下拉（有才顯示）→ Inv → Delete，Inv 永遠緊貼 Delete。
             target = self._rail_by_name.get(name)
             if target is not None and target.has_pseqcell:
                 use = QComboBox(row)
@@ -728,6 +806,16 @@ class ConditionSectionWidget(QWidget):
                     self._set_item_use(group_index, item_index, selector.itemData(index))
                 )
                 controls.addWidget(use)
+
+            invert = QCheckBox("Inv", row)
+            invert.setObjectName(f"conditionInvert-{gi}-{ii}")
+            with QSignalBlocker(invert):
+                invert.setChecked(self.model.inv[gi][ii])
+            invert.toggled.connect(
+                lambda checked, group_index=gi, item_index=ii:
+                self._set_item_invert(group_index, item_index, checked)
+            )
+            controls.addWidget(invert)
 
         remove = QPushButton("Delete", row)
         remove.clicked.connect(
@@ -781,51 +869,68 @@ class ConditionSectionWidget(QWidget):
         editor.setObjectName(f"takeEditor-{gi}-{ii}")
         layout = QHBoxLayout(editor)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel("Take"))
+        layout.setSpacing(TAKE_GAP)
+
         selector = QComboBox(editor)
         selector.setObjectName(f"conditionTake-{gi}-{ii}")
         for form in forms:
             selector.addItem(form.label, form.id)
         selector.setCurrentIndex(max(0, selector.findData(form_id)))
+        selector.setFixedWidth(_take_dropdown_width(editor.font()))
         layout.addWidget(selector)
 
-        needs_by_id = {form.id: form.needs for form in forms}
-
-        def field_label(form_id: str, key: str) -> str:
-            if key == "n" and form_id in _ROW_OFFSET_FORMS:
-                return "row offset"
-            if key == "m" and form_id == ROWOFF_COLOFF:
-                return "col offset"
-            return dict(needs_by_id.get(form_id, ())).get(key, key)
+        # S1、S2 為固定寬度的區段（標籤＋數值框）；寬度取所有形狀中最寬者，讓各列欄位位置一致。
+        slot_label_widths = _take_slot_label_widths(QFontMetrics(editor.font()))
+        spin_width = two_digit_spin_width(editor)
+        slot_widgets: list[QWidget] = []
+        slot_layouts: list[QHBoxLayout] = []
+        for slot, label_width in enumerate(slot_label_widths):
+            slot_widget = QWidget(editor)
+            slot_widget.setFixedWidth(label_width + TAKE_GAP + spin_width)
+            slot_layout = QHBoxLayout(slot_widget)
+            slot_layout.setContentsMargins(0, 0, 0, 0)
+            slot_layout.setSpacing(TAKE_GAP)
+            slot_widgets.append(slot_widget)
+            slot_layouts.append(slot_layout)
 
         n_label = QLabel(editor)
         n_label.setObjectName(f"takeNLabel-{gi}-{ii}")
         n_value = QSpinBox(editor)
         n_value.setObjectName(f"takeN-{gi}-{ii}")
-        n_value.setFixedWidth(two_digit_spin_width(editor))
+        n_value.setFixedWidth(spin_width)
         m_label = QLabel(editor)
         m_label.setObjectName(f"takeMLabel-{gi}-{ii}")
         m_value = QSpinBox(editor)
         m_value.setObjectName(f"takeM-{gi}-{ii}")
-        m_value.setFixedWidth(two_digit_spin_width(editor))
+        m_value.setFixedWidth(spin_width)
+        upper_label = QLabel(editor)
+        upper_label.setObjectName(f"takeUpperLabel-{gi}-{ii}")
+        upper_value = QSpinBox(editor)
+        upper_value.setObjectName(f"takeUpper-{gi}-{ii}")
+        upper_value.setFixedWidth(spin_width)
+        fields = {
+            "n": (n_label, n_value),
+            "m": (m_label, m_value),
+            "upper": (upper_label, upper_value),
+        }
         # All 軸是依賴向量的最後一維（1D：row；2D：col）；上限為該維度 parameter 的 Max-1，未知則不設限。
         axis_dim = list(target.dim_params or [])[-1]
         axis_max = self._parameter_values.get(axis_dim)
         top = axis_max - 1 if axis_max is not None and axis_max >= 1 else _INT32_MAX
         slider = DualRangeSlider(top, editor)
         slider.setObjectName(f"takeRange-{gi}-{ii}")
-        upper_label = QLabel(editor)
-        upper_label.setObjectName(f"takeUpperLabel-{gi}-{ii}")
-        upper_value = QSpinBox(editor)
-        upper_value.setObjectName(f"takeUpper-{gi}-{ii}")
-        upper_value.setFixedWidth(two_digit_spin_width(editor))
-        layout.addWidget(n_label)
-        layout.addWidget(n_value)
-        layout.addWidget(m_label)
-        layout.addWidget(m_value)
+        # 滑桿不用時由右側填充吸收剩餘寬度，讓 S1～S3 固定靠左。
+        filler = QWidget(editor)
+        filler.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        layout.addWidget(slot_widgets[0])
+        layout.addWidget(slot_widgets[1])
         layout.addWidget(slider, stretch=1)
-        layout.addWidget(upper_label)
-        layout.addWidget(upper_value)
+        layout.addWidget(slot_widgets[2])
+        layout.addWidget(filler)
+        editor.setFixedHeight(max(
+            widget.sizeHint().height()
+            for widget in (selector, n_label, n_value, m_label, m_value, upper_label, upper_value, slider)
+        ))
 
         def apply_form_ranges(form_id: str) -> None:
             """依形狀設定數值框範圍（不發出編輯）：All 軸的下界與上界限制在 0..top，其餘維持 32 位元範圍。"""
@@ -865,36 +970,39 @@ class ConditionSectionWidget(QWidget):
             commit()
 
         def arrange_widgets(form_id: str) -> None:
-            """依形狀排列版面與 Tab 順序：全軸為 上界—滑桿—下界（畫面左上界、右下界）；2D col 前面保留 row 偏移。"""
-            if form_id in _ONE_DIM_ALL_FORMS:
-                ordered = [upper_label, upper_value, slider, n_label, n_value, m_label, m_value]
-            elif form_id in _COL_ALL_FORMS:
-                ordered = [n_label, n_value, upper_label, upper_value, slider, m_label, m_value]
-            else:
-                ordered = [n_label, n_value, m_label, m_value, slider, upper_label, upper_value]
-            for widget in ordered:
-                layout.removeWidget(widget)
-            for widget in ordered:
-                layout.addWidget(widget, stretch=1 if widget is slider else 0)
-            focus_chain = [widget for widget in ordered if widget in (n_value, m_value, upper_value, slider)]
-            for before, after in zip(focus_chain, focus_chain[1:]):
+            """依形狀把欄位放進 S1／S2／S3，並設定滑桿顯示與 Tab 順序（視覺順序：S1 → S2 → 滑桿 → S3）。"""
+            spec = _TAKE_LAYOUT[form_id]
+            ranged = has_upper_bound(form_id)
+            for label, spin in fields.values():
+                label.hide()
+                spin.hide()
+            for slot, field in enumerate(spec):
+                while slot_layouts[slot].count():
+                    slot_layouts[slot].takeAt(0)
+                slot_widgets[slot].setVisible(slot < 2 or field is not None)
+                if field is None:
+                    continue
+                label, spin = fields[field]
+                label.setText(_take_field_label(form_id, field))
+                label.setFixedWidth(slot_label_widths[slot])
+                slot_layouts[slot].addWidget(label)
+                slot_layouts[slot].addWidget(spin)
+                label.show()
+                spin.show()
+            slider.setVisible(ranged)
+            filler.setVisible(not ranged)
+            chain = [fields[field][1] for field in spec[:2] if field is not None]
+            if ranged:
+                chain.append(slider)
+            if spec[2] is not None:
+                chain.append(fields[spec[2]][1])
+            for before, after in zip(chain, chain[1:]):
                 QWidget.setTabOrder(before, after)
 
         def update_visibility() -> None:
             form_id = selector.currentData()
+            selector.setToolTip(_take_tooltip(form_id))
             arrange_widgets(form_id)
-            needs = needs_by_id.get(form_id, ())
-            n_label.setText(field_label(form_id, "n"))
-            m_label.setText(field_label(form_id, "m"))
-            n_label.setVisible(any(need[0] == "n" for need in needs))
-            n_value.setVisible(any(need[0] == "n" for need in needs))
-            m_label.setVisible(any(need[0] == "m" for need in needs))
-            m_value.setVisible(any(need[0] == "m" for need in needs))
-            ranged = has_upper_bound(form_id)
-            upper_label.setText("col上界" if form_id in _COL_ALL_FORMS else "上界")
-            slider.setVisible(ranged)
-            upper_label.setVisible(ranged)
-            upper_value.setVisible(ranged)
             apply_form_ranges(form_id)
             constrain_range()
 

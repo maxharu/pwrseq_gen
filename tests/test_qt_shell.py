@@ -9,7 +9,16 @@ import time
 
 import pytest
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
-from PySide6.QtGui import QAction, QFont, QIcon, QMouseEvent, QTextCursor, QWheelEvent
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QIcon,
+    QMouseEvent,
+    QPalette,
+    QTextCursor,
+    QWheelEvent,
+)
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -44,6 +53,7 @@ from core.take_rules import (
     ROWOFF_SPEC_COL,
     form_to_take,
 )
+from gui.qt.condition_editor import TAKE_GAP
 from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.main_window import QtMainWindow
@@ -1106,7 +1116,7 @@ def _open_two_d_take_input(window, tmp_path, name):
 
 
 def test_take_offset_labels_follow_form_meaning(window, tmp_path):
-    # n／m 標籤依取法形狀顯示：偏移欄位用 row offset／col offset，其餘保留形狀的中文說明（Q「改名」選 B）。
+    # n／m 標籤依取法形狀顯示英文（Q7 統一英文）：偏移欄位用 Row offset／Col offset。
     section = _open_two_d_take_input(window, tmp_path, "take-labels.json")
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     n_label = section.findChild(QLabel, "takeNLabel-0-0")
@@ -1114,14 +1124,14 @@ def test_take_offset_labels_follow_form_meaning(window, tmp_path):
     assert n_label is not None and m_label is not None
 
     selector.setCurrentIndex(selector.findData(ROWOFF_COLOFF))
-    assert (n_label.text(), m_label.text()) == ("row offset", "col offset")
+    assert (n_label.text(), m_label.text()) == ("Row offset", "Col offset")
     assert not n_label.isHidden() and not m_label.isHidden()
 
     selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
-    assert (n_label.text(), m_label.text()) == ("row offset", "col下界")
+    assert (n_label.text(), m_label.text()) == ("Row offset", "Col lower")
 
     selector.setCurrentIndex(selector.findData(ROWOFF_SPEC_COL))
-    assert (n_label.text(), m_label.text()) == ("row offset", "欄索引")
+    assert (n_label.text(), m_label.text()) == ("Row offset", "Col index")
 
 
 def test_take_offset_spins_fit_two_digits_at_larger_font(window, tmp_path):
@@ -1188,12 +1198,17 @@ def test_all_row_take_shows_lower_slider_and_upper_controls(window, tmp_path):
     upper = section.findChild(QSpinBox, "takeUpper-0-0")
     slider = section.findChild(DualRangeSlider, "takeRange-0-0")
     assert lower is not None and upper is not None and slider is not None
-    assert section.findChild(QLabel, "takeNLabel-0-0").text() == "下界"
-    assert section.findChild(QLabel, "takeUpperLabel-0-0").text() == "上界"
+    assert section.findChild(QLabel, "takeNLabel-0-0").text() == "Lower"
+    assert section.findChild(QLabel, "takeUpperLabel-0-0").text() == "Upper"
     assert (lower.minimum(), lower.maximum()) == (0, 7)
     assert (upper.minimum(), upper.maximum()) == (0, 7)
     assert not slider.isHidden() and not upper.isHidden()
     assert section.findChild(QSpinBox, "takeM-0-0").isHidden()
+
+
+def _x_in(container, widget):
+    # 以 container 左上角為原點的 x 座標；跨列比對時 container 皆為 Take 列，左緣一致。
+    return widget.mapTo(container, QPoint(0, 0)).x()
 
 
 def _next_focus_outside(widget):
@@ -1211,14 +1226,15 @@ def test_all_row_take_places_upper_left_of_slider_and_lower_right(window, tmp_pa
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
-    layout = section.findChild(QWidget, "takeEditor-0-0").layout()
+    editor = section.findChild(QWidget, "takeEditor-0-0")
     upper_label = section.findChild(QLabel, "takeUpperLabel-0-0")
     upper = section.findChild(QSpinBox, "takeUpper-0-0")
     slider = section.findChild(DualRangeSlider, "takeRange-0-0")
     lower_label = section.findChild(QLabel, "takeNLabel-0-0")
     lower = section.findChild(QSpinBox, "takeN-0-0")
-    assert layout.indexOf(upper_label) < layout.indexOf(upper) < layout.indexOf(slider)
-    assert layout.indexOf(slider) < layout.indexOf(lower_label) < layout.indexOf(lower)
+    _settle_layout()
+    assert _x_in(editor, upper_label) < _x_in(editor, upper) < _x_in(editor, slider)
+    assert _x_in(editor, slider) < _x_in(editor, lower_label) < _x_in(editor, lower)
 
 
 def test_two_d_col_all_take_places_row_offset_first_then_col_upper_left(window, tmp_path):
@@ -1229,14 +1245,15 @@ def test_two_d_col_all_take_places_row_offset_first_then_col_upper_left(window, 
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
-    layout = section.findChild(QWidget, "takeEditor-0-0").layout()
+    editor = section.findChild(QWidget, "takeEditor-0-0")
     row_offset = section.findChild(QSpinBox, "takeN-0-0")
     upper = section.findChild(QSpinBox, "takeUpper-0-0")
     slider = section.findChild(DualRangeSlider, "takeRange-0-0")
     col_lower_label = section.findChild(QLabel, "takeMLabel-0-0")
     col_lower = section.findChild(QSpinBox, "takeM-0-0")
-    assert layout.indexOf(row_offset) < layout.indexOf(upper) < layout.indexOf(slider)
-    assert layout.indexOf(slider) < layout.indexOf(col_lower_label) < layout.indexOf(col_lower)
+    _settle_layout()
+    assert _x_in(editor, row_offset) < _x_in(editor, upper) < _x_in(editor, slider)
+    assert _x_in(editor, slider) < _x_in(editor, col_lower_label) < _x_in(editor, col_lower)
 
 
 def test_all_row_tab_order_visits_upper_then_slider_then_lower(window, tmp_path):
@@ -1335,8 +1352,8 @@ def test_two_d_col_all_take_shows_col_bounds(window, tmp_path):
     )
     selector = section.findChild(QComboBox, "conditionTake-0-0")
     selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
-    assert section.findChild(QLabel, "takeMLabel-0-0").text() == "col下界"
-    assert section.findChild(QLabel, "takeUpperLabel-0-0").text() == "col上界"
+    assert section.findChild(QLabel, "takeMLabel-0-0").text() == "Col lower"
+    assert section.findChild(QLabel, "takeUpperLabel-0-0").text() == "Col upper"
     m_value = section.findChild(QSpinBox, "takeM-0-0")
     upper = section.findChild(QSpinBox, "takeUpper-0-0")
     n_value = section.findChild(QSpinBox, "takeN-0-0")
@@ -2364,3 +2381,160 @@ def test_scalar_owner_take_dropdown_offers_only_fixed_index(window, tmp_path):
     assert take_index is not None
     take_index.setValue(2)
     assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ROW, 2, 0)]]
+
+def _open_mixed_take_owner(window, tmp_path, name):
+    # 向量 OUT[0] 的 hi 條件：第一組 A（1D）、B（2D）、CV（1D）並列，第二組只有 A；
+    # 讓不同形狀的取法同時出現在畫面上，才能比對跨列的排板。
+    sizes = {"R": 4, "C": 5}
+    rails = [
+        *dim_group("A", "output", ["R"], sizes),
+        *dim_group("B", "output", ["R", "C"], sizes),
+        *dim_group("CV", "output", ["R"], sizes),
+        *dim_group("OUT", "output", ["R"], sizes),
+    ]
+    take_a = form_to_take(ALL_ROW_OR, 1, 0)
+    take_b = form_to_take(ROWOFF_ALLCOL_OR, 1, 2)
+    take_c = form_to_take(ABS_ROW, 2, 0)
+    out_head = rails[-4]
+    out_head.depends_on_hi_groups = [["A[0]", "B[0]", "CV[0]"], ["A[0]"]]
+    out_head.depends_on_hi_inv_groups = [[False, False, False], [False]]
+    out_head.depends_on_hi_use_groups = [["self", "self", "self"], ["self"]]
+    out_head.depends_on_hi_take_groups = [[take_a, take_b, take_c], [take_a]]
+    config = PowerSeqConfig(
+        rails=rails,
+        parameters=[Parameter("R", 4), Parameter("C", 5)],
+        dimensions=["R", "C"],
+    )
+    path = tmp_path / name
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    out_row = next(
+        index for index in range(window.node_list.count())
+        if window.node_list.item(index).text().startswith("OUT")
+    )
+    window.node_list.setCurrentRow(out_row)
+    window.node_tabs.setCurrentIndex(1)
+    window.show()
+    _settle_layout()
+    return window.condition_editor.sections["hi"]
+
+
+def test_take_row_has_no_take_label_and_tooltip_names_take(window, tmp_path):
+    section = _open_mixed_take_owner(window, tmp_path, "take-tooltip.json")
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    editor = section.findChild(QWidget, "takeEditor-0-0")
+    assert selector is not None
+    assert not [label for label in editor.findChildren(QLabel) if label.text() == "Take"]
+    assert selector.toolTip().splitlines()[0] == "Take"
+
+
+def test_take_dropdown_items_and_labels_are_english(window, tmp_path):
+    section = _open_mixed_take_owner(window, tmp_path, "take-english.json")
+    selector_a = section.findChild(QComboBox, "conditionTake-0-0")
+    selector_b = section.findChild(QComboBox, "conditionTake-0-1")
+    assert [selector_a.itemText(i) for i in range(selector_a.count())] == [
+        "Relative offset", "Absolute", "All AND", "All OR",
+    ]
+    assert [selector_b.itemText(i) for i in range(selector_b.count())] == [
+        "Row + col index", "Row + all col OR", "Row + all col AND", "Absolute row+col",
+    ]
+    assert section.findChild(QLabel, "takeNLabel-0-0").text() == "Lower"
+    assert section.findChild(QLabel, "takeUpperLabel-0-0").text() == "Upper"
+    assert section.findChild(QLabel, "takeNLabel-0-1").text() == "Row offset"
+    assert section.findChild(QLabel, "takeMLabel-0-1").text() == "Col lower"
+    assert section.findChild(QLabel, "takeUpperLabel-0-1").text() == "Col upper"
+
+
+def test_take_sections_align_across_rows(window, tmp_path):
+    section = _open_mixed_take_owner(window, tmp_path, "take-align.json")
+    editors = [section.findChild(QWidget, f"takeEditor-0-{ii}") for ii in range(3)]
+    # 1D 全 OR 的上界 vs 2D 全 col OR 的 col 上界：同一個右側區段，x 必須一致。
+    assert _x_in(editors[0], section.findChild(QSpinBox, "takeUpper-0-0")) == _x_in(
+        editors[1], section.findChild(QSpinBox, "takeUpper-0-1"),
+    )
+    # 下界（1D 的 n 欄 vs 2D 的 col 下界 m 欄）位於右側區段，x 一致。
+    assert _x_in(editors[0], section.findChild(QSpinBox, "takeN-0-0")) == _x_in(
+        editors[1], section.findChild(QSpinBox, "takeM-0-1"),
+    )
+    # 左側區段：2D 的 row 偏移（n）vs 指定索引（n）x 一致。
+    assert _x_in(editors[1], section.findChild(QSpinBox, "takeN-0-1")) == _x_in(
+        editors[2], section.findChild(QSpinBox, "takeN-0-2"),
+    )
+
+
+def test_take_dropdowns_spins_and_rows_share_one_size(window, tmp_path):
+    section = _open_mixed_take_owner(window, tmp_path, "take-sizes.json")
+    editors = [section.findChild(QWidget, f"takeEditor-0-{ii}") for ii in range(3)]
+    selectors = [section.findChild(QComboBox, f"conditionTake-0-{ii}") for ii in range(3)]
+    spins = [
+        section.findChild(QSpinBox, "takeN-0-0"),
+        section.findChild(QSpinBox, "takeN-0-1"),
+        section.findChild(QSpinBox, "takeM-0-1"),
+    ]
+    assert len({selector.width() for selector in selectors}) == 1
+    assert len({spin.width() for spin in spins}) == 1
+    assert len({editor.height() for editor in editors}) == 1
+    assert all(editor.minimumHeight() == editor.maximumHeight() for editor in editors)
+
+
+def test_take_row_spacing_uses_the_shared_gap_constant(window, tmp_path):
+    section = _open_mixed_take_owner(window, tmp_path, "take-gap.json")
+    editor = section.findChild(QWidget, "takeEditor-0-1")
+    assert editor.layout().spacing() == TAKE_GAP
+
+
+def test_inv_sits_between_dropdown_and_delete_on_output_rows(window, tmp_path):
+    section = _open_mixed_take_owner(window, tmp_path, "name-row-order.json")
+    row = section.findChild(QWidget, "conditionRow-0-0")
+    use = section.findChild(QComboBox, "conditionUse-0-0")
+    invert = section.findChild(QCheckBox, "conditionInvert-0-0")
+    delete = next(button for button in row.findChildren(QPushButton) if button.text() == "Delete")
+    assert use is not None and invert is not None
+    assert _x_in(row, use) < _x_in(row, invert) < _x_in(row, delete)
+
+
+def test_dependency_rows_alternate_background_within_each_group(window, tmp_path):
+    section = _open_mixed_take_owner(window, tmp_path, "row-stripes.json")
+    base = section.palette().color(QPalette.ColorRole.Base)
+    alternate = section.palette().color(QPalette.ColorRole.AlternateBase)
+    assert base != alternate
+
+    def stripe(gi, ii):
+        row = section.findChild(QWidget, f"conditionRow-{gi}-{ii}")
+        return row.palette().color(QPalette.ColorRole.Window)
+
+    assert [stripe(0, ii) for ii in range(3)] == [base, alternate, base]
+    assert stripe(1, 0) == base
+
+
+def test_dependency_blocks_touch_without_gap(window, tmp_path):
+    # 同一群組內相鄰依賴區塊之間不留間隔（交替底色直接相接）；群組內其他列與第一個區塊之間的間距保留。
+    section = _open_mixed_take_owner(window, tmp_path, "block-gap.json")
+    card = section.findChild(QGroupBox, "conditionGroup-0")
+    rows = [section.findChild(QWidget, f"conditionRow-0-{ii}") for ii in range(3)]
+    tops = [row.mapTo(card, QPoint(0, 0)).y() for row in rows]
+    bottoms = [top + row.height() for top, row in zip(tops, rows)]
+    assert tops[1] == bottoms[0]
+    assert tops[2] == bottoms[1]
+    operation = section.findChild(QComboBox, "groupOperation-0")
+    operation_bottom = operation.mapTo(card, QPoint(0, operation.height())).y()
+    assert tops[0] > operation_bottom
+
+
+def test_row_stripes_follow_theme_palette(window, tmp_path):
+    app = QApplication.instance()
+    original = QPalette(app.palette())
+    themed = QPalette(original)
+    themed.setColor(QPalette.ColorRole.Base, QColor("#181818"))
+    themed.setColor(QPalette.ColorRole.AlternateBase, QColor("#303030"))
+    section = _open_mixed_take_owner(window, tmp_path, "row-stripes-theme.json")
+    try:
+        app.setPalette(themed)
+        _settle_layout()
+        row0 = section.findChild(QWidget, "conditionRow-0-0")
+        row1 = section.findChild(QWidget, "conditionRow-0-1")
+        assert row0.palette().color(QPalette.ColorRole.Window) == QColor("#181818")
+        assert row1.palette().color(QPalette.ColorRole.Window) == QColor("#303030")
+    finally:
+        app.setPalette(original)
+        _settle_layout()
