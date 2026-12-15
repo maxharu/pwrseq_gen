@@ -8,8 +8,8 @@ import sys
 import time
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QFont, QMouseEvent, QTextCursor, QWheelEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
+from PySide6.QtGui import QAction, QFont, QIcon, QMouseEvent, QTextCursor, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,7 +36,7 @@ from core.config_models import (
     build_timing_scenario,
 )
 from core.constants import DEP_HIGH
-from core.take_rules import ABS_ROW
+from core.take_rules import ABS_ROW, ROWOFF_ALLCOL_OR, ROWOFF_COLOFF, ROWOFF_SPEC_COL
 from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.main_window import QtMainWindow
 from gui.settings import GuiSettings, RecentFiles
@@ -374,6 +374,37 @@ def test_qt_launch_blocks_expired_trial(qapp, monkeypatch):
 
     assert run_gui() == 1
     assert messages and messages[0][0] == "Trial Expired"
+
+
+def test_node_list_shows_vector_shape_like_tk_version(window, tmp_path):
+    # Node 清單顯示維度形狀：2 維→`[row×col]`、1 維→`[×N]`（與 Tk 版 vector_shape_label 一致，Q1 a、Q2 a）。
+    # 2 維：ROWS=2、COLS=4 共 8 bits → "2×4"；不再顯示 "8 bits"。
+    vin = VectorNode(base="VIN", seq_type="input", width_expr="8").elaborate()
+    for rail in vin:
+        rail.dim_params = ["ROWS", "COLS"]
+    config = PowerSeqConfig(
+        rails=vin,
+        parameters=[Parameter("ROWS", 2), Parameter("COLS", 4)],
+        dimensions=["ROWS", "COLS"],
+    )
+    source_path = tmp_path / "shape-2d.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    assert window.node_list.item(0).text() == "VIN  [2\u00d74]"
+
+    # 1 維：NUM=3 共 3 bits → "×3"。
+    vout = VectorNode(base="VOUT", seq_type="output", width_expr="3").elaborate()
+    for rail in vout:
+        rail.dim_params = ["NUM"]
+    config = PowerSeqConfig(
+        rails=vout,
+        parameters=[Parameter("NUM", 3)],
+        dimensions=["NUM"],
+    )
+    source_path = tmp_path / "shape-1d.json"
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    assert window.node_list.item(0).text() == "VOUT  [\u00d73]"
 
 
 def test_node_search_and_reorder(window, tmp_path):
@@ -1172,6 +1203,77 @@ def test_dimension_max_spin_fits_two_digits_at_larger_font(window):
         for spin in dimension_editor._value_edits:
             assert spin.width() >= natural_two_digit
             assert spin.maximum() == 2_147_483_647
+    finally:
+        app.setFont(original_font)
+        _settle_layout()
+
+
+def _open_two_d_take_input(window, tmp_path, name):
+    # 2D 維度的輸入 Hi 條件，依賴 VOUT[0]（2D 向量），會出現 Take 列（含 n／m 欄）。
+    vin = VectorNode(base="VIN", seq_type="input", width_expr="4").elaborate()
+    vout = VectorNode(base="VOUT", seq_type="output", width_expr="4").elaborate()
+    for rail in vin + vout:
+        rail.dim_params = ["ROWS", "COLS"]
+    for rail in vin:
+        rail.hi_mode = "depends"
+        rail.hi_groups = [["VOUT[0]"]]
+    config = PowerSeqConfig(
+        rails=[*vin, *vout],
+        parameters=[Parameter("ROWS", 2), Parameter("COLS", 2)],
+        dimensions=["ROWS", "COLS"],
+    )
+    source_path = tmp_path / name
+    source_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(source_path))
+    window.node_tabs.setCurrentIndex(1)
+    window.show()
+    return window.input_wave_editor.side_editors["hi"].condition_section
+
+
+def test_take_offset_labels_follow_form_meaning(window, tmp_path):
+    # n／m 標籤依取法形狀顯示：偏移欄位用 row offset／col offset，其餘保留形狀的中文說明（Q「改名」選 B）。
+    section = _open_two_d_take_input(window, tmp_path, "take-labels.json")
+    selector = section.findChild(QComboBox, "conditionTake-0-0")
+    n_label = section.findChild(QLabel, "takeNLabel-0-0")
+    m_label = section.findChild(QLabel, "takeMLabel-0-0")
+    assert n_label is not None and m_label is not None
+
+    selector.setCurrentIndex(selector.findData(ROWOFF_COLOFF))
+    assert (n_label.text(), m_label.text()) == ("row offset", "col offset")
+    assert not n_label.isHidden() and not m_label.isHidden()
+
+    selector.setCurrentIndex(selector.findData(ROWOFF_ALLCOL_OR))
+    assert (n_label.text(), m_label.text()) == ("row offset", "col下界")
+
+    selector.setCurrentIndex(selector.findData(ROWOFF_SPEC_COL))
+    assert (n_label.text(), m_label.text()) == ("row offset", "欄索引")
+
+
+def test_take_offset_spins_fit_two_digits_at_larger_font(window, tmp_path):
+    # Take 的 n／m 數值框寬度比照 Dimensions：至少是 Qt 的兩位數自然寬度（字型變大也不切字），
+    # 但不再依 32 位元範圍寬度撐開（Q1 a、Q2 Yes）。
+    app = QApplication.instance()
+    original_font = app.font()
+    larger = QFont(original_font)
+    larger.setPointSize(14)
+    app.setFont(larger)
+    try:
+        _settle_layout()
+        section = _open_two_d_take_input(window, tmp_path, "take-width.json")
+        _settle_layout()
+        probe = QSpinBox()
+        probe.setFont(larger)
+        probe.setRange(1, 99)
+        natural_two_digit = probe.sizeHint().width()
+        full_range = QSpinBox()
+        full_range.setFont(larger)
+        full_range.setRange(-2_147_483_648, 2_147_483_647)
+        full_width = full_range.sizeHint().width()
+        for name in ("takeN-0-0", "takeM-0-0"):
+            spin = section.findChild(QSpinBox, name)
+            assert spin is not None
+            assert natural_two_digit <= spin.width() < full_width
+            assert spin.minimum() == -2_147_483_648 and spin.maximum() == 2_147_483_647
     finally:
         app.setFont(original_font)
         _settle_layout()
@@ -2000,3 +2102,145 @@ def test_code_view_horizontal_scroll_clamps_when_new_text_is_narrower(window):
     QApplication.processEvents()
     assert horizontal.maximum() > 0
     assert horizontal.value() == horizontal.maximum()
+
+
+def test_always_on_top_is_an_icon_button_at_menu_bar_top_right(window):
+    # Always on top 改為圖示鈕，放在選單列最右端（視窗右上角）；工具列不再有文字項目（Q1 a、Q3、Q4）。
+    window.resize(1100, 700)
+    window.show()
+    QApplication.processEvents()
+    menu_bar = window.menuBar()
+    button = menu_bar.cornerWidget(Qt.Corner.TopRightCorner)
+
+    assert button is not None and button is window.pin_button
+    assert isinstance(button, QToolButton)
+    assert button.text() == ""
+    assert not button.icon().isNull()
+    assert button.toolTip() == "Always on top"
+    assert button.isVisible()
+    assert menu_bar.width() - (button.x() + button.width()) <= 8
+    assert button.y() >= 0 and button.y() + button.height() <= menu_bar.height()
+    assert not any(action.text() == "Always on top" for action in window.findChildren(QAction))
+
+
+def test_always_on_top_button_toggles_window_flag_and_uses_different_icons(window):
+    # 啟用／停用的圖示不同（未釘選＝斜放淡化、已釘選＝正放完整），不記憶狀態（Q5）。
+    window.show()
+    QApplication.processEvents()
+    button = window.pin_button
+    icon = button.icon()
+    off = icon.pixmap(20, 20, QIcon.Mode.Normal, QIcon.State.Off).toImage()
+    on = icon.pixmap(20, 20, QIcon.Mode.Normal, QIcon.State.On).toImage()
+    assert off != on
+
+    button.click()
+    assert button.isChecked()
+    button.click()
+    assert not button.isChecked()
+
+
+_NATIVE_TOPMOST_PROBE = """
+import ctypes, json, sys, time
+from ctypes import wintypes
+from PySide6.QtWidgets import QApplication
+from gui.qt.main_window import QtMainWindow
+from gui.settings import GuiSettings, RecentFiles
+
+settings_dir = sys.argv[1]
+app = QApplication([])
+win = QtMainWindow(recent=RecentFiles(base_dir=settings_dir), gui_settings=GuiSettings(base_dir=settings_dir))
+win.resize(1100, 700)
+win.show()
+user32 = ctypes.windll.user32
+user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.IsZoomed.argtypes = [wintypes.HWND]
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+
+
+def pump():
+    for _ in range(20):
+        app.processEvents()
+        time.sleep(0.02)
+
+
+def native_state():
+    hwnd = wintypes.HWND(int(win.winId()))
+    return {
+        "zoomed": bool(user32.IsZoomed(hwnd)),
+        "topmost": bool(user32.GetWindowLongPtrW(hwnd, -20) & 0x8),
+    }
+
+
+pump()
+user32.ShowWindow(wintypes.HWND(int(win.winId())), 3)  # SW_MAXIMIZE：與使用者按最大化鈕相同
+pump()
+states = {"start": native_state()}
+win.pin_button.click()
+pump()
+states["on"] = native_state()
+win.pin_button.click()
+pump()
+states["off"] = native_state()
+win.close()
+print(json.dumps(states))
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 視窗狀態只在 Windows 驗證")
+def test_always_on_top_sets_native_topmost_and_keeps_maximized_window(tmp_path):
+    # 置頂切換不可讓最大化視窗變成一般視窗（Win32 IsZoomed）；置頂以原生樣式判斷（Q1 b、Q2 Yes）。
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = os.path.join(root, "src")
+    env.pop("QT_QPA_PLATFORM", None)
+    result = subprocess.run(
+        [sys.executable, "-c", _NATIVE_TOPMOST_PROBE, str(tmp_path)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    states = json.loads(result.stdout.strip().splitlines()[-1])
+    assert states["start"]["zoomed"] is True
+    assert states["on"] == {"zoomed": True, "topmost": True}
+    assert states["off"] == {"zoomed": True, "topmost": False}
+
+
+class _WindowLifecycleRecorder(QObject):
+    # 記錄會造成視窗閃爍的事件：隱藏、顯示、原生視窗重建。
+    FLASH_EVENTS = {QEvent.Type.Hide, QEvent.Type.Show, QEvent.Type.WinIdChange}
+
+    def __init__(self):
+        super().__init__()
+        self.flashes = []
+
+    def eventFilter(self, watched, event):
+        if event.type() in self.FLASH_EVENTS:
+            self.flashes.append(event.type())
+        return False
+
+
+def test_always_on_top_toggle_does_not_recreate_native_window(window):
+    # 切換置頂不可重建原生視窗（會閃一下）：不得出現 Hide／Show／WinIdChange（Q1 a）。
+    window.resize(1100, 700)
+    window.show()
+    QApplication.processEvents()
+    recorder = _WindowLifecycleRecorder()
+    window.installEventFilter(recorder)
+
+    window.pin_button.click()
+    QApplication.processEvents()
+    assert window.isVisible()
+    window.pin_button.click()
+    QApplication.processEvents()
+    assert window.isVisible()
+    assert recorder.flashes == []
+
+
+def test_always_on_top_before_show_sets_flag_without_showing(window):
+    # 視窗尚未建立原生視窗（windowHandle 為 None）時切換：只設旗標，不顯示視窗（Q2 Yes）。
+    assert window.windowHandle() is None
+    window.pin_button.setChecked(True)
+    assert window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert not window.isVisible()

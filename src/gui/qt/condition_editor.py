@@ -22,12 +22,27 @@ from PySide6.QtWidgets import (
 from core.cond_edit import CondEditModel, is_const_dep
 from core.config_models import Parameter, PowerRail, SliceGroup
 from core.constants import DEP_HIGH, DEP_LOW
-from core.take_rules import default_form, form_to_take, take_forms, take_to_form
+from core.take_rules import (
+    REL_ROW,
+    ROWOFF_ALLCOL_AND,
+    ROWOFF_ALLCOL_OR,
+    ROWOFF_COLOFF,
+    ROWOFF_SPEC_COL,
+    default_form,
+    form_to_take,
+    take_forms,
+    take_to_form,
+)
 from gui.qt.row_reorder import RowReorder
+from gui.qt.spin_width import two_digit_spin_width
 from gui.qt.vector_edit import LinkedBitCheckBox, copy_output_conditions
 
 ConditionEdit = Callable[[PowerRail, str, CondEditModel, Callable[[], object]], None]
 SliceConditionEdit = Callable[[PowerRail, Callable[[], object]], None]
+# 取法形狀中，n 代表 row 偏移值；只有 ROWOFF_COLOFF 的 m 是 col 偏移值。
+_ROW_OFFSET_FORMS = frozenset(
+    {REL_ROW, ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ROWOFF_COLOFF}
+)
 
 _USE_OPTIONS = (
     ("Node", "self"),
@@ -824,15 +839,27 @@ class ConditionSectionWidget(QWidget):
         layout.addWidget(selector)
 
         needs_by_id = {form.id: form.needs for form in forms}
-        n_label = QLabel("n", editor)
+
+        def field_label(form_id: str, key: str) -> str:
+            if key == "n" and form_id in _ROW_OFFSET_FORMS:
+                return "row offset"
+            if key == "m" and form_id == ROWOFF_COLOFF:
+                return "col offset"
+            return dict(needs_by_id.get(form_id, ())).get(key, key)
+
+        n_label = QLabel(editor)
+        n_label.setObjectName(f"takeNLabel-{gi}-{ii}")
         n_value = QSpinBox(editor)
         n_value.setObjectName(f"takeN-{gi}-{ii}")
         n_value.setRange(-2_147_483_648, 2_147_483_647)
+        n_value.setFixedWidth(two_digit_spin_width(editor))
         n_value.setValue(n)
-        m_label = QLabel("m", editor)
+        m_label = QLabel(editor)
+        m_label.setObjectName(f"takeMLabel-{gi}-{ii}")
         m_value = QSpinBox(editor)
         m_value.setObjectName(f"takeM-{gi}-{ii}")
         m_value.setRange(-2_147_483_648, 2_147_483_647)
+        m_value.setFixedWidth(two_digit_spin_width(editor))
         m_value.setValue(m)
         layout.addWidget(n_label)
         layout.addWidget(n_value)
@@ -840,7 +867,10 @@ class ConditionSectionWidget(QWidget):
         layout.addWidget(m_value)
 
         def update_visibility() -> None:
-            needs = needs_by_id.get(selector.currentData(), ())
+            form_id = selector.currentData()
+            needs = needs_by_id.get(form_id, ())
+            n_label.setText(field_label(form_id, "n"))
+            m_label.setText(field_label(form_id, "m"))
             n_label.setVisible(any(need[0] == "n" for need in needs))
             n_value.setVisible(any(need[0] == "n" for need in needs))
             m_label.setVisible(any(need[0] == "m" for need in needs))

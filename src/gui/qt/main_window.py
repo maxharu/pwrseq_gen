@@ -46,6 +46,7 @@ from core.config_edit import (
     node_index_to_rail_span,
     resize_list,
     set_group_metadata,
+    vector_shape_label,
     width_expr_from_dims,
 )
 from core.config_models import DEFAULT_PULSE, PowerRail, PowerSeqConfig, normalize_pulse_name
@@ -57,6 +58,7 @@ from gui.app_project_io import _write_config_file
 from gui.qt.condition_editor import ScalarConditionEditor
 from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.input_timing_editor import InputTimingEditor, InputWaveEditor
+from gui.qt.pin_button import PinButton, set_native_topmost
 from gui.qt.preview_panel import PreviewPanel
 from gui.qt.pulse_editor import PulseEditor
 from gui.qt.theme import apply_semantic_colors
@@ -153,10 +155,6 @@ class QtMainWindow(QMainWindow):
         self.theme_selector.setCurrentText(self._gui_settings.get_theme())
         self.theme_selector.currentTextChanged.connect(self._apply_theme)
         toolbar.addWidget(self.theme_selector)
-        self.pin_action = QAction("Always on top", self)
-        self.pin_action.setCheckable(True)
-        self.pin_action.toggled.connect(self._toggle_topmost)
-        toolbar.addAction(self.pin_action)
         self.addToolBar(toolbar)
 
         status = QStatusBar(self)
@@ -352,6 +350,11 @@ class QtMainWindow(QMainWindow):
         self._add_action(help_menu, "Keyboard Shortcuts", QKeySequence("F1"), self._show_help)
         self._add_action(help_menu, "About", None, self._show_about)
 
+        # Always on top：圖示切換鈕放在選單列最右端（視窗右上角）。
+        self.pin_button = PinButton(self)
+        self.pin_button.toggled.connect(self._toggle_topmost)
+        self.menuBar().setCornerWidget(self.pin_button, Qt.Corner.TopRightCorner)
+
     @staticmethod
     def _add_action(menu, text: str, shortcut, callback) -> QAction:
         action = QAction(text, menu)
@@ -386,9 +389,13 @@ class QtMainWindow(QMainWindow):
         self.workspace_splitter.widget(2).setVisible(visible)
 
     def _toggle_topmost(self, enabled: bool) -> None:
+        # 用 SetWindowPos 切換置頂：不走 setWindowFlag＋show()（會閃一下），也不用 QWindow.setFlag（會清掉最大化狀態）。
+        # 尚未建立原生視窗時只設 Widget 旗標，等顯示時自然套用。
         self._topmost = enabled
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
-        self.show()
+        if self.windowHandle() is None:
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+        else:
+            set_native_topmost(int(self.winId()), enabled)
 
     def _toggle_validation_dock(self) -> None:
         self.validation_dock.setVisible(not self.validation_dock.isVisible())
@@ -560,7 +567,9 @@ class QtMainWindow(QMainWindow):
         for node in nodes:
             head = node[0]
             name = head.group_base or head.name
-            suffix = f"  [{len(node)} bits]" if head.group_base else ""
+            suffix = (
+                f"  [{vector_shape_label(node, self.config.parameters)}]" if head.group_base else ""
+            )
             item = QListWidgetItem(f"{name}{suffix}")
             item.setData(Qt.ItemDataRole.UserRole, self.node_list.count())
             item.setData(Qt.ItemDataRole.UserRole + 1, head.seq_type)
