@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.cond_edit import CondEditModel, is_const_dep
-from core.config_models import Parameter, PowerRail, SliceGroup
+from core.config_models import Parameter, PowerRail, SliceGroup, rail_index
 from core.constants import DEP_HIGH, DEP_LOW
 from core.take_rules import (
     ALL_ROW_AND,
@@ -31,6 +31,7 @@ from core.take_rules import (
     ROWOFF_COLOFF,
     ROWOFF_SPEC_COL,
     default_form,
+    default_take,
     form_to_take,
     has_upper_bound,
     take_forms,
@@ -53,6 +54,25 @@ _ONE_DIM_ALL_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR})
 _COL_ALL_FORMS = frozenset({ROWOFF_ALLCOL_AND, ROWOFF_ALLCOL_OR})
 _INT32_MIN = -2_147_483_648
 _INT32_MAX = 2_147_483_647
+
+
+def dependency_options(rails: Sequence[PowerRail]) -> list[tuple[str, str]]:
+    """引用清單：有維度的向量只列 base 名（元素由 Take 選），其餘列節點名。"""
+    options: list[tuple[str, str]] = []
+    for rail in rails:
+        if rail.group_base is not None and rail.dim_params:
+            if rail.bit_index == 0:
+                options.append((rail.group_base, rail.group_base))
+            continue
+        options.append((rail.name, rail.name))
+    return options
+
+
+def new_dependency_take(owner: PowerRail, rail_by_name: dict[str, PowerRail], name: str) -> dict | None:
+    """加入引用時寫入的預設 Take：形狀依 owner 與被引用向量的維度決定（Q4 a）。"""
+    target = rail_by_name.get(name)
+    dep_ndim = len(target.dim_params or []) if target is not None else 0
+    return default_take(len(owner.dim_params or []), dep_ndim)
 
 _USE_OPTIONS = (
     ("Node", "self"),
@@ -429,7 +449,7 @@ class ScalarConditionEditor(QWidget):
             kinds = ("hi",)
         else:
             kinds = ("hi", "lo", "force")
-        options = [(item.name, item.name) for item in self._all_condition_rails]
+        options = dependency_options(self._all_condition_rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
         tabs = QTabWidget(self._slice_condition_host)
         tabs.setObjectName("sliceConditionSegments")
@@ -486,7 +506,7 @@ class ScalarConditionEditor(QWidget):
             "lo",
             "force",
         )
-        options = [(item.name, item.name) for item in rails]
+        options = dependency_options(rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
 
         tabs = QTabWidget(self)
@@ -601,6 +621,7 @@ class ConditionSectionWidget(QWidget):
         self._options = list(options)
         self._label_to_value = {label: value for value, label in self._options}
         self._all_rails = list(rails)
+        self._rail_by_name = rail_index(self._all_rails)
         self._on_edit = on_edit
         self.group_cards: list[dict] = []
 
@@ -778,7 +799,7 @@ class ConditionSectionWidget(QWidget):
             )
             controls.addWidget(invert)
 
-            target = next((candidate for candidate in self._all_rails if candidate.name == name), None)
+            target = self._rail_by_name.get(name)
             if target is not None and target.has_pseqcell:
                 use = QComboBox(row)
                 use.setObjectName(f"conditionUse-{gi}-{ii}")
@@ -815,7 +836,7 @@ class ConditionSectionWidget(QWidget):
         name: str,
     ) -> QWidget | None:
         owner_ndim = len(self.rail.dim_params or [])
-        target = next((candidate for candidate in self._all_rails if candidate.name == name), None)
+        target = self._rail_by_name.get(name)
         dep_ndim = len(target.dim_params or []) if target is not None else 0
         if owner_ndim < 1 or dep_ndim < 1:
             return None
@@ -998,7 +1019,7 @@ class ConditionSectionWidget(QWidget):
 
     def _allowed_use_values(self, name: str) -> list[tuple[str, str]]:
         values = list(_USE_OPTIONS)
-        if name == self.rail.name:
+        if name in (self.rail.name, self.rail.group_base):
             values = [
                 (label, value)
                 for label, value in values
@@ -1010,7 +1031,8 @@ class ConditionSectionWidget(QWidget):
         value = self._label_to_value.get(picker.currentText())
         if not value:
             return
-        self._edit(lambda: self.model.add_dep(gi, value), rebuild=True)
+        take = new_dependency_take(self.rail, self._rail_by_name, value)
+        self._edit(lambda: self.model.add_dep(gi, value, take=take), rebuild=True)
 
     def _add_group(self) -> None:
         self._edit(self.model.add_group, rebuild=True)

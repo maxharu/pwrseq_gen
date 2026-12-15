@@ -1086,6 +1086,19 @@ def _parse_dimensions(raw) -> list[str]:
     return out[:2]
 
 
+def rail_index(rails) -> dict[str, PowerRail]:
+    """依賴名稱 → rail 查表（所有 `name_to_rail` 都用這個建）。
+
+    除了每個 rail 的節點名（`SIGB[1]`），有維度的向量還登記 base 名（`SIGB`）指向 head（bit 0）。
+    依賴存 base 名、元素由 Take 決定（第 4 步）；元素名仍可查，供遷移前的舊檔使用。
+    無維度的舊向量不登記 base 名（第 7 步移除）。"""
+    index = {r.name: r for r in rails}
+    for r in rails:
+        if r.group_base is not None and r.dim_params and r.bit_index == 0:
+            index.setdefault(r.group_base, r)
+    return index
+
+
 @dataclass
 class PowerSeqConfig:
     """完整 Power Sequence 規格"""

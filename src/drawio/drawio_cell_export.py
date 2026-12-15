@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from xml.dom import minidom
 
 from core.cond_ir import AnyGroup, CondVisitor, Group, Not, TakeRef, resolve_condition
-from core.config_models import PowerRail, PowerSeqConfig
+from core.config_models import PowerRail, PowerSeqConfig, rail_index
 from core.naming import internal_sig
 from core.take_expr import ALL, SAME
 from core.vector_lower import elem_label, materialize_take, take_reduction, tree_for_rail
@@ -447,7 +447,7 @@ class _CondSignalKeys(CondVisitor):
 
 def _exported_hilo_keys(config: PowerSeqConfig) -> set[tuple[str, str]]:
     """(dep_rail, hi|lo) referenced as cond by any consumer output."""
-    name_to_rail = {r.name: r for r in config.rails}
+    name_to_rail = rail_index(config.rails)
     params = config.parameters
     collector = _CondSignalKeys()
     keys: set[tuple[str, str]] = set()
@@ -903,7 +903,7 @@ def _vector_branch_specs(head: PowerRail, name_to_rail: dict[str, PowerRail]) ->
 
 def _block_specs(config: PowerSeqConfig) -> list[_BlockSpec]:
     """宣告序的 block spec：純量/非維度照舊（cond_trees=None）；維度向量 head 展開成分支。"""
-    name_to_rail = {r.name: r for r in config.rails}
+    name_to_rail = rail_index(config.rails)
     specs: list[_BlockSpec] = []
     for rail in config.rails:
         if rail.seq_type not in ("output", "internal"):
@@ -1386,7 +1386,7 @@ def generate_drawio(
     """Generate cell-centric Draw.io XML (single page, multi-column grid)."""
     opts = options or DrawioExportOptions.defaults()
     params = config.parameters
-    name_to_rail = {r.name: r for r in config.rails}
+    name_to_rail = rail_index(config.rails)
     valid = set(name_to_rail)
     exported_hilo = _exported_hilo_keys(config)
     # output（Power Cell）先排、internal（gate-only）集中排在下方：internal 另起新的一列。

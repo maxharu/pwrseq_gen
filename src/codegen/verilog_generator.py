@@ -8,7 +8,7 @@
 import os
 
 from core.cond_ir import CondVisitor, Const, resolve_condition, resolve_sliced_condition
-from core.config_models import DEFAULT_PULSE, PowerRail, PowerSeqConfig, pulse_verilog_name
+from core.config_models import DEFAULT_PULSE, PowerRail, PowerSeqConfig, pulse_verilog_name, rail_index
 from core.constants import DEP_HIGH, DEP_LOW
 from core.group_logic import verilog_intra_expr
 from core.naming import internal_sig, safe_name
@@ -53,25 +53,25 @@ def _aligned_hash_params(param_rows: list[list[tuple[str, int]]]) -> list[str]:
 
 def _topological_sort(rails: list) -> list:
     """依依賴關係做拓撲排序"""
-    name_to_rail = {r.name: r for r in rails}
+    name_to_rail = rail_index(rails)
     result = []
     visited = set()
 
     def visit(name: str):
-        if name in visited:
-            return
-        visited.add(name)
         rail = name_to_rail.get(name)
-        if rail:
-            deps = (
-                rail.get_depends_on_hi_flat()
-                + rail.get_depends_on_lo_flat()
-                + rail.get_depends_on_force_flat()
-            )
-            for dep in deps:
-                if dep not in (DEP_HIGH, DEP_LOW) and dep in name_to_rail:
-                    visit(dep)
-            result.append(rail)
+        # base 名與 head 同一個 rail：以節點名去重，避免 head 被 append 兩次。
+        if rail is None or rail.name in visited:
+            return
+        visited.add(rail.name)
+        deps = (
+            rail.get_depends_on_hi_flat()
+            + rail.get_depends_on_lo_flat()
+            + rail.get_depends_on_force_flat()
+        )
+        for dep in deps:
+            if dep not in (DEP_HIGH, DEP_LOW) and dep in name_to_rail:
+                visit(dep)
+        result.append(rail)
 
     for r in rails:
         visit(r.name)
@@ -369,7 +369,7 @@ def generate_verilog(config: PowerSeqConfig, output_filename: str | None = None)
     """
     # 節點順序 = config.rails（左側列表拖拉順序），用於 port 與整份 Verilog 程式碼順序
     node_order_rails = config.rails
-    name_to_rail = {r.name: r for r in config.rails}
+    name_to_rail = rail_index(config.rails)
     # 群組（vector）在 Verilog 收合成一條 bus，只在 bit 0（head）產生訊號／實例，其餘 bit 跳過。
     sequenced = [r for r in node_order_rails if r.has_pseqcell and _is_group_head(r)]
     inputs_with_deb = [

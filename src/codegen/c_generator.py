@@ -14,7 +14,7 @@ from core.cond_ir import (
     assert_backend_no_slices,
     resolve_condition,
 )
-from core.config_models import PowerRail, PowerSeqConfig, eval_width, pulse_suffix
+from core.config_models import PowerRail, PowerSeqConfig, eval_width, pulse_suffix, rail_index
 from core.group_logic import c_intra_expr
 from core.naming import internal_sig, safe_name
 
@@ -208,7 +208,7 @@ def generate_c(
         type_name = "_power_var"
 
     node_order = list(config.rails)
-    name_to_rail = {r.name: r for r in node_order}
+    name_to_rail = rail_index(node_order)
     sequenced = [r for r in node_order if r.has_pseqcell]
     time_fields = _collect_used_time_fields(config, sequenced)
 

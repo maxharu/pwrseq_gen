@@ -963,7 +963,7 @@ def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
 
     section = window.condition_editor.sections["hi"]
     picker = section.group_cards[0]["picker"]
-    picker.setEditText("DEP[0]")
+    picker.setEditText("DEP")
     section.group_cards[0]["add_button"].click()
     section = window.condition_editor.sections["hi"]
     take_selector = section.findChild(QComboBox, "conditionTake-0-0")
@@ -975,7 +975,7 @@ def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
 
     output_head = window.config.rails[4]
     assert output_head.cond.slices[0].rows == [0]
-    assert output_head.cond.slices[0].cond.depends_on_hi_groups == [["DEP[0]"]]
+    assert output_head.cond.slices[0].cond.depends_on_hi_groups == [["DEP"]]
     assert output_head.cond.slices[0].cond.depends_on_hi_take_groups == [
         [{"row": {"kind": "specific", "index": "1"}}]
     ]

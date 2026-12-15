@@ -6,7 +6,7 @@ Power Sequence 配置驗證
 """
 import re
 
-from core.config_models import PowerSeqConfig, eval_width
+from core.config_models import PowerSeqConfig, eval_width, rail_index
 from core.naming import safe_name
 from core.take_expr import ALL, SAME, SPECIFIC, take_from_dict
 
@@ -119,7 +119,7 @@ def check_take_bounds(config: PowerSeqConfig) -> list[str]:
     舊鍵 `lo` 直接報錯，不靜默當作 0（Q13 a）。
     """
     errors: list[str] = []
-    rail_by_name = {r.name: r for r in config.rails}
+    rail_by_name = rail_index(config.rails)
     param_values = {p.name: p.value for p in getattr(config, "parameters", None) or []}
 
     def _check(axis: str, rail_name: str, dep: str, node: dict, dim: str | None) -> None:
@@ -268,7 +268,7 @@ def check_internal_signals(config: PowerSeqConfig) -> list[str]:
 
 def check_missing_deps(config: PowerSeqConfig) -> list[tuple[str, str]]:
     """檢查 depends_on_hi / depends_on_lo 中的名稱是否存在（排除 __HIGH__/__LOW__ 常數）"""
-    valid_names = {r.name for r in config.rails}
+    valid_names = set(rail_index(config.rails))
     const_deps = {"__HIGH__", "__LOW__"}
     missing = []
     for rail in config.rails:
@@ -283,6 +283,30 @@ def check_missing_deps(config: PowerSeqConfig) -> list[tuple[str, str]]:
     return missing
 
 
+def check_vector_base_refs(config: PowerSeqConfig) -> list[str]:
+    """有維度的向量以 base 名引用時必須帶 Take（Take 決定引用哪一個元素）。
+
+    元素名引用（舊格式）不在此檢查；遷移腳本會把舊引用轉成 base 名＋Take。"""
+    errors: list[str] = []
+    rail_by_name = rail_index(config.rails)
+    for rail in config.rails:
+        for cond_src, _sg in _cond_branches(rail):
+            for kind in ("hi", "lo", "force"):
+                get_groups = getattr(cond_src, f"get_{kind}_groups")
+                get_take = getattr(cond_src, f"get_{kind}_take")
+                for gi, group in enumerate(get_groups()):
+                    for ii, dep in enumerate(group):
+                        target = rail_by_name.get(dep)
+                        if target is None or target.name == dep or not target.dim_params:
+                            continue
+                        if not get_take(gi, ii):
+                            errors.append(
+                                f"'{rail.name}' depends on vector '{dep}' without a Take "
+                                f"(Take selects the element)"
+                            )
+    return errors
+
+
 def _build_dependency_graph(config: PowerSeqConfig) -> dict[str, list[str]]:
     """以 (rail, 欄位) 為節點建單一有向圖（節點字串＝`name\\x00col`）。
 
@@ -290,7 +314,7 @@ def _build_dependency_graph(config: PowerSeqConfig) -> dict[str, list[str]]:
     輸入 / __HIGH__ / __LOW__ / 不存在的依賴視為葉節點（無出邊）。"""
     const_deps = {"__HIGH__", "__LOW__"}
     cols = ("hi", "lo", "force")
-    rail_by_name = {r.name: r for r in config.rails}
+    rail_by_name = rail_index(config.rails)
     graph: dict[str, list[str]] = {}
     for r in config.rails:
         for col in cols:
@@ -310,7 +334,8 @@ def _build_dependency_graph(config: PowerSeqConfig) -> dict[str, list[str]]:
                             continue  # input / 不存在：葉節點，無出邊
                         use = get_use(gi, ii, dep)
                         tcol = use if use in cols else col  # "self" → 引用端欄位
-                        tnode = _dep_node(dep, tcol)
+                        # 以解析後的 rail 名為節點（base 名 → head），與 src 節點同一命名空間。
+                        tnode = _dep_node(target.name, tcol)
                         # 維度向量引用自己：take 解析後若不是「本分支管轄的同一個元素」，就是
                         # 前向引用（被 slice 覆蓋的絕對列、跨列 offset、他分支管轄）→ 不連這條自邊。
                         if (tnode == src and r.group_base
@@ -496,6 +521,9 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
     if missing:
         for rail, dep in missing:
             errors.append(f"'{rail}' depends on non-existent rail: '{dep}'")
+
+    # 向量以 base 名引用必須帶 Take
+    errors.extend(check_vector_base_refs(config))
 
     # Circular dependency：帶出成環的節點＋欄位，第一個 'name' 供 GUI 點擊跳轉。
     for cycle in find_circular_dependencies(config):

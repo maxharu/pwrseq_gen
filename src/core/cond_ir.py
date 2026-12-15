@@ -236,8 +236,12 @@ def resolve_dep(dep: str, use: str, name_to_rail: dict, take: dict | None = None
     if dep == DEP_LOW:
         return Const(0)
     dep_rail = name_to_rail.get(dep)
-    if take and dep_rail is not None and getattr(dep_rail, "dim_params", None):
-        return _take_ref(dep_rail, use, take)
+    if dep_rail is not None and getattr(dep_rail, "dim_params", None):
+        # 向量以 base 名引用時元素由 Take 決定，缺 Take 無從解析（不默默當成 head）。
+        if dep_rail.name != dep and not take:
+            raise ValueError(f"向量 '{dep}' 的引用缺少 Take，無法決定元素")
+        if take:
+            return _take_ref(dep_rail, use, take)
     # use=hi/lo/force 只對有 PSEQCELL 的 output 有意義；no-cell output/internal/input 退化為讀準位
     if dep_rail is not None and dep_rail.has_pseqcell and use in CONDITION_KINDS:
         return Cond(dep, use)

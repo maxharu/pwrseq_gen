@@ -30,7 +30,7 @@ from core.config_models import (
     rail_input_wave_spec,
 )
 from core.constants import DEP_HIGH, DEP_LOW
-from gui.qt.condition_editor import ConditionSectionWidget
+from gui.qt.condition_editor import ConditionSectionWidget, dependency_options
 from gui.qt.vector_edit import LinkedBitCheckBox, copy_input_timing
 
 InputTimingEdit = Callable[[PowerRail, Callable[[], object]], None]
@@ -326,7 +326,7 @@ class InputWaveEditor(QWidget):
             self._show_scalar_wave(rail, wave_layout)
 
     def _wave_options(self) -> list[tuple[str, str]]:
-        options = [(candidate.name, candidate.name) for candidate in self._all_rails]
+        options = dependency_options(self._all_rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
         return options
 
