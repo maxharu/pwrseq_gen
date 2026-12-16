@@ -129,6 +129,84 @@ def test_semantic_colors_follow_node_type_and_theme(window):
     assert tabs.tabBar().tabTextColor(0).name() == "#3fb950"
 
 
+_CONDITION_TAB_COLORS = {
+    "Light": {"Hi": "#1a7f37", "Lo": "#cf222e", "Force": "#9a6700"},
+    "Dark": {"Hi": "#3fb950", "Lo": "#ff7b72", "Force": "#e3b341"},
+}
+
+
+def _assert_condition_tab_colors(tabs, theme):
+    assert tabs is not None
+    assert tabs.count() > 0
+    for index in range(tabs.count()):
+        label = tabs.tabText(index)
+        assert tabs.tabBar().tabTextColor(index).name() == _CONDITION_TAB_COLORS[theme][label], (theme, label)
+
+
+@pytest.mark.parametrize("theme", ["Light", "Dark"])
+def test_output_condition_tabs_keep_colors_on_group_switch(window, tmp_path, theme):
+    rails = dim_group("OUT", "output", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), f"tab-color-out-{theme}.json")
+    window.theme_selector.setCurrentText(theme)
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    editor = window.condition_editor
+    try:
+        _pick(editor, "sliceAssignment-1", -1)  # 新增群組 A
+        _assert_condition_tab_colors(editor.findChild(QTabWidget, "sliceConditionSegments"), theme)
+        _pick(editor, "sliceGroupSelector", 1)  # 切換 Edit group
+        _assert_condition_tab_colors(editor.findChild(QTabWidget, "sliceConditionSegments"), theme)
+        _pick(editor, "sliceAssignment-2", 1)  # 重新指派 row
+        _assert_condition_tab_colors(editor.findChild(QTabWidget, "sliceConditionSegments"), theme)
+    finally:
+        window.theme_selector.setCurrentText("System")
+
+
+@pytest.mark.parametrize("theme", ["Light", "Dark"])
+def test_input_condition_tabs_colored_and_keep_colors_on_group_switch(window, tmp_path, theme):
+    rails = dim_group("VIN", "input", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), f"tab-color-in-{theme}.json")
+    window.theme_selector.setCurrentText(theme)
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    wave = window.input_wave_editor
+    try:
+        _assert_condition_tab_colors(wave.wave_tabs, theme)
+        _pick(wave, "waveSliceAssignment-1", -1)  # 新增群組 A
+        _assert_condition_tab_colors(wave.wave_tabs, theme)
+        _pick(wave, "waveSliceGroupSelector", 1)  # 切換 Edit group
+        _assert_condition_tab_colors(wave.wave_tabs, theme)
+    finally:
+        window.theme_selector.setCurrentText("System")
+
+
+def test_condition_tab_colors_follow_theme_switch_for_output_and_input(window, tmp_path):
+    rails = [*dim_group("OUT", "output", ["R"], _SLICE_SIZES), *dim_group("VIN", "input", ["R"], _SLICE_SIZES)]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-color-switch.json")
+    window.theme_selector.setCurrentText("Light")
+    window.node_tabs.setCurrentIndex(1)
+    try:
+        window.node_list.setCurrentRow(0)  # output：新增群組後切換主題
+        _settle_layout()
+        _pick(window.condition_editor, "sliceAssignment-1", -1)
+        window.theme_selector.setCurrentText("Dark")
+        _assert_condition_tab_colors(
+            window.condition_editor.findChild(QTabWidget, "sliceConditionSegments"), "Dark"
+        )
+
+        window.node_list.setCurrentRow(1)  # input：新增群組後切換主題
+        _settle_layout()
+        _pick(window.input_wave_editor, "waveSliceAssignment-1", -1)
+        window.theme_selector.setCurrentText("Light")
+        _assert_condition_tab_colors(window.input_wave_editor.wave_tabs, "Light")
+        window.theme_selector.setCurrentText("Dark")
+        _assert_condition_tab_colors(window.input_wave_editor.wave_tabs, "Dark")
+    finally:
+        window.theme_selector.setCurrentText("System")
+
+
 def test_preview_generates_code_and_persists_timing_globals(window, tmp_path):
     rails = [
         PowerRail("IN", seq_type="input"),

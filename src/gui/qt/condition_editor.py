@@ -46,8 +46,7 @@ from core.take_rules import (
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.row_reorder import RowReorder
 from gui.qt.spin_width import two_digit_spin_width
-
-# Take 列內所有區段與控件之間的統一間距（px）。
+from gui.qt.theme import color_condition_tabs
 
 # Take 列內所有區段與控件之間的統一間距（px）。
 TAKE_GAP = 6
@@ -489,6 +488,7 @@ class ScalarConditionEditor(QWidget):
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
         self._restore_kind_tab(tabs)
+        color_condition_tabs(tabs)
         self._slice_condition_layout.addWidget(tabs)
 
     def _on_slice_condition_edit(
@@ -548,6 +548,7 @@ class ScalarConditionEditor(QWidget):
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
         self._restore_kind_tab(tabs)
+        color_condition_tabs(tabs)
         self._details_layout.addWidget(tabs)
 
     def _restore_kind_tab(self, tabs: QTabWidget) -> None:

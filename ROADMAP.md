@@ -706,6 +706,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - **Condition 分頁保持選擇（已完成）**：切換 Edit group 會讓 Hi／Lo／Force 分頁跳回 `Hi`（input 亦同）。現 output（`ScalarConditionEditor`）與 input（`InputWaveEditor`）各自以 _current_kind／_current_side 連續記錄使用者選的分頁，於 Edit group 切換、row 重新指派、Slice 軸變更與節點切換時還原；
   目標沒有該分頁（internal／未啟用 cell 只有 `Hi`）時暫顯第一個分頁但不覆寫記憶。input 分頁標題同時改為 `Hi`／`Lo`（與 output 一致；Excel 的 `|Hi Cond` 後綴與 use 下拉不受影響）。
   `tests/test_qt_shell.py::test_output_slice_keeps_condition_tab_when_editing_group、`test_output_vector_nodes_share_remembered_condition_tab`、`test_input_slice_keeps_side_tab_when_editing_group`、`test_input_nodes_share_remembered_side_tab`、`test_output_and_input_remember_condition_tabs_independently`（紅→綠）。
+- **Condition 分頁標題顏色保持（已完成）**：Hi（綠）／Lo（紅）／Force（琥珀）分頁標題的顏色原本只在選取節點或切換主題時套用，
+  切換 Edit group、重新指派 row 等會重建分頁的操作後會掉成一般字色；input 的 Hi／Lo 分頁則從未上色。現於建立分頁時即依目前 palette 上色（	heme.py 的 color_condition_tabs），
+  input 分頁同時加上 inputConditionSegments 名稱，切換主題時與 output 一併重新上色。
+  	ests/test_qt_shell.py::test_output_condition_tabs_keep_colors_on_group_switch、	est_input_condition_tabs_colored_and_keep_colors_on_group_switch（Light／Dark 參數化）、	est_condition_tab_colors_follow_theme_switch_for_output_and_input（紅→綠）。
 - **Input 條件版面對齊 output（已完成）**：input 的 Hi／Lo 分頁原本比 output 內縮 4px（外層 content 邊距），分頁內的
   `InputWaveSideWidget` 又吃 Qt 預設 9px，條件卡片左緣落在 x=25，output 為 x=12。現外層與側邊 layout 邊距皆為 0，
   條件區直接與 output 同層；Mode 列與 wave 輸入框收進子 layout，左右內縮 10px（對齊卡片左緣）、上方 8px，不影響條件區。

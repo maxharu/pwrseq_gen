@@ -31,6 +31,7 @@ from core.config_models import (
 )
 from core.constants import DEP_HIGH, DEP_LOW
 from gui.qt.condition_editor import ConditionSectionWidget, dependency_options
+from gui.qt.theme import color_condition_tabs
 
 InputTimingEdit = Callable[[PowerRail, Callable[[], object]], None]
 _UNLIMITED_HEIGHT = 16777215  # Qt 的 QWIDGETSIZE_MAX（PySide6 未匯出此常數）
@@ -326,6 +327,7 @@ class InputWaveEditor(QWidget):
         """在 layout 內建 Hi/Lo 兩個 InputWaveSideWidget（純量與 slice 群組共用）。"""
         self.side_editors = {}
         self.wave_tabs = QTabWidget(self._wave_group)
+        self.wave_tabs.setObjectName("inputConditionSegments")
         options = self._wave_options()
         sides = ("hi", "lo")
         for side in sides:
@@ -337,6 +339,7 @@ class InputWaveEditor(QWidget):
             self.wave_tabs.addTab(editor, side.title())
             editor.mode_selector.currentIndexChanged.connect(lambda _index: self._sync_fill())
         self.wave_tabs.setCurrentIndex(sides.index(self._current_side))
+        color_condition_tabs(self.wave_tabs)
         self.wave_tabs.currentChanged.connect(lambda index: setattr(self, "_current_side", sides[index]))
         self.wave_tabs.currentChanged.connect(lambda _index: self._sync_fill())
         layout.addWidget(self.wave_tabs, stretch=1)
