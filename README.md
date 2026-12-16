@@ -73,7 +73,7 @@
 
 直接執行 `run.bat`，它會檢查 Python、必要時自動安裝相依套件，並啟動程式。
 
-主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取、多選刪除（多選時 Delete 按鈕改為 Delete selected）與重排（向量節點顯示形狀，如 `[2×4]`）、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take、Undo/Redo、驗證導覽、最近專案、預覽與主題設定，以及選單列右上角的視窗置頂（Always on top）圖示鈕。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
+主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取、多選刪除（多選時 Delete 按鈕改為 Delete selected）與重排（向量節點顯示形狀，如 `[2×4]`）、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take（編輯器標題顯示目前節點名稱）、Undo/Redo、驗證導覽、最近專案、預覽與主題設定，以及選單列右上角的視窗置頂（Always on top）圖示鈕。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
 
 ### 手動
 
