@@ -8,7 +8,6 @@ from PySide6.QtGui import QFontMetrics, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -24,6 +23,7 @@ from PySide6.QtWidgets import (
 from core.cond_edit import CondEditModel, is_const_dep
 from core.config_models import Parameter, PowerRail, SliceGroup, rail_index
 from core.constants import DEP_HIGH, DEP_LOW
+from core.slice_assign import slice_axis_size, slice_group_label, slice_group_title
 from core.take_rules import (
     ABS_2D,
     ABS_ALLCOL_AND,
@@ -152,7 +152,11 @@ _KIND_LABELS = {"hi": "Hi", "lo": "Lo", "force": "Force"}
 
 
 class ScalarConditionEditor(QWidget):
-    """Qt editor for scalar and dimensioned output/internal conditions."""
+    """Qt editor for scalar and dimensioned output/internal conditions.
+
+    有 slice 群組的向量：外層一個分頁一個群組（else 最後），內層才是 Hi／Lo／Force。
+    群組指派在 Properties 的 Slice 區塊，這裡只編各群組的條件。
+    """
 
     def __init__(
         self,
@@ -173,19 +177,13 @@ class ScalarConditionEditor(QWidget):
         self._details_layout: QVBoxLayout | None = None
         self._slice_owner: PowerRail | None = None
         self._slice_rails: dict[int, PowerRail] = {}
-        self._all_condition_rails: Sequence[PowerRail] = ()
-        self._slice_rows: list[int] = []
+        self._slice_rows: dict[int, list[int]] = {}
         self._slice_axis = "row"
         self._slice_active_group = 0
-        self._slice_next_group = 1
-        self._slice_parameters: Sequence[Parameter] = ()
+        self._group_sections: dict[int, dict[str, ConditionSectionWidget]] = {}
+        self._kind_tabs: list[QTabWidget] = []
+        self._all_condition_rails: Sequence[PowerRail] = ()
         self._parameters: Sequence[Parameter] = ()
-        self._slice_controls: QWidget | None = None
-        self._slice_assignments: QGridLayout | None = None
-        self._slice_group_selector: QComboBox | None = None
-        self._slice_axis_selector: QComboBox | None = None
-        self._slice_condition_host: QWidget | None = None
-        self._slice_condition_layout: QVBoxLayout | None = None
 
     def set_node(
         self,
@@ -194,10 +192,14 @@ class ScalarConditionEditor(QWidget):
         *,
         parameters: Sequence[Parameter] = (),
     ) -> None:
+        previous_owner = self._slice_owner
         self._clear()
         self.sections = {}
         self._slice_owner = None
         self._slice_rails = {}
+        self._slice_rows = {}
+        self._group_sections = {}
+        self._kind_tabs = []
         self._all_condition_rails = rails
         self._parameters = parameters
         self._details_host = QWidget(self)
@@ -208,121 +210,67 @@ class ScalarConditionEditor(QWidget):
         if rail is None:
             self._show_message("Select a scalar node to edit conditions.")
             return
-        if rail.group_base is not None and rail.dim_params and rail.seq_type in (
-            "output",
-            "internal",
+        if (
+            rail.group_base is not None
+            and rail.dim_params
+            and rail.seq_type in ("output", "internal")
+            and rail.cond.slices
         ):
-            self._show_slice_editor(rail, parameters)
+            self._show_slice_groups(rail, previous_owner is rail)
             return
 
         self._show_rail_conditions(rail, rails)
 
-    def _show_slice_editor(
-        self,
-        rail: PowerRail,
-        parameters: Sequence[Parameter],
-    ) -> None:
+    def _show_slice_groups(self, rail: PowerRail, keep_active_group: bool) -> None:
+        stored = rail.cond.slices or []
         self._slice_owner = rail
-        self._slice_parameters = parameters
-        self._load_slice_state()
-
-        host = QWidget(self)
-        layout = QVBoxLayout(host)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self._slice_controls = QWidget(host)
-        controls_layout = QVBoxLayout(self._slice_controls)
-        controls_layout.setContentsMargins(0, 0, 0, 0)
-
-        selector_row = QHBoxLayout()
-        selector_row.setContentsMargins(0, 0, 0, 0)
-        selector_row.addWidget(QLabel("Edit group"))
-        self._slice_group_selector = QComboBox(self._slice_controls)
-        self._slice_group_selector.setObjectName("sliceGroupSelector")
-        self._slice_group_selector.currentIndexChanged.connect(
-            lambda index: self._select_slice_group(
-                self._slice_group_selector.itemData(index)
-            )
-        )
-        selector_row.addWidget(self._slice_group_selector)
-        axis_host = QWidget(self._slice_controls)
-        axis_row = QHBoxLayout(axis_host)
-        axis_row.setContentsMargins(0, 0, 0, 0)
-        axis_row.addWidget(QLabel("Slice axis"))
-        self._slice_axis_selector = QComboBox(self._slice_controls)
-        self._slice_axis_selector.setObjectName("sliceAxisSelector")
-        self._slice_axis_selector.addItem("Row", "row")
-        if len(rail.dim_params or []) > 1:
-            self._slice_axis_selector.addItem("Col", "col")
-        self._slice_axis_selector.setCurrentIndex(
-            max(0, self._slice_axis_selector.findData(self._slice_axis))
-        )
-        self._slice_axis_selector.currentIndexChanged.connect(
-            lambda index: self._change_slice_axis(
-                self._slice_axis_selector.itemData(index)
-            )
-        )
-        axis_row.addWidget(self._slice_axis_selector)
-        axis_host.setVisible(len(rail.dim_params or []) > 1)
-        selector_row.addWidget(axis_host)
-        selector_row.addStretch(1)
-        controls_layout.addLayout(selector_row)
-
-        assignment_host = QWidget(self._slice_controls)
-        self._slice_assignments = QGridLayout(assignment_host)
-        self._slice_assignments.setContentsMargins(0, 0, 0, 0)
-        self._slice_assignments.setColumnStretch(1, 1)
-        controls_layout.addWidget(assignment_host)
-        layout.addWidget(self._slice_controls)
-
-        self._slice_condition_host = QWidget(host)
-        self._slice_condition_layout = QVBoxLayout(self._slice_condition_host)
-        self._slice_condition_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self._slice_condition_host, stretch=1)
-        # 切片模式不使用 _details_host（空的 0 高度 widget）；隱藏它，避免 layout spacing 把控制區往下推。
-        self._details_host.setVisible(False)
-        self._layout.addWidget(host)
-        self._render_slice_controls()
-        self._render_slice_group()
-
-    def _slice_axis_size(self, axis: str | None = None) -> int:
-        if self._slice_owner is None:
-            return 1
-        dims = self._slice_owner.dim_params or []
-        axis_index = 1 if (axis or self._slice_axis) == "col" else 0
-        if axis_index >= len(dims):
-            return 1
-        name = dims[axis_index]
-        parameter = next(
-            (item for item in self._slice_parameters if item.name == name),
-            None,
-        )
-        return max(1, int(parameter.value)) if parameter is not None else 1
-
-    def _load_slice_state(self) -> None:
-        owner = self._slice_owner
-        if owner is None:
-            return
-        stored = owner.cond.slices or []
-        self._slice_axis = (
-            "col"
-            if stored and getattr(stored[0], "axis", "row") == "col"
-            else "row"
-        )
-        else_rail = copy.deepcopy(owner)
+        self._slice_axis = "col" if getattr(stored[0], "axis", "row") == "col" else "row"
+        else_rail = copy.deepcopy(rail)
         else_rail.cond.slices = []
         self._slice_rails = {0: else_rail}
-        self._slice_rows = [0] * self._slice_axis_size()
-        self._slice_next_group = 1
-        for slice_group in stored:
-            group_id = self._slice_next_group
-            self._slice_next_group += 1
+        self._slice_rows = {}
+        covered: set[int] = set()
+        for group_id, slice_group in enumerate(stored, start=1):
             group_rail = self._new_slice_rail(group_id)
             group_rail.cond = copy.deepcopy(slice_group.cond)
             self._slice_rails[group_id] = group_rail
-            for row in slice_group.rows:
-                if 0 <= row < len(self._slice_rows):
-                    self._slice_rows[row] = group_id
-        self._slice_active_group = 0
+            self._slice_rows[group_id] = list(slice_group.rows)
+            covered.update(slice_group.rows)
+        size = slice_axis_size(rail.dim_params, self._slice_axis, self._parameters)
+        self._slice_rows[0] = [index for index in range(size) if index not in covered]
+        if not (keep_active_group and self._slice_active_group in self._slice_rails):
+            self._slice_active_group = 0
+
+        # 切片模式不使用 _details_host（空的 0 高度 widget）；隱藏它，避免 layout spacing 把內容往下推。
+        self._details_host.setVisible(False)
+        outer = QTabWidget(self)
+        outer.setObjectName("sliceGroupTabs")
+        group_ids = [*range(1, len(stored) + 1), 0]
+        for group_id in group_ids:
+            page = QWidget(outer)
+            page_layout = QVBoxLayout(page)
+            page_layout.setContentsMargins(0, 0, 0, 0)
+            tabs, sections = self._condition_tabs(
+                page,
+                self._slice_rails[group_id],
+                "sliceConditionSegments",
+                self._on_slice_condition_edit,
+            )
+            page_layout.addWidget(tabs)
+            self._group_sections[group_id] = sections
+            outer.addTab(page, self._slice_group_title(group_id))
+        outer.setCurrentIndex(group_ids.index(self._slice_active_group))
+        self.sections = self._group_sections[self._slice_active_group]
+        outer.currentChanged.connect(lambda index: self._select_slice_group(group_ids[index]))
+        self._layout.addWidget(outer, stretch=1)
+
+    def _slice_group_title(self, group_id: int) -> str:
+        label = "else" if group_id == 0 else slice_group_label(group_id - 1)
+        return slice_group_title(label, self._slice_axis, self._slice_rows[group_id])
+
+    def _select_slice_group(self, group_id: int) -> None:
+        self._slice_active_group = group_id
+        self.sections = self._group_sections[group_id]
 
     def _new_slice_rail(self, group_id: int) -> PowerRail:
         owner = self._slice_owner
@@ -334,15 +282,6 @@ class ScalarConditionEditor(QWidget):
         rail.dim_params = list(owner.dim_params or [])
         return rail
 
-    def _present_slice_groups(self) -> list[int]:
-        return sorted({group_id for group_id in self._slice_rows if group_id != 0})
-
-    def _slice_group_labels(self) -> dict[int, str]:
-        labels = {0: "else"}
-        for index, group_id in enumerate(self._present_slice_groups()):
-            labels[group_id] = chr(ord("A") + index) if index < 26 else f"G{group_id}"
-        return labels
-
     def _sync_slice_model(self) -> None:
         owner = self._slice_owner
         else_rail = self._slice_rails.get(0)
@@ -351,15 +290,12 @@ class ScalarConditionEditor(QWidget):
         owner.cond = copy.deepcopy(else_rail.cond)
         owner.cond.slices = [
             SliceGroup(
-                rows=[
-                    index
-                    for index, assigned_group in enumerate(self._slice_rows)
-                    if assigned_group == group_id
-                ],
+                rows=list(self._slice_rows[group_id]),
                 axis=self._slice_axis,
                 cond=copy.deepcopy(self._slice_rails[group_id].cond),
             )
-            for group_id in self._present_slice_groups()
+            for group_id in sorted(self._slice_rails)
+            if group_id != 0
         ]
 
     def _slice_edit(self, mutation: Callable[[], object]) -> None:
@@ -367,135 +303,6 @@ class ScalarConditionEditor(QWidget):
         if owner is None:
             return
         self._on_slice_edit(owner, mutation)
-
-    def _change_slice_axis(self, axis: str | None) -> None:
-        if axis not in ("row", "col") or axis == self._slice_axis:
-            return
-        else_rail = self._slice_rails.get(0)
-        if else_rail is None:
-            return
-
-        def apply() -> None:
-            self._slice_axis = axis
-            self._slice_rails = {0: else_rail}
-            self._slice_rows = [0] * self._slice_axis_size(axis)
-            self._slice_active_group = 0
-            self._slice_next_group = 1
-            self._sync_slice_model()
-
-        self._slice_edit(apply)
-        self._render_slice_controls()
-        self._render_slice_group()
-
-    def _select_slice_group(self, group_id: object) -> None:
-        if not isinstance(group_id, int) or group_id == self._slice_active_group:
-            return
-        if group_id not in self._slice_rails:
-            return
-        self._slice_active_group = group_id
-        self._render_slice_group()
-
-    def _render_slice_controls(self) -> None:
-        if (
-            self._slice_assignments is None
-            or self._slice_group_selector is None
-            or self._slice_axis_selector is None
-        ):
-            return
-        while self._slice_assignments.count():
-            item = self._slice_assignments.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-
-        labels = self._slice_group_labels()
-        present = self._present_slice_groups()
-        row_values = [(labels[group_id], group_id) for group_id in present]
-        row_values.extend((("else", 0), ("Add...", -1)))
-        for row_index, assigned_group in enumerate(self._slice_rows):
-            self._slice_assignments.addWidget(
-                QLabel(f"{self._slice_axis}{row_index}"), row_index, 0
-            )
-            selector = QComboBox(self._slice_controls)
-            selector.setObjectName(f"sliceAssignment-{row_index}")
-            for label, group_id in row_values:
-                selector.addItem(label, group_id)
-            selector.setCurrentIndex(max(0, selector.findData(assigned_group)))
-            selector.currentIndexChanged.connect(
-                lambda index, selected_row=row_index, combo=selector:
-                self._assign_slice_row(selected_row, combo.itemData(index))
-            )
-            self._slice_assignments.addWidget(selector, row_index, 1)
-
-        with QSignalBlocker(self._slice_group_selector):
-            self._slice_group_selector.clear()
-            for group_id in [*present, 0]:
-                self._slice_group_selector.addItem(labels[group_id], group_id)
-            index = self._slice_group_selector.findData(self._slice_active_group)
-            self._slice_group_selector.setCurrentIndex(max(0, index))
-        self._slice_axis_selector.setCurrentIndex(
-            max(0, self._slice_axis_selector.findData(self._slice_axis))
-        )
-
-    def _assign_slice_row(self, row: int, selected_group: object) -> None:
-        if not isinstance(selected_group, int) or not 0 <= row < len(self._slice_rows):
-            return
-
-        def apply() -> None:
-            if selected_group == -1:
-                group_id = self._slice_next_group
-                self._slice_next_group += 1
-                self._slice_rails[group_id] = self._new_slice_rail(group_id)
-            else:
-                group_id = selected_group
-            self._slice_rows[row] = group_id
-            present = set(self._present_slice_groups())
-            for existing in list(self._slice_rails):
-                if existing != 0 and existing not in present:
-                    del self._slice_rails[existing]
-            if self._slice_active_group not in self._slice_rails:
-                self._slice_active_group = 0
-            self._sync_slice_model()
-
-        self._slice_edit(apply)
-        self._render_slice_controls()
-        self._render_slice_group()
-
-    def _render_slice_group(self) -> None:
-        if self._slice_condition_layout is None:
-            return
-        while self._slice_condition_layout.count():
-            item = self._slice_condition_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        self.sections = {}
-        group_rail = self._slice_rails.get(self._slice_active_group)
-        if group_rail is None:
-            return
-        if group_rail.seq_type == "internal" or not group_rail.cell_enable:
-            kinds = ("hi",)
-        else:
-            kinds = ("hi", "lo", "force")
-        options = dependency_options(self._all_condition_rails)
-        options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
-        tabs = QTabWidget(self._slice_condition_host)
-        tabs.setObjectName("sliceConditionSegments")
-        for kind in kinds:
-            section = ConditionSectionWidget(
-                group_rail,
-                kind,
-                options,
-                self._all_condition_rails,
-                self._on_slice_condition_edit,
-                parent=self._slice_condition_host,
-                parameters=self._parameters,
-            )
-            self.sections[kind] = section
-            tabs.addTab(section, _KIND_LABELS[kind])
-        self._restore_kind_tab(tabs)
-        color_condition_tabs(tabs)
-        self._slice_condition_layout.addWidget(tabs)
 
     def _on_slice_condition_edit(
         self,
@@ -511,12 +318,40 @@ class ScalarConditionEditor(QWidget):
 
         self._slice_edit(apply)
 
-    def _show_rail_conditions(
+    def _condition_tabs(
         self,
+        parent: QWidget,
         rail: PowerRail,
-        rails: Sequence[PowerRail],
-        on_edit: ConditionEdit | None = None,
-    ) -> None:
+        object_name: str,
+        on_edit: ConditionEdit,
+    ) -> tuple[QTabWidget, dict[str, ConditionSectionWidget]]:
+        kinds = ("hi",) if rail.seq_type == "internal" or not rail.cell_enable else (
+            "hi",
+            "lo",
+            "force",
+        )
+        options = dependency_options(self._all_condition_rails)
+        options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
+        tabs = QTabWidget(parent)
+        tabs.setObjectName(object_name)
+        sections: dict[str, ConditionSectionWidget] = {}
+        for kind in kinds:
+            section = ConditionSectionWidget(
+                rail,
+                kind,
+                options,
+                self._all_condition_rails,
+                on_edit,
+                parent=parent,
+                parameters=self._parameters,
+            )
+            sections[kind] = section
+            tabs.addTab(section, _KIND_LABELS[kind])
+        self._restore_kind_tab(tabs)
+        color_condition_tabs(tabs)
+        return tabs, sections
+
+    def _show_rail_conditions(self, rail: PowerRail, rails: Sequence[PowerRail]) -> None:
         if self._details_layout is None:
             return
         while self._details_layout.count():
@@ -531,30 +366,9 @@ class ScalarConditionEditor(QWidget):
             self._show_message("Configure input signal timing in the Properties tab.")
             return
 
-        kinds = ("hi",) if rail.seq_type == "internal" or not rail.cell_enable else (
-            "hi",
-            "lo",
-            "force",
+        tabs, self.sections = self._condition_tabs(
+            self._details_host, rail, "conditionSegments", self._on_edit
         )
-        options = dependency_options(rails)
-        options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
-
-        tabs = QTabWidget(self)
-        tabs.setObjectName("conditionSegments")
-        for kind in kinds:
-            section = ConditionSectionWidget(
-                rail,
-                kind,
-                options,
-                rails,
-                on_edit or self._on_edit,
-                parent=self._details_host,
-                parameters=self._parameters,
-            )
-            self.sections[kind] = section
-            tabs.addTab(section, _KIND_LABELS[kind])
-        self._restore_kind_tab(tabs)
-        color_condition_tabs(tabs)
         self._details_layout.addWidget(tabs)
 
     def _restore_kind_tab(self, tabs: QTabWidget) -> None:
@@ -565,10 +379,21 @@ class ScalarConditionEditor(QWidget):
             0,
         )
         tabs.setCurrentIndex(index)
-        tabs.currentChanged.connect(lambda i: self._remember_kind(tabs.tabText(i)))
+        self._kind_tabs.append(tabs)
+        tabs.currentChanged.connect(lambda i: self._remember_kind(tabs, tabs.tabText(i)))
 
-    def _remember_kind(self, tab_text: str) -> None:
+    def _remember_kind(self, source: QTabWidget, tab_text: str) -> None:
         self._current_kind = tab_text.lower()
+        # 各群組的 Hi/Lo/Force 分頁同步：換一組時仍停在同一類。
+        for other in self._kind_tabs:
+            if other is source:
+                continue
+            index = next(
+                (i for i in range(other.count()) if other.tabText(i) == tab_text), None
+            )
+            if index is not None:
+                with QSignalBlocker(other):
+                    other.setCurrentIndex(index)
 
     def _show_message(self, text: str) -> None:
         parent = self._details_host if self._details_host is not None else self

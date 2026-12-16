@@ -62,6 +62,7 @@ from gui.qt.input_timing_editor import InputTimingEditor, InputWaveEditor
 from gui.qt.pin_button import PinButton, set_native_topmost
 from gui.qt.preview_panel import PreviewPanel
 from gui.qt.pulse_editor import PulseEditor
+from gui.qt.slice_assignment import SliceAssignmentEditor
 from gui.qt.theme import apply_semantic_colors
 from gui.settings import GuiSettings, RecentFiles
 from pipeline import export as run_export
@@ -264,6 +265,9 @@ class QtMainWindow(QMainWindow):
         form.addRow(self.dimension_rows)
         self.dimension_selectors: list[QComboBox] = []
         properties_layout.addWidget(self.editor_group)
+        # Slice：維度向量的索引→群組指派（output／internal／input 共用；各群組條件在 Conditions 分頁）。
+        self.slice_editor = SliceAssignmentEditor(self._apply_slice_assignment_edit)
+        properties_layout.addWidget(self.slice_editor)
 
         # 無框容器：讓內部的 Debounce／Signal Timing／Power Cell 框直接當作 Node Properties
         # 下方的同層區塊，避免框中框；此容器只作為整段 timing 的顯示／隱藏把手。
@@ -611,6 +615,7 @@ class QtMainWindow(QMainWindow):
             self.input_wave_editor.set_node(None, self.config.rails)
             self.condition_editor.setVisible(True)
             self.input_wave_editor.setVisible(False)
+            self.slice_editor.set_node(None)
             self.input_timing_editor.set_node(None, self.config.rails, self.config.pulses)
             self.timing_group.setVisible(False)
             return
@@ -626,8 +631,21 @@ class QtMainWindow(QMainWindow):
             type_index = self.type_selector.findData(head.seq_type)
             self.type_selector.setCurrentIndex(type_index)
         self._render_node_dimension_controls(node)
-        is_input = head.seq_type == "input"
+        self._show_condition_editors(node)
+        self.slice_editor.set_node(head, self.config.parameters)
+        self.input_timing_editor.set_node(
+            node,
+            self.config.rails,
+            self.config.pulses,
+            self.config.parameters,
+        )
+        # internal 是純組合 wire，無 debounce／Power Cell，整個 Timing 區塊隱藏。
+        self.timing_group.setVisible(head.seq_type != "internal")
+
+    def _show_condition_editors(self, node: list[PowerRail]) -> None:
         # Conditions 分頁：input 顯示 Signal Timing（InputWaveEditor），其餘顯示 Hi/Lo/Force。
+        head = node[0]
+        is_input = head.seq_type == "input"
         if is_input:
             self.condition_editor.set_node(None, self.config.rails)
         else:
@@ -643,14 +661,6 @@ class QtMainWindow(QMainWindow):
         )
         self.condition_editor.setVisible(not is_input)
         self.input_wave_editor.setVisible(is_input)
-        self.input_timing_editor.set_node(
-            node,
-            self.config.rails,
-            self.config.pulses,
-            self.config.parameters,
-        )
-        # internal 是純組合 wire，無 debounce／Power Cell，整個 Timing 區塊隱藏。
-        self.timing_group.setVisible(head.seq_type != "internal")
 
     def _render_node_dimension_controls(self, node: list[PowerRail]) -> None:
         while self.dimension_rows_layout.count():
@@ -954,6 +964,21 @@ class QtMainWindow(QMainWindow):
         self._session.push_undo(self.config)
         mutation()
         self._mark_edited(f"Updated slice conditions for {rail.name}")
+
+    def _apply_slice_assignment_edit(
+        self,
+        rail: PowerRail,
+        mutation: Callable[[], object],
+    ) -> None:
+        if not any(candidate is rail for candidate in self.config.rails):
+            return
+        self._session.push_undo(self.config)
+        mutation()
+        self._mark_edited(f"Updated slice groups for {rail.group_base or rail.name}")
+        # 群組增減會改變 Conditions 的外層分頁，重建該節點的條件編輯器。
+        node = self._selected_node_rails()
+        if node:
+            self._show_condition_editors(node)
 
     def _apply_input_timing_edit(
         self,

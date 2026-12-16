@@ -38,16 +38,18 @@
   Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C 的 output take 已支援（單一元素直接索引，All 歸約走 `pwrseq_<op>_<base>_<use>` 輔助函式；2 維向量為 `[row][col]` 二維陣列，All 歸約用矩形視窗）；未被 slice 覆蓋的越界 gv 相對式（如 row 0 讀 `gv_row-1`）由 validator 擋下所有後端匯出；Excel 匯出含向量時整體阻擋（見 Excel I/O）。純量節點引用向量時沒有 gv，取法為固定索引（1 維 `ABS_ROW`、2 維 `ABS_2D`，預設索引 0，越界報錯）或 All 歸約（1 維 All AND／All OR；2 維「固定 row + All col」AND／OR，可設 col 下界與上界）；時序模擬同樣支援純量 input 的這些取法。
   1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；
   設定保存於 project JSON，屬 timing-only。Excel 尚不能保存 input take，含此設定時 Excel 匯出會明確拒絕。
-- **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件頁可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 以
-  per-軸群組下拉＋群組選擇器切換編輯器（取代逐 bit 勾選），上方「切片軸」下拉 2D 提供 row/col、1D 只有 row；
-  切軸會清空目前分組、新軸從全 else 重來，群組選項＝現有群組＋else＋「新增…」，空群組自動移除、else 恆最後唯一。
+- **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 在 **Properties** 頁的
+  `Slice` 區塊指派索引（每個 row／col 一個下拉；2D 另有「Slice axis」row/col，1D 隱藏），群組選項＝現有群組＋else＋「Add...」；
+  切軸會清空目前分組、新軸從全 else 重來，空群組自動移除（連同其條件，可 Undo 還原）、else 恆最後唯一。
+  **Conditions** 頁則一個群組一個外層分頁（else 最後，標題如 `A (row 0-2,5)`／`else (col 1-2)`），分頁內才是 Hi／Lo／Force；
+  沒有任何群組時與純量節點相同、沒有外層分頁。output／internal／input 一致。
   底層 `ConditionConfig.slices`（`SliceGroup{rows, axis, cond}`，扁平 `depends_on_*` 即 else，非空才序列化、
   只有 col 才輸出 `axis` 鍵 → row／舊檔 byte 不變）；Verilog 展成 generate-for 內 `if/else if/else`（row 述詞
   `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），C 展成 runtime 的 `if/else if/else` 鏈（1 維述詞 `r == k`；2 維為 `r == k`／`c == k`；代表 N 下不可達的群組不輸出），模擬器與 Draw.io 已材質化；不可達索引
   （row 比 `NUM_ROW`、col 比 `NUM_COL`）出警告不阻擋匯出，col 軸用在非 2D 訊號則由 `validate()` 擋下。
   col／兩者軸尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
-- **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing（Conditions 分頁）也可用同一套 slice 版面
-  （軸選擇＋群組＋索引指派），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
+- **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing 也可用同一套 slice 設定
+  （Properties 的 `Slice` 區塊指派、Conditions 一組一個外層分頁），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
   `PowerRail.wave_slices`（`InputWaveSlice{rows, axis, wave: InputWaveSpec}`，**非空才序列化**、只有 col 才輸出
   `axis` 鍵 → 舊檔／無切片 byte 不變）。因 input Signal Timing 僅供時序模擬、不進 Verilog，slice **不影響 golden**：
   `build_timing_scenario` 依每個元素的 row/col 座標命中組、否則落 else；無切片則所有元素共用同一組 Hi/Lo。Excel 不支援 input slice（只存 JSON/GUI）。
@@ -56,7 +58,7 @@
 - **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
 - **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
   頂層直接是 `Hi`／`Lo` 分頁（名稱與 output 一致），分頁內保留 Mode 列（純量與維度 slice 一致）。
-- **Condition 分頁保持選擇**：output 的 `Hi`／`Lo`／`Force` 與 input 的 `Hi`／`Lo` 分頁會記住目前選擇，切換 Edit group、重新指派 row、變更 Slice 軸、切換節點時都不會跳回 `Hi`；目標沒有該分頁（如 internal 只有 `Hi`）時暫顯第一個分頁，記憶仍保留，換到有該分頁的節點即恢復。output 與 input 各自記憶。
+- **Condition 分頁保持選擇**：output 的 `Hi`／`Lo`／`Force` 與 input 的 `Hi`／`Lo` 分頁會記住目前選擇，切換群組分頁、重新指派 row、變更 Slice 軸、切換節點時都不會跳回 `Hi`（各群組的 Hi／Lo／Force 分頁同步）；目標沒有該分頁（如 internal 只有 `Hi`）時暫顯第一個分頁，記憶仍保留，換到有該分頁的節點即恢復。output 與 input 各自記憶。
   分頁與條件卡片左緣和 output 對齊；分頁內 Mode 列與 wave 輸入框對齊卡片左緣、上方留 8px。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
