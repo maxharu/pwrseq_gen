@@ -48,7 +48,7 @@
   只有 col 才輸出 `axis` 鍵 → row／舊檔 byte 不變）；Verilog 展成 generate-for 內 `if/else if/else`（row 述詞
   `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），C 展成 runtime 的 `if/else if/else` 鏈（1 維述詞 `r == k`；2 維為 `r == k`／`c == k`；代表 N 下不可達的群組不輸出），模擬器與 Draw.io 已材質化；不可達索引
   （row 比 `NUM_ROW`、col 比 `NUM_COL`）出警告不阻擋匯出，col 軸用在非 2D 訊號則由 `validate()` 擋下。
-  col／兩者軸尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
+  row 與 col 兩軸巢狀組合（同時切兩軸）尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
 - **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing 也可用同一套 slice 設定
   （Properties 的 `Slice` 區塊指派、每組一個 Conditions 分頁），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
   `PowerRail.wave_slices`（`InputWaveSlice{rows, axis, wave: InputWaveSpec}`，**非空才序列化**、只有 col 才輸出
