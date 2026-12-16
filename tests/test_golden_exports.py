@@ -153,6 +153,11 @@ def test_c_vector_golden():
     _check_golden("demo_vector.c", generate_c(_vector_config(), "pwrseq_vec.c"))
 
 
+def test_c_vector_dim_golden():
+    """C generator Step 3：2×2 向量 + row slice + 2D All-col OR take（slice 鏈與 take 歸約輔助函式）。"""
+    _check_golden("demo_vector_dim.c", generate_c(_vector_dim_config(), "pwrseq_vec_dim.c"))
+
+
 def test_drawio_golden():
     random.seed(0)
     _check_golden("demo.drawio.xml", generate_drawio(_config()))

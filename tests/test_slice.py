@@ -5,12 +5,10 @@
   - 不切片時序列化位元不變（golden 不動）；舊檔缺 slices 鍵 → 不切片。
   - resolve_sliced_condition 回 [(pred, tree)...,(None, else_tree)]；不切片回單一 (None, tree)。
   - Verilog 以 generate-for 內 if/else-if/else 展開 row 述詞。
-  - C 後端遇 slices → NotImplementedError 佔位；模擬器與 Draw.io 已支援（階段F 降階材質化）。
+  - C 後端以 if / else if / else 鏈輸出 slices（C generator Step 3）；模擬器與 Draw.io 已支援（階段F 降階材質化）。
 """
 import os
 import sys
-
-import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
@@ -187,10 +185,12 @@ class TestValidatorSliceReachability:
 
 
 class TestBackendSliceGuards:
-    def test_c_backend_raises_on_slices(self):
+    def test_c_backend_emits_row_slice_chain(self):
+        # C generator Step 3：row slice 以 if / else if / else 鏈輸出（詳見 test_c_generator_slice.py）。
         from codegen.c_generator import generate_c
-        with pytest.raises(NotImplementedError):
-            generate_c(_sliced_1d_config())
+        out = generate_c(_sliced_1d_config())
+        assert "if (i == 0)" in out
+        assert "else" in out
 
     def test_timing_sim_supports_slices(self):
         # 階段F：模擬器已支援 slice（降階材質化成逐元素），不再丟 NotImplementedError。

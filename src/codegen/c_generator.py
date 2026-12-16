@@ -12,10 +12,9 @@ from datetime import datetime
 from core.cond_ir import (
     CondVisitor,
     TakeRef,
-    assert_backend_no_slices,
     resolve_condition,
 )
-from core.config_models import PowerRail, PowerSeqConfig, eval_width, pulse_suffix, rail_index
+from core.config_models import PowerRail, PowerSeqConfig, SliceGroup, eval_width, pulse_suffix, rail_index
 from core.group_logic import c_intra_expr
 from core.naming import internal_sig, safe_name
 from core.take_expr import ALL, SAME
@@ -267,6 +266,57 @@ def _loop_renderer(r: PowerRail, var_name: str, name_to_rail: dict[str, PowerRai
     return _CCond(var_name, name_to_rail, params=params, row_c="i", helpers=helpers)
 
 
+def _slice_pred(rail: PowerRail, sg: SliceGroup, renderer: _CCond, params) -> str | None:
+    """slice 群組的 C 述詞（如 `i == 0 || i == 2`）；代表 N 下不可達的索引去掉，全不可達回 None。"""
+    on_col = getattr(sg, "axis", "row") == "col"
+    dims = list(rail.dim_params)
+    if len(dims) < (2 if on_col else 1):
+        raise ValueError(f"'{rail.group_base}' 的 slice 軸 {'col' if on_col else 'row'} 需要對應維度")
+    size = eval_width(dims[1] if on_col else dims[0], params)
+    term = renderer.col_c if on_col else renderer.row_c
+    if term is None:
+        raise ValueError(f"'{rail.group_base}' 的 slice 只適用於維度向量的元素迴圈")
+    rows = [k for k in sg.rows if k < size]
+    if not rows:
+        return None
+    return " || ".join(f"{term} == {k}" for k in rows)
+
+
+def _slice_branches(rail: PowerRail, kinds: tuple[str, ...], name_to_rail: dict[str, PowerRail],
+                    renderer: _CCond, params) -> list[tuple[str | None, dict[str, str]]]:
+    """rail 的分支清單 [(pred, {kind: C 運算式}), ..., (None, else)]；else 恆在最後。
+
+    無可達 slice 時只剩 else（與不切片的輸出相同）。三個 kind 共用同一組述詞（slices 跨 kind 共用）。
+    """
+    branches: list[tuple[str | None, dict[str, str]]] = []
+    for sg in getattr(rail, "slices", None) or []:
+        pred = _slice_pred(rail, sg, renderer, params)
+        if pred is not None:
+            branches.append((pred, {k: resolve_condition(sg.cond, k, name_to_rail).accept(renderer)
+                                    for k in kinds}))
+    branches.append((None, {k: resolve_condition(rail, k, name_to_rail).accept(renderer)
+                            for k in kinds}))
+    return branches
+
+
+def _emit_branches(lines: list[str], indent: str, branches, stmts) -> None:
+    """分支清單 → C 陳述式。只有 else（無可達 slice）→ 扁平輸出；否則 if / else if / else 鏈。
+
+    stmts(payload) 回傳不含縮排的陳述式清單。
+    """
+    if len(branches) == 1:
+        lines.extend(indent + s for s in stmts(branches[0][1]))
+        return
+    for idx, (pred, payload) in enumerate(branches):
+        if pred is None:
+            lines.append(f"{indent}else")
+        else:
+            lines.append(f"{indent}{'if' if idx == 0 else 'else if'} ({pred})")
+        lines.append(f"{indent}{{")
+        lines.extend(f"{indent}    {s}" for s in stmts(payload))
+        lines.append(f"{indent}}}")
+
+
 _C_BANNER_INNER = 56  # power.c：// 與結尾 // 之間固定 56 字元
 
 
@@ -341,7 +391,6 @@ def generate_c(
     產生 power.c 風格韌體 C 原始碼。
     output_filename 決定 #ifndef guard 與函式前綴；未提供時用 power / POWER_C。
     """
-    assert_backend_no_slices(config.rails, "C generator")
     if output_filename:
         guard, prefix, default_var = _filename_to_c_names(output_filename)
     else:
@@ -528,39 +577,39 @@ def generate_c(
         if not _has_struct_member(r) or (r.group_base is not None and r.bit_index != 0):
             continue
         renderer = _renderer_for(r)
+        kinds = ("hi", "lo", "force") if r.has_pseqcell else ("hi",)
+        branches = _slice_branches(r, kinds, name_to_rail, renderer, config.parameters)
         if r.has_pseqcell and r.group_base is None:
             s = _c_member(r)
-            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
-            lo_expr = resolve_condition(r, "lo", name_to_rail).accept(renderer)
-            force_expr = resolve_condition(r, "force", name_to_rail).accept(renderer)
-            lines.append(f"    {var_name}.{s.ljust(w_cell)}.hi.condition    = {hi_expr};")
-            lines.append(f"    {var_name}.{s.ljust(w_cell)}.lo.condition    = {lo_expr};")
-            lines.append(f"    {var_name}.{s.ljust(w_cell)}.force.condition = {force_expr};")
+            _emit_branches(lines, "    ", branches, lambda p: [
+                f"{var_name}.{s.ljust(w_cell)}.hi.condition    = {p['hi']};",
+                f"{var_name}.{s.ljust(w_cell)}.lo.condition    = {p['lo']};",
+                f"{var_name}.{s.ljust(w_cell)}.force.condition = {p['force']};",
+            ])
             lines.append("")
         elif r.has_pseqcell:
             base = internal_sig(r.group_base)
             n = eval_width(r.width_expr, config.parameters)
-            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
-            lo_expr = resolve_condition(r, "lo", name_to_rail).accept(renderer)
-            force_expr = resolve_condition(r, "force", name_to_rail).accept(renderer)
             lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
             lines.append("    {")
-            lines.append(f"        {var_name}.{base}[i].hi.condition    = {hi_expr};")
-            lines.append(f"        {var_name}.{base}[i].lo.condition    = {lo_expr};")
-            lines.append(f"        {var_name}.{base}[i].force.condition = {force_expr};")
+            _emit_branches(lines, "        ", branches, lambda p: [
+                f"{var_name}.{base}[i].hi.condition    = {p['hi']};",
+                f"{var_name}.{base}[i].lo.condition    = {p['lo']};",
+                f"{var_name}.{base}[i].force.condition = {p['force']};",
+            ])
             lines.append("    }")
             lines.append("")
         elif r.group_base is None:
-            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
-            lines.append(f"    {var_name}.{_c_member(r)} = {hi_expr};")
+            _emit_branches(lines, "    ", branches,
+                           lambda p: [f"{var_name}.{_c_member(r)} = {p['hi']};"])
             lines.append("")
         else:
             base = internal_sig(r.group_base)
             n = eval_width(r.width_expr, config.parameters)
-            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
             lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
             lines.append("    {")
-            lines.append(f"        {var_name}.{base}[i] = {hi_expr};")
+            _emit_branches(lines, "        ", branches,
+                           lambda p: [f"{var_name}.{base}[i] = {p['hi']};"])
             lines.append("    }")
             lines.append("")
 
@@ -610,23 +659,27 @@ def generate_c(
         if not _is_no_cell_output(r) or (r.group_base is not None and r.bit_index != 0):
             continue
         renderer = _renderer_for(r)
-        expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
+        branches = _slice_branches(r, ("hi",), name_to_rail, renderer, config.parameters)
         if r.group_base is None:
             macro = _gpio_macro(r.name)
-            lines.append(f"    if ({expr}) oemgpio_DO_High({macro}); else oemgpio_DO_Low({macro});")
+            _emit_branches(lines, "    ", branches, lambda p: [
+                f"if ({p['hi']}) oemgpio_DO_High({macro}); else oemgpio_DO_Low({macro});",
+            ])
         else:
             base = internal_sig(r.group_base)
             n = eval_width(r.width_expr, config.parameters)
             lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
             lines.append("    {")
-            lines.append(f"        if ({expr}) oemgpio_DO_High({base}_gpio[i].port, {base}_gpio[i].pin);")
-            lines.append(f"        else oemgpio_DO_Low({base}_gpio[i].port, {base}_gpio[i].pin);")
+            _emit_branches(lines, "        ", branches, lambda p: [
+                f"if ({p['hi']}) oemgpio_DO_High({base}_gpio[i].port, {base}_gpio[i].pin);",
+                f"else oemgpio_DO_Low({base}_gpio[i].port, {base}_gpio[i].pin);",
+            ])
             lines.append("    }")
             lines.append("")
 
     # All 歸約輔助函式：只在有用到時輸出，位於 mainLoop 之前（此時才知道用到哪些）。
     if helpers:
-        block = _c_banner_title_block(" Take Reduction Helpers") + [""]
+        block = _c_banner_title_block(" Take Reduction Helpers")
         for body in helpers.values():
             block.extend(body)
             block.append("")

@@ -894,6 +894,18 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 移除 `assert_backend_no_slices` 對 C 的呼叫。
 - 測試：`tests/test_slice.py`、`tests/test_slice_col.py` 內的 C 守門測試改為正向；新增 C slice golden 與一致性測試。
 
+落地結果（Step 3 已完成）：
+- `_slice_branches`：每個 slice 群組的 C 述詞（row 用 `row_c`、col 用 `col_c`，如 `i == 0 || i == 2`、`(i % 4) == 0`），三個 kind 共用同一組述詞；else 扁平條件恆在最後。
+- `_emit_branches`：只剩 else（無可達 slice）→ 與不切片相同的扁平輸出；否則 `if / else if / else` 鏈，每個分支內含該 kind 的全部賦值。適用於 output cell（scalar／vector）、internal（scalar／vector）與 no-cell output（scalar／vector）。
+- 不可達：代表 N 下 `k >= 維度大小` 的索引從述詞去掉，全部不可達的群組整段不輸出（測試以「與不切片的輸出位元組相同」鎖定）。
+- 守門移除：`generate_c` 不再呼叫 `assert_backend_no_slices`；`cond_ir.py` 內已無呼叫者的 `assert_backend_no_slices` 與 Step 1 遺留的 `assert_backend_no_internal` 一併刪除。
+- 測試：`tests/test_slice.py`、`tests/test_slice_col.py` 的 C 守門測試改為正向（row 鏈、col 鏈）；新增 `tests/test_c_generator_slice.py`（鏈結構、三行賦值、多列 OR、不可達與部分可達、internal／no-cell 向量、2 維 row／col 軸、以及與 `branch_source` 的逐元素一致性）。
+- golden：新增 `tests/golden/demo_vector_dim.c`（2×2 向量 + row0 slice + 2D All-col OR take），逐行審查：BUS 的 slice 鏈 `if ((i / 2) == 0)` 與 else 扁平條件；OUT 的 else 引用 `pwrseq_or_bus_level(0*2, 2)`，與 Step 2 的 take 語意一致。既有 `demo.c`、`demo_vector.c` 等 golden 零變動。
+- 已知：`0*2` 為未折疊的常數索引算式，語意正確，僅為可讀性；未改。
+- 待確認（同 Step 1、2）：韌體 `oemgpio_DI_Get(port, pin)`／`oemgpio_DO_High(port, pin)` 兩參數形式需與 `_user.h` 對照。
+
+**C generator 補齊（Step 1–3）全部完成。**
+
 **每步驗證**
 
 先紅測試 → 最小實作 → `ci.bat` 全綠 → golden 差異逐處說明（Step 1 只允許 `demo_vector.c` 變動；`demo.c` 與其他 golden 零變動；Step 2 的跨後端越界行為變動逐處說明）→ README／ROADMAP 同步 → 本地 commit（分支 `feat/node-editor-title`；不 push、不開 PR）。

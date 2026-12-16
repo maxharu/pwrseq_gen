@@ -42,7 +42,7 @@
   切軸會清空目前分組、新軸從全 else 重來，群組選項＝現有群組＋else＋「新增…」，空群組自動移除、else 恆最後唯一。
   底層 `ConditionConfig.slices`（`SliceGroup{rows, axis, cond}`，扁平 `depends_on_*` 即 else，非空才序列化、
   只有 col 才輸出 `axis` 鍵 → row／舊檔 byte 不變）；Verilog 展成 generate-for 內 `if/else if/else`（row 述詞
-  `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），其餘後端遇 slice 報 `NotImplementedError`；不可達索引
+  `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），C 展成 runtime 的 `if/else if/else` 鏈（元素述詞 `i == k`；2 維為 `(i / NC) == k`／`(i % NC) == k`；代表 N 下不可達的群組不輸出），模擬器與 Draw.io 已材質化；不可達索引
   （row 比 `NUM_ROW`、col 比 `NUM_COL`）出警告不阻擋匯出，col 軸用在非 2D 訊號則由 `validate()` 擋下。
   col／兩者軸尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
 - **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing（Conditions 分頁）也可用同一套 slice 版面

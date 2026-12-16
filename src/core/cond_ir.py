@@ -165,33 +165,6 @@ def resolve_condition(rail, kind: str, name_to_rail: dict) -> CondTree:
     return AnyGroup(tuple(nodes))
 
 
-def assert_backend_no_slices(rails, backend: str) -> None:
-    """V1 範圍閘：slice 條件目前只有 Verilog 後端支援；其餘後端遇到就明確拋出。
-
-    不擋是會「默默只吐 else 組、丟掉其他 slice 群組」的錯誤輸出，所以寧可 NotImplementedError。"""
-    for r in rails:
-        if getattr(r, "slices", None):
-            raise NotImplementedError(
-                f"{backend} 尚未支援 slice 條件（節點 {r.group_base or r.name}）；目前僅 Verilog 支援 row/col 切片。"
-            )
-
-
-def assert_backend_no_internal(rails, backend: str) -> None:
-    """組合訊號（internal 與 no-cell output）目前只有 Verilog/Sim/Draw.io 支援；C 等後端
-    遇到就明確拋出。
-
-    不擋是會把組合訊號當成一般依賴默默跳過或誤產生，所以寧可 NotImplementedError。"""
-    for r in rails:
-        is_internal = getattr(r, "seq_type", None) == "internal"
-        is_no_cell_output = (getattr(r, "seq_type", None) == "output"
-                             and not getattr(r, "cell_enable", True))
-        if is_internal or is_no_cell_output:
-            kind = "internal" if is_internal else "no-cell output"
-            raise NotImplementedError(
-                f"{backend} 尚未支援 {kind} 組合訊號（節點 {r.group_base or r.name}）。"
-            )
-
-
 def render_row_predicate(rows, gv_row: str = "gv_row") -> str:
     """把枚舉的索引清單渲染成 generate-if 述詞：[0,1] → "gv_row==0 || gv_row==1"。
 
