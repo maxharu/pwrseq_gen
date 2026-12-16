@@ -14,12 +14,12 @@
   不進模組埠、嚴格 module 內部。條件具完整表達力（可引用 input／output 準位或 output 的 Hi／Lo／Force、take 歸約、slice），
   也可引用另一個 internal；被引用時一律以**準位**取用（如 input）。用途：先把複雜運算式算到一個 internal，再用現有的
   row 全 AND／OR 歸約（`&internal`）接進 output 條件。Verilog 產生 `wire` + 單一 `assign`、Sim 每步組合求值、Draw.io
-  畫成 gate-only block（準位形紫色網名）；**C 產生器與 Excel 匯入尚未支援，遇 internal 會拋 `NotImplementedError`**。
+  畫成 gate-only block（準位形紫色網名）；**C 產生器**以 `UINT8` 成員（向量為 `UINT8 base[N]`）保存，依 rails 順序寫入（不排序，見 ROADMAP「已知差異」）；**Excel 匯入尚未支援，遇 internal 會拋 `NotImplementedError`**。
 - **No-cell output（純組合輸出埠）**：output 節點的 Timing 區有 **Enable Cell** 開關（與 input 的 Enable Debounce 對齊），
   關閉後該 output 變成**純組合輸出埠**——只有 Hi 條件（無 Lo／Force／debounce／Power Cell），語意同 internal，但**仍是模組
   output 埠 `oXXX`**。Verilog 產生 `wire` + 組合 `assign`（向量走 generate-for）再 `assign oXXX = <組合值>`；被引用時以
   **準位**取用；Sim 每步組合求值並納入 WaveDrom／Schemdraw 波形（含依賴箭頭）；Draw.io 畫成 gate-only block 但以 output
-  樣式呈現；**C 產生器與 Excel 匯入尚未支援，遇 no-cell output 會拋 `NotImplementedError`**。用途：PERST_N／CPU_PRSNT
+  樣式呈現；**C 產生器每拍以 `if (...) oemgpio_DO_High/Low` 直接驅動腳位（向量走 GPIO 表 + `for`）；Excel 匯入尚未支援，遇 no-cell output 會拋 `NotImplementedError`**。用途：PERST_N／CPU_PRSNT
   這類「序列狀態的組合輸出腳位」原本只能用 internal 表達（不出埠），現在可直接產生成埠。
 - **全域維度（dimensions）**：parameter 面板直接以「**維度個數 [0/1/2]**」下拉宣告維度——選了 N 就長出 N 列
   「**名稱＋最大值**」欄位，填進去即同時建立該 parameter 並標記為維度1(row)/維度2(col)；本應用的 parameter
@@ -182,7 +182,7 @@ templates/               Excel／Draw.io／時序圖範本與資產
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`
   並以索引 `base[i]` 引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N]`）+ `for`
-  迴圈」，條件賦值仍逐 bit（保留每 bit 條件可不同）。
+  迴圈」；條件賦值收成 `for (UINT8 i …)` 迴圈，以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。

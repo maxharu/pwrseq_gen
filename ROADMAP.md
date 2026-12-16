@@ -821,3 +821,68 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   **刻意的行為變更（需遷移，見 README「舊檔相容」）**：無維度向量拒絕載入；元素名引用（`VOUT[0]`）拒絕；Width 1 視為純量；Excel 匯入向量報錯、匯出含向量被阻擋。Excel 向量的後續待辦見 `doc/FUTURE.md`「Excel 向量與 take 支援」。
   **已知缺口**：C 與 Excel 仍不寫 output 條件的 take（既有缺口）；`row=All 且 col=All` 的 2D 歸約無法表達 col 範圍（已由驗證器擋下）。
   `tests/test_vector_ref_migration.py`、`tests/test_vector_strict_load.py`、`tests/test_vector_base_dep.py`、`tests/test_vector_generators.py`、`tests/test_excel_vector.py`、`tests/test_excel_export.py::TestExcelVectorExportGate`、`tests/test_qt_shell.py::test_scalar_owner_take_dropdown_offers_only_fixed_index`。
+
+## 進行中（C generator 補齊：internal／no-cell／take／slice／2D）
+
+目標：C 後端補齊目前被 `NotImplementedError` 擋下的四類（internal、no-cell output、output 條件 slice、take），並讓維度向量（1D／2D）的條件以 runtime `for` 迴圈輸出。分三步落地；每步一個本地 commit，`ci.bat` 全綠才提交，**不 push、不開 PR**。
+
+**已定案的決策（grilling 結論）**
+
+| 項目 | 決定 |
+|---|---|
+| 範圍 | internal（含 vector internal）、no-cell output、output slice（row／col）、take（維度 take、純量 ABS take）、2D 維度。不動：input debounce 的 C 寫法、Excel（仍擋 internal／向量）、input timing-only wave slice。 |
+| 條件形狀 | 維度向量的條件改為 runtime `for` 迴圈（取代原本「逐元素展開」）。這**推翻**先前「條件刻意不做 `for`」的決策（見上方「C vector 甲案」「C vector handle 迴圈化」中的 per-bit 不迴圈段落）。 |
+| 每 bit 條件 | 維度向量一律以 head（bit0）條件為準，與 Verilog／Sim／Draw.io 及 `tree_for_rail` 一致。非 head bit 自己寫的條件不再生效（`_vector_config()` 的 bit1 force 即屬此類）。 |
+| 寫入順序 | internal 與 output 條件一律依 `config.rails` 順序寫入，**不做拓撲排序**。後寫的 rail 被讀取時，讀到的是上一拍的值，比 Verilog 慢一拍；屬預期行為，不報錯、不多遍（見「已知差異」）。 |
+| 準位讀取 | 引用 output／input 準位仍讀 GPIO（`oemgpio_DI_Get`）；引用 internal 讀 struct 成員（vector：`var.<base>[i]`）；被引用的 no-cell output 退化為準位（GPIO 讀回）。 |
+| no-cell output 驅動 | 每拍依 Hi 條件驅動腳位，不經 pwrcell、無 struct 成員、不做邊緣偵測。純量：`if (cond) oemgpio_DO_High(MACRO); else oemgpio_DO_Low(MACRO);`；vector：GPIO 表 + `for`。 |
+| internal 的 C 表示 | struct 內 `UINT8 name;`（vector：`UINT8 name[N];`），只有 Hi 條件，賦值為 Hi 條件的渲染結果。 |
+| 越界 take（Q15 c） | 不加 C runtime helper。validator 精準報錯：只對「分支實際管轄且索引越界」的元素報錯。`pipeline/export.py` 的 validate 閘會擋下**所有後端**的匯出，因此這是跨後端行為變更：Verilog／Sim／Draw.io 原本輸出的 `x`／0 改為無法匯出。需更新既有測試（例：`tests/test_take_ir.py::_cfg_1d_ref1d_ripple` 沒有 slice 覆蓋 row 0，會被擋下，斷言改寫）。 |
+| 不可達 slice（Q16 a） | 在代表 N 下不可達的 slice 群組不產生 C 程式碼，與 Verilog 行為一致。`check_slice_reachability` 的警告維持現況，不改為錯誤。 |
+| 驗證（Q6） | 本機沒有 C 編譯器，不做「編譯並執行」。改用：黃金檔；一致性測試（C 的逐元素條件字串，與同一棵材質化樹經 `_CCond` 渲染的結果相同）；把 C 的 `NotImplementedError` 守門測試改為正向測試。 |
+| 文件 | README 第 17、22、37、45–46 行的 C 限制說明同步更新。`doc/FUTURE.md` 工作區不存在，原本記在那裡的「C 條件賦值迴圈化」待辦改記於本段。 |
+
+**已知差異（刻意保留，不另處理）**
+
+- 同拍內後寫的 rail 被先讀取時，C 讀到上一拍的值，比 Verilog 慢一拍。範圍：群組內、群組間、internal 互相引用、internal 讀取 output 的 `use=hi/lo`。
+- no-cell output 的腳位在條件區塊之後才驅動，因此其他 rail 讀取它的準位（`oemgpio_DI_Get(NC)`）時讀到的是上一拍的驅動結果。同屬此類。
+- 越界 take 在 Step 2 後不再產生輸出（validator 擋下），不再有 `x`／0 的分歧。
+- `pwrcell.h` 宣告的 `pwrcell_handle` 比 `pwrcell.c` 的實作多一個 `t_force` 參數，是既有不一致，本段不處理。
+- 2D 維度在 C 仍為攤平 1 維陣列（`base[NR*NC]`），索引為 row-major（`row*NC+col`），不引入 `[row][col]` 型別。
+
+**Step 1：internal + no-cell output + 維度向量迴圈化（已完成）**
+
+落地結果：
+- internal：struct 成員 `UINT8 name;`（向量 `UINT8 name[N];`），條件賦值依 rails 順序；引用 internal 讀 `var.<name>`（`_CCond.level`）。
+- no-cell output：條件區塊之後以 `if (...) oemgpio_DO_High(MACRO); else oemgpio_DO_Low(MACRO);` 驅動；向量走 GPIO 表 + `for`。GPIO 表改由所有 output 群組產生（含 no-cell）。
+- 維度向量：條件以 head（bit0）為準，整組 `for (UINT8 i = 0; i < N; i++)` 輸出；非 head bit 的條件不生效（`demo_vector.c` 的 bit1 force 因此消失，見 golden diff：兩行條件改為迴圈、`vout[1].force` 由 `(oemgpio_DI_Get(EN))` 變為 `0`）。
+- 測試調整（非為綠燈而改基準）：`tests/test_vector_generators.py::test_per_bit_conditions_indexed` → `test_condition_loop_uses_head_for_all_bits`（逐 bit 斷言改為迴圈斷言）；`tests/test_param_generators.py` 的 `vout[3]` 斷言改為 `i < 6` 迴圈上界。兩者皆因舊的逐 bit 展開已取消。
+- 守門翻轉：`test_internal_type.py::test_c_generator_emits_internal`、`test_no_cell_output.py::test_c_generator_emits_no_cell_output`。新增 `tests/test_c_generator_signals.py`（internal、no-cell、向量迴圈、一致性）。
+- 待確認：no-cell 純量 DO 的 `oemgpio_DO_High(MACRO)` 單一 macro 形式與 Q4 一致，但 repo 內沒有韌體的 `_user.h`，無法對照；firmware 參考檔 `src/reference/pwrcell.c` 的 `oemgpio_DO_High(port, pin)` 是兩參數形式。若韌體實際不同，需改寫這一行。
+
+- `_CCond.level`：引用 internal 時讀 `var.<name>`（vector：`var.<base>[i]`），不讀 GPIO。
+- internal：struct 成員 + 條件賦值，依 rails 順序。
+- no-cell output：驅動語句（見上表），不進 struct、不進 pwrcell 初始化與 handle；vector 的 GPIO 表需涵蓋 no-cell output 群組。
+- 維度向量（含 `demo_vector`）：條件改為 `for (UINT8 i = 0; i < N; i++)`，以 head 條件為準；2D 以 `row = i / M`、`col = i % M` 還原 gv（row-major）。
+- 黃金檔：`demo.c` 必須 byte-identical。`demo_vector.c` 重生，並逐行說明：(a) 宣告與 static initializer 不變；(b) 條件賦值改為迴圈；(c) bit1 的 force 條件消失（head 為準）。
+- 守門：移除 `assert_backend_no_internal` 對 C 的呼叫。`assert_backend_no_slices` 與 take 守門在 Step 2、3 才移除。
+- 測試：`tests/test_internal_type.py`、`tests/test_no_cell_output.py` 內 C 守門測試改為正向；新增 internal／no-cell 的 C golden fixture；新增「依 rails 順序、不排序」的 reversed-order 測試；新增一致性測試。
+
+**Step 2：take（維度 take、純量 ABS take）**
+
+- `_CCond.take_ref` 對每個元素依 `materialize_take` 的語意產生 C 運算式：1D `base[i+off]`；ALL 歸約以區域變數加內層 `for`；2D `base[row*NC+col]`。越界已由 validator 擋下，C 不做 runtime 判斷。
+- 移除 `take_ref` 的 `NotImplementedError` 與 `generate_c` 的 take 守門。
+- validator：新增越界的精準報錯（Q15 c）；`tests/test_take_ir.py::_cfg_1d_ref1d_ripple` 改寫為「被擋下」的斷言，或補 slice 覆蓋 row 0 後保留原斷言（實作時擇一並在回報說明）。
+- 測試：`tests/test_validator.py` 新增越界測試；C 一致性測試擴充到 take。
+- 黃金檔：若既有 golden 因 take 改寫而變動，逐處說明來由。
+
+**Step 3：output 條件 slice（row／col）**
+
+- C：slice 群組以 `if / else if / else` 鏈包住條件賦值（依 row 或 col 判斷），else 為扁平條件。
+- 不可達 slice 不輸出（Q16 a）。
+- 移除 `assert_backend_no_slices` 對 C 的呼叫。
+- 測試：`tests/test_slice.py`、`tests/test_slice_col.py` 內的 C 守門測試改為正向；新增 C slice golden 與一致性測試。
+
+**每步驗證**
+
+先紅測試 → 最小實作 → `ci.bat` 全綠 → golden 差異逐處說明（Step 1 只允許 `demo_vector.c` 變動；`demo.c` 與其他 golden 零變動；Step 2 的跨後端越界行為變動逐處說明）→ README／ROADMAP 同步 → 本地 commit（分支 `feat/node-editor-title`；不 push、不開 PR）。

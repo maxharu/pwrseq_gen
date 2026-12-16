@@ -101,5 +101,6 @@ class TestCParameterDefine:
         # 公式寬度 NUM_CPU*2=4 → 陣列宣告用具體數值 4（甲案），不引用 #define 符號
         assert "pwrcell_t vout[6];" in out
         assert "vout[NUM_CPU" not in out
-        # 逐 bit 條件展開到第 4 個 bit（索引）
-        assert "power_var.vout[3].hi.condition" in out
+        # 條件以 head 為準、整組一個 for 迴圈，上界即展開後的具體數值（ROADMAP「C generator 補齊」Step 1）
+        assert "for (UINT8 i = 0; i < 6; i++)" in out
+        assert "power_var.vout[i].hi.condition" in out

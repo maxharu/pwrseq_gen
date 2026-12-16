@@ -10,7 +10,6 @@ from datetime import datetime
 
 from core.cond_ir import (
     CondVisitor,
-    assert_backend_no_internal,
     assert_backend_no_slices,
     resolve_condition,
 )
@@ -31,6 +30,23 @@ def _c_member(rail: PowerRail) -> str:
     """
     if rail.group_base is not None:
         return f"{internal_sig(rail.group_base)}[{rail.bit_index}]"
+    return internal_sig(rail.name)
+
+
+def _is_no_cell_output(rail: PowerRail) -> bool:
+    """沒有 Power Cell 的 output：每拍依 Hi 條件直接驅動腳位（見 generate_c 結尾）。"""
+    return rail.seq_type == "output" and not rail.has_pseqcell
+
+
+def _has_struct_member(rail: PowerRail) -> bool:
+    """C 結構需要成員的 rail：有 Power Cell 的 output（pwrcell_t）或 internal（UINT8）。"""
+    return rail.has_pseqcell or rail.seq_type == "internal"
+
+
+def _decl_name(rail: PowerRail, params) -> str:
+    """結構成員宣告名：群組 head → `base[N]`，其餘 → 成員名。"""
+    if rail.group_base is not None:
+        return f"{internal_sig(rail.group_base)}[{eval_width(rail.width_expr, params)}]"
     return internal_sig(rail.name)
 
 
@@ -99,6 +115,10 @@ class _CCond(CondVisitor):
         return "1" if value else "0"
 
     def level(self, name: str) -> str:
+        # internal 沒有 GPIO，準位即其 struct 成員的值（上一拍寫入，見 ROADMAP 已知差異）。
+        rail = self.name_to_rail.get(name)
+        if rail is not None and rail.seq_type == "internal":
+            return f"{self.var_name}.{_c_member(rail)}"
         return f"oemgpio_DI_Get({_gpio_macro(name)})"
 
     def cond(self, name: str, kind: str) -> str:
@@ -196,7 +216,6 @@ def generate_c(
     output_filename 決定 #ifndef guard 與函式前綴；未提供時用 power / POWER_C。
     """
     assert_backend_no_slices(config.rails, "C generator")
-    assert_backend_no_internal(config.rails, "C generator")
     if output_filename:
         guard, prefix, default_var = _filename_to_c_names(output_filename)
     else:
@@ -241,19 +260,18 @@ def generate_c(
     lines.append("typedef struct")
     lines.append("{")
 
-    # 群組（vector）收合成一行陣列宣告 `pwrcell_t base[N];`（在 bit 0 處），其餘 bit 不再各自宣告。
-    decl_names: list[str] = []
-    for r in sequenced:
-        if r.group_base is not None:
-            if r.bit_index != 0:
-                continue
-            n = eval_width(r.width_expr, config.parameters)
-            decl_names.append(f"{internal_sig(r.group_base)}[{n}]")
+    # 群組（vector）收合成一行陣列宣告（在 bit 0 處），其餘 bit 不再各自宣告。
+    # internal 只有 Hi 條件，宣告為 UINT8 純值；no-cell output 不進結構。
+    heads = [r for r in node_order
+             if _has_struct_member(r) and (r.group_base is None or r.bit_index == 0)]
+    w_member = max((len(_decl_name(r, config.parameters)) for r in heads if r.has_pseqcell),
+                   default=0)
+    for r in heads:
+        decl = _decl_name(r, config.parameters)
+        if r.has_pseqcell:
+            lines.append(f"    pwrcell_t {decl.ljust(w_member)};")
         else:
-            decl_names.append(internal_sig(r.name))
-    w_member = max((len(d) for d in decl_names), default=0)
-    for d in decl_names:
-        lines.append(f"    pwrcell_t {d.ljust(w_member)};")
+            lines.append(f"    UINT8 {decl};")
 
     if time_fields:
         w_tf = max(len(f) for f in time_fields)
@@ -321,13 +339,15 @@ def generate_c(
         lines.append("")
 
     # vector 群組（依序、去重）：base → 該群組的 bit rails（按 bit_index）。供 GPIO 表與 handle 迴圈共用。
+    # 有 GPIO 的 output（有 cell 或 no-cell）才需要表；internal 沒有腳位。
+    driven_outputs = [r for r in node_order if r.seq_type == "output"]
     vector_groups: list[tuple[str, list[PowerRail]]] = []
     seen_bases: set[str] = set()
-    for r in sequenced:
+    for r in driven_outputs:
         if r.group_base is not None and r.group_base not in seen_bases:
             seen_bases.add(r.group_base)
             bits = sorted(
-                (x for x in sequenced if x.group_base == r.group_base),
+                (x for x in driven_outputs if x.group_base == r.group_base),
                 key=lambda x: x.bit_index,
             )
             vector_groups.append((r.group_base, bits))
@@ -368,15 +388,46 @@ def generate_c(
     w_cell = max((len(_c_member(r)) for r in sequenced), default=0)
     renderer = _CCond(var_name, name_to_rail)
 
-    for r in sequenced:
-        s = _c_member(r)
-        hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
-        lo_expr = resolve_condition(r, "lo", name_to_rail).accept(renderer)
-        force_expr = resolve_condition(r, "force", name_to_rail).accept(renderer)
-        lines.append(f"    {var_name}.{s.ljust(w_cell)}.hi.condition    = {hi_expr};")
-        lines.append(f"    {var_name}.{s.ljust(w_cell)}.lo.condition    = {lo_expr};")
-        lines.append(f"    {var_name}.{s.ljust(w_cell)}.force.condition = {force_expr};")
-        lines.append("")
+    # 依 rails 順序寫入（不做拓撲排序；後寫者被讀取時為上一拍值，見 ROADMAP 已知差異）。
+    # 維度向量的條件只取 head（bit0），整組以 for 迴圈輸出（其餘 bit 的條件不生效）。
+    for r in node_order:
+        if not _has_struct_member(r) or (r.group_base is not None and r.bit_index != 0):
+            continue
+        if r.has_pseqcell and r.group_base is None:
+            s = _c_member(r)
+            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
+            lo_expr = resolve_condition(r, "lo", name_to_rail).accept(renderer)
+            force_expr = resolve_condition(r, "force", name_to_rail).accept(renderer)
+            lines.append(f"    {var_name}.{s.ljust(w_cell)}.hi.condition    = {hi_expr};")
+            lines.append(f"    {var_name}.{s.ljust(w_cell)}.lo.condition    = {lo_expr};")
+            lines.append(f"    {var_name}.{s.ljust(w_cell)}.force.condition = {force_expr};")
+            lines.append("")
+        elif r.has_pseqcell:
+            base = internal_sig(r.group_base)
+            n = eval_width(r.width_expr, config.parameters)
+            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
+            lo_expr = resolve_condition(r, "lo", name_to_rail).accept(renderer)
+            force_expr = resolve_condition(r, "force", name_to_rail).accept(renderer)
+            lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
+            lines.append("    {")
+            lines.append(f"        {var_name}.{base}[i].hi.condition    = {hi_expr};")
+            lines.append(f"        {var_name}.{base}[i].lo.condition    = {lo_expr};")
+            lines.append(f"        {var_name}.{base}[i].force.condition = {force_expr};")
+            lines.append("    }")
+            lines.append("")
+        elif r.group_base is None:
+            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
+            lines.append(f"    {var_name}.{_c_member(r)} = {hi_expr};")
+            lines.append("")
+        else:
+            base = internal_sig(r.group_base)
+            n = eval_width(r.width_expr, config.parameters)
+            hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
+            lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
+            lines.append("    {")
+            lines.append(f"        {var_name}.{base}[i] = {hi_expr};")
+            lines.append("    }")
+            lines.append("")
 
     # pwrcell_handle：非 vector 逐行（引數對齊，維持原樣）；vector 收成 GPIO 表 + for 迴圈。
     # 迴圈 body 同構、只差 GPIO：time 引數（arg_hi/arg_lo）全 bit 共用，取 bit 0 代表整組。
@@ -418,6 +469,24 @@ def generate_c(
 
     lines.append(_C_HANDLER_END)
     lines.append("")
+
+    # no-cell output：每拍依 Hi 條件直接驅動腳位（不經 pwrcell、不做邊緣偵測）。
+    for r in node_order:
+        if not _is_no_cell_output(r) or (r.group_base is not None and r.bit_index != 0):
+            continue
+        expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
+        if r.group_base is None:
+            macro = _gpio_macro(r.name)
+            lines.append(f"    if ({expr}) oemgpio_DO_High({macro}); else oemgpio_DO_Low({macro});")
+        else:
+            base = internal_sig(r.group_base)
+            n = eval_width(r.width_expr, config.parameters)
+            lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
+            lines.append("    {")
+            lines.append(f"        if ({expr}) oemgpio_DO_High({base}_gpio[i].port, {base}_gpio[i].pin);")
+            lines.append(f"        else oemgpio_DO_Low({base}_gpio[i].port, {base}_gpio[i].pin);")
+            lines.append("    }")
+        lines.append("")
     lines.extend(_c_time_clear_lines(var_name, time_fields))
     lines.append("}")
     lines.append(f"#endif  //{guard}")

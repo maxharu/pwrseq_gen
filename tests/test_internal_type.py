@@ -324,16 +324,17 @@ def test_sliced_internal_validates_and_emits_branches():
     assert "iB" in v and "iA" in v   # 群組與 else 條件都在
 
 
-# ---- 增量 7：守門（C codegen 與 Excel 匯入遇 internal → NotImplementedError） ----
-def test_c_generator_rejects_internal():
+# ---- 增量 7：守門（Excel 匯入遇 internal → NotImplementedError；C 已於 C generator Step 1 支援） ----
+def test_c_generator_emits_internal():
     from codegen.c_generator import generate_c
     cfg = PowerSeqConfig(rails=[
         PowerRail("A", seq_type="input"),
         PowerRail("W", seq_type="internal", depends_on_hi=["A"]),
         PowerRail("OUT", depends_on_hi=["W"], depends_on_lo=["__LOW__"]),
     ])
-    with pytest.raises(NotImplementedError):
-        generate_c(cfg)
+    out = generate_c(cfg)
+    assert "UINT8 w;" in out
+    assert "w = (oemgpio_DI_Get(A));" in out
 
 
 def test_excel_import_rejects_internal():

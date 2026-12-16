@@ -98,11 +98,13 @@ class TestCVectorArray:
         assert "pwrcell_handle(&power_var.vout[0]" not in out
         assert "pwrcell_handle(&power_var.vout[1]" not in out
 
-    def test_per_bit_conditions_indexed(self):
+    def test_condition_loop_uses_head_for_all_bits(self):
+        # 維度向量條件以 head（bit0）為準、整組一個 for 迴圈（ROADMAP「C generator 補齊」Step 1）；
+        # 舊的逐 bit 各自條件已取消，bit1 的 force 不再輸出。
         out = generate_c(_vector_config())
-        # 逐 bit 各自一行條件賦值，用索引
-        assert "power_var.vout[0].hi.condition" in out
-        assert "power_var.vout[1].hi.condition" in out
+        assert "for (UINT8 i = 0; i < 2; i++)" in out
+        assert "power_var.vout[i].hi.condition" in out
+        assert "power_var.vout[1].force" not in out
 
     def test_indexed_init_calls(self):
         out = generate_c(_vector_config())

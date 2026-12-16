@@ -83,13 +83,12 @@ UINT32 IRQ = m_oemsys_getIrq();
     }
 
     // Power cell handlers begin ////////////////////////////////////////////////////
-    pwrseq_vec_var.vout[0].hi.condition    = (oemgpio_DI_Get(EN));
-    pwrseq_vec_var.vout[0].lo.condition    = 0;
-    pwrseq_vec_var.vout[0].force.condition = 0;
-
-    pwrseq_vec_var.vout[1].hi.condition    = (oemgpio_DI_Get(EN));
-    pwrseq_vec_var.vout[1].lo.condition    = 0;
-    pwrseq_vec_var.vout[1].force.condition = (oemgpio_DI_Get(EN));
+    for (UINT8 i = 0; i < 2; i++)
+    {
+        pwrseq_vec_var.vout[i].hi.condition    = (oemgpio_DI_Get(EN));
+        pwrseq_vec_var.vout[i].lo.condition    = 0;
+        pwrseq_vec_var.vout[i].force.condition = 0;
+    }
 
     for (UINT8 i = 0; i < 2; i++)
         pwrcell_handle(&pwrseq_vec_var.vout[i], pwrseq_vec_var.time.t_1us, pwrseq_vec_var.time.t_1us, vout_gpio[i].port, vout_gpio[i].pin);
