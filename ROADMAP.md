@@ -710,6 +710,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   切換 Edit group、重新指派 row 等會重建分頁的操作後會掉成一般字色；input 的 Hi／Lo 分頁則從未上色。現於建立分頁時即依目前 palette 上色（	heme.py 的 color_condition_tabs），
   input 分頁同時加上 inputConditionSegments 名稱，切換主題時與 output 一併重新上色。
   	ests/test_qt_shell.py::test_output_condition_tabs_keep_colors_on_group_switch、	est_input_condition_tabs_colored_and_keep_colors_on_group_switch（Light／Dark 參數化）、	est_condition_tab_colors_follow_theme_switch_for_output_and_input（紅→綠）。
+- **Schemdraw 預覽以滑鼠為基準縮放（已完成）**：Ctrl＋滾輪改以滑鼠指標為錨點，縮放前後該點的圖片像素維持在滑鼠下方；工具列 −／+ 改以可視區中心為錨點。
+  撞到 10%／500% 上限時停在上限並維持錨點；縮小時仍為數字百分比、不自動切回 Fit；每個滾輪事件仍為 ×1.2。
+  限制：(1) 錨點只在該軸可捲動時生效；圖片未超出可視區的軸會靠左上對齊，點位隨之移動（Schemdraw 圖通常很寬很矮，垂直方向需放大到超過可視區高度才會捲動）。(2) 靠近左上邊界縮小時，錨點夾在邊緣，不露出空白。
+  	ests/test_qt_shell.py::test_ctrl_wheel_keeps_image_point_under_cursor、	est_ctrl_wheel_at_zoom_limit_stops_and_keeps_anchor、	est_toolbar_zoom_keeps_viewport_center（紅→綠）；	est_zoom_out_past_fit_size_stays_numeric_and_does_not_scroll（守門，既有行為）。
 - **Input 條件版面對齊 output（已完成）**：input 的 Hi／Lo 分頁原本比 output 內縮 4px（外層 content 邊距），分頁內的
   `InputWaveSideWidget` 又吃 Qt 預設 9px，條件卡片左緣落在 x=25，output 為 x=12。現外層與側邊 layout 邊距皆為 0，
   條件區直接與 output 同層；Mode 列與 wave 輸入框收進子 layout，左右內縮 10px（對齊卡片左緣）、上方 8px，不影響條件區。

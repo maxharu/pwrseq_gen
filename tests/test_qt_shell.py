@@ -260,10 +260,10 @@ def test_preview_renders_schemdraw_and_shows_timing_controls(window, tmp_path):
     assert window.preview._source_image.isNull() is False
 
 
-def _send_wheel(widget, modifiers, dy):
+def _send_wheel(widget, modifiers, dy, pos=QPoint(10, 10)):
     event = QWheelEvent(
-        QPointF(10, 10),
-        widget.mapToGlobal(QPoint(10, 10)),
+        QPointF(pos),
+        widget.mapToGlobal(pos),
         QPoint(0, 0),
         QPoint(0, dy),
         Qt.MouseButton.NoButton,
@@ -307,6 +307,103 @@ def test_schemdraw_ctrl_wheel_zooms_and_plain_wheel_only_scrolls(window, tmp_pat
     assert window.preview._zoom == pytest.approx(1.0)
 
 
+def _shrink_window_for_vertical_scroll(window):
+    # Schemdraw 圖片較寬較矮，預設視窗高度下垂直方向不會出現捲軸；視窗最小高度為 560（可視區約 403），
+    # 圖高需超過可視區，因此測試改在 3.6 倍以上驗證垂直錨點。
+    window.resize(1100, 560)
+    QApplication.processEvents()
+
+
+def _set_zoom(preview, zoom):
+    preview._zoom = zoom
+    preview._refresh_image()
+    QApplication.processEvents()
+
+
+def _assert_both_axes_scrollable(preview):
+    hbar = preview.image_scroll.horizontalScrollBar()
+    vbar = preview.image_scroll.verticalScrollBar()
+    assert hbar.maximum() > 0 and vbar.maximum() > 0, "水平與垂直都需可捲動才能驗證錨點"
+
+
+def _image_offset(preview, pos):
+    """viewport 座標 pos 對應的圖片座標（以目前縮放比例換算）。"""
+    origin = preview.image_label.mapTo(preview.image_scroll.viewport(), QPoint(0, 0))
+    zoom = preview._effective_zoom()
+    return ((pos.x() - origin.x()) / zoom, (pos.y() - origin.y()) / zoom)
+
+
+def _assert_anchored(preview, pos, image_xy, tol=2.0):
+    """同一個圖片座標在縮放後仍落在 viewport 的 pos（容許 tol 像素誤差）。"""
+    origin = preview.image_label.mapTo(preview.image_scroll.viewport(), QPoint(0, 0))
+    zoom = preview._effective_zoom()
+    x = origin.x() + image_xy[0] * zoom
+    y = origin.y() + image_xy[1] * zoom
+    assert abs(x - pos.x()) <= tol and abs(y - pos.y()) <= tol, (x, y, pos)
+
+
+def test_ctrl_wheel_keeps_image_point_under_cursor(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-wheel.json")
+    _shrink_window_for_vertical_scroll(window)
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 3.6)
+    _assert_both_axes_scrollable(preview)
+
+    pos = QPoint(150, 120)
+    before = _image_offset(preview, pos)
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, 120, pos)
+    assert preview._zoom == pytest.approx(4.32)
+    _assert_anchored(preview, pos, before)
+
+    pos = QPoint(120, 100)  # 離左上邊界夠遠，縮小時錨點不會被捲動範圍夾住
+    before = _image_offset(preview, pos)
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, -120, pos)
+    assert preview._zoom == pytest.approx(3.6)
+    _assert_anchored(preview, pos, before)
+
+
+def test_ctrl_wheel_at_zoom_limit_stops_and_keeps_anchor(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-limit.json")
+    _shrink_window_for_vertical_scroll(window)
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 5.0)
+    _assert_both_axes_scrollable(preview)
+
+    pos = QPoint(300, 200)
+    before = _image_offset(preview, pos)
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, 120, pos)
+    assert preview._zoom == pytest.approx(5.0)
+    _assert_anchored(preview, pos, before)
+
+
+def test_toolbar_zoom_keeps_viewport_center(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-toolbar.json")
+    _shrink_window_for_vertical_scroll(window)
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 3.6)
+    _assert_both_axes_scrollable(preview)
+
+    center = QPoint(viewport.width() // 2, viewport.height() // 2)
+    before = _image_offset(preview, center)
+    preview.findChild(QPushButton, "previewZoomIn").click()
+    assert preview._zoom == pytest.approx(4.32)
+    _assert_anchored(preview, center, before)
+
+
+def test_zoom_out_past_fit_size_stays_numeric_and_does_not_scroll(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-out.json")
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 1.0)
+
+    for _ in range(20):
+        _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, -120, QPoint(100, 100))
+    assert preview._zoom == pytest.approx(0.1)
+    assert preview.zoom_label.text() == "10%"
+    hbar = preview.image_scroll.horizontalScrollBar()
+    vbar = preview.image_scroll.verticalScrollBar()
+    assert hbar.maximum() == 0 and vbar.maximum() == 0
+
+
 def _send_mouse(widget, event_type, pos, button, buttons):
     event = QMouseEvent(
         event_type,
@@ -339,6 +436,7 @@ def _open_schemdraw_preview(window, tmp_path, name):
         timeout_ms=15000,
     )
     QApplication.processEvents()
+    return window.preview
 
 
 def test_schemdraw_left_drag_pans_when_zoomed_in(window, tmp_path):

@@ -439,7 +439,7 @@ class PreviewPanel(QWidget):
         zoom_layout.addWidget(fit)
         zoom_layout.addStretch(1)
         layout.insertWidget(1, self.zoom_bar)
-        # Ctrl＋滾輪縮放圖片；其餘滾輪事件交回 QScrollArea 預設（垂直／Alt 水平捲動）。
+        # Ctrl＋滾輪以滑鼠位置為錨點縮放；工具列按鈕以可視區中心為錨點。其餘滾輪事件交回 QScrollArea 預設（垂直／Alt 水平捲動）。
         self.image_scroll.viewport().installEventFilter(self)
         self._set_font_size(selected_font, persist=False)
 
@@ -642,13 +642,24 @@ class PreviewPanel(QWidget):
         self._update_pan_cursor()
         self.renderCompleted.emit(language, "error")
 
-    def _zoom_step(self, direction: int) -> None:
+    def _zoom_step(self, direction: int, anchor: QPoint | None = None) -> None:
+        """以 anchor（viewport 座標，預設為可視區中心）為錨點縮放一步。"""
         if self._source_image.isNull():
             return
+        viewport = self.image_scroll.viewport()
+        if anchor is None:
+            anchor = QPoint(viewport.width() // 2, viewport.height() // 2)
         current = self._effective_zoom()
         factor = 1.2 if direction > 0 else 1 / 1.2
-        self._zoom = max(0.1, min(5.0, current * factor))
+        new_zoom = max(0.1, min(5.0, current * factor))
+        # 縮放前記下錨點對應的圖片座標，縮放後捲到同一位置，使該點維持在錨點下方。
+        origin = self.image_label.mapTo(viewport, QPoint(0, 0))
+        image_x = (anchor.x() - origin.x()) / current
+        image_y = (anchor.y() - origin.y()) / current
+        self._zoom = new_zoom
         self._refresh_image()
+        self.image_scroll.horizontalScrollBar().setValue(round(image_x * new_zoom) - anchor.x())
+        self.image_scroll.verticalScrollBar().setValue(round(image_y * new_zoom) - anchor.y())
 
     def _zoom_fit(self) -> None:
         self._zoom = None
@@ -661,7 +672,10 @@ class PreviewPanel(QWidget):
                 and event.modifiers() & Qt.KeyboardModifier.ControlModifier
                 and event.angleDelta().y() != 0
             ):
-                self._zoom_step(1 if event.angleDelta().y() > 0 else -1)
+                self._zoom_step(
+                    1 if event.angleDelta().y() > 0 else -1,
+                    event.position().toPoint(),
+                )
                 return True
             if event.type() == QEvent.Type.Resize:
                 self._update_pan_cursor()

@@ -65,7 +65,7 @@
   - 時序邏輯模擬引擎（供 Schemdraw 匯出使用，`timing_*.py`）
   - Schemdraw 時序圖（SVG／PNG／PDF，`schemdraw_export.py`）
 - **Excel I/O**：`.xlsx`／`.xlsm` 開啟與儲存、Nodes／Conditions／Lists 工作表、xlsm 內建 VBA Sync 按鈕（`excel_import.py`、`excel_export.py`）。向量尚未支援：匯入 Width/Bits 大於 1 的節點會報錯（Width 填 1 或留空＝純量）；匯出含向量的專案會被阻擋並提示改用 JSON。
-- **即時預覽**：右側面板即時顯示 Verilog／C／Schemdraw，支援字級記憶、Undo／Redo、節點多選與拖拉重排。Schemdraw 預覽可按住 Ctrl 滾輪縮放（與 Verilog／C 的 Ctrl 縮放一致），Alt 仍為水平捲動；放大後圖片超出可視範圍時，可按住左鍵拖曳平移（游標變為手形）。
+- **即時預覽**：右側面板即時顯示 Verilog／C／Schemdraw，支援字級記憶、Undo／Redo、節點多選與拖拉重排。Schemdraw 預覽可按住 Ctrl 滾輪以滑鼠指標為基準縮放（與 Verilog／C 的 Ctrl 縮放一致），工具列 −／+ 以可視區中心為基準，縮放到邊界時夾在圖片邊緣，Alt 仍為水平捲動；放大後圖片超出可視範圍時，可按住左鍵拖曳平移（游標變為手形）。
 
 ## 安裝與執行
 
