@@ -6,9 +6,11 @@ Power Sequence 配置驗證
 """
 import re
 
-from core.config_models import PowerSeqConfig, eval_width, rail_index
-from core.naming import safe_name
+from core.cond_ir import AnyGroup, Group, Not, TakeRef, resolve_condition
+from core.config_models import PowerSeqConfig, eval_width, pulse_verilog_name, rail_index
+from core.naming import internal_sig, safe_name
 from core.take_expr import ALL, SAME, SPECIFIC, take_from_dict
+from core.vector_lower import branch_source, elem_label, take_out_of_range, unflatten
 
 _PARAM_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -41,6 +43,67 @@ def check_identifier_collisions(config: PowerSeqConfig) -> list[tuple[str, str, 
         elif first != r.name:  # 同名重複由 check_duplicate_names 負責
             collisions.append((r.name, first, ident))
     return collisions
+
+
+# C 的 `_pwrseq_xxx` struct 固定成員（見 c_generator）；與同名的 output／internal 成員會撞。
+_C_FIXED_MEMBERS = ("time", "time_isr")
+
+
+def check_generated_identifier_collisions(config: PowerSeqConfig) -> list[str]:
+    """後端實際會產生的識別子撞名，回傳可直接顯示的錯誤訊息。
+
+    check_identifier_collisions 只比節點名經 safe_name 的結果，看不到後端衍生的名稱，
+    也看不到 internal_sig 轉小寫後的撞名。這裡列出每個節點「實際會產生」的識別子：
+    - output／internal：wire／C 成員 `internal_sig(名)`；
+    - 有 cell 的 output：`<名>_hi`／`_lo`／`_force` 條件線；
+    - 有 Debounce 的 input：`<名>_deb`；
+    - input／output 的埠 `i<名>`／`o<名>`（Verilog 區分大小寫，不轉小寫）；
+    - 固定名稱：`iRst`、`iClk_Core`、pulse 埠，以及 C 的 `time`／`time_isr` 成員。
+    向量只在 head（bit 0）以 base 名計算一次。經 safe_name 後同名的組合由
+    check_identifier_collisions 負責，這裡不重複回報。
+    """
+    owners: dict[str, list[tuple[str | None, str]]] = {}
+
+    def add(ident: str, name: str | None, desc: str) -> None:
+        owners.setdefault(ident, []).append((name, desc))
+
+    add("iRst", None, "fixed port")
+    add("iClk_Core", None, "fixed port")
+    for pulse in getattr(config, "pulses", None) or []:
+        port = pulse_verilog_name(pulse)
+        if port.isidentifier():
+            add(port, None, "fixed pulse port")
+    for member in _C_FIXED_MEMBERS:
+        add(member, None, "fixed C struct member")
+
+    for r in config.rails:
+        if r.group_base is not None and r.bit_index != 0:
+            continue
+        name = r.group_base if r.group_base is not None else r.name
+        sig = internal_sig(name)
+        if r.seq_type == "input":
+            add("i" + safe_name(name), name, "input port")
+            if getattr(r, "deb_enable", False):
+                add(f"{sig}_deb", name, "debounce wire _deb of an input")
+            continue
+        if r.seq_type == "output":
+            add("o" + safe_name(name), name, "output port")
+        add(sig, name, "signal")
+        if r.has_pseqcell:
+            for kind in ("hi", "lo", "force"):
+                add(f"{sig}_{kind}", name, f"condition signal _{kind} of an output with a power cell")
+
+    errors: list[str] = []
+    for ident, group in owners.items():
+        for i, (name, desc) in enumerate(group):
+            if name is None:
+                continue
+            for other, other_desc in group[:i]:
+                if other is not None and safe_name(other) == safe_name(name):
+                    continue  # 由 check_identifier_collisions／check_duplicate_names 負責
+                peer = f"'{other}' ({other_desc})" if other is not None else f"the {other_desc}"
+                errors.append(f"'{name}' ({desc}) and {peer} both generate identifier '{ident}'")
+    return errors
 
 
 def check_invalid_width(config: PowerSeqConfig) -> list[tuple[str, str]]:
@@ -205,6 +268,58 @@ def check_take_bounds(config: PowerSeqConfig) -> list[str]:
                         errors.append(
                             f"'{rail.name}' sets a col range with an All row for '{dep}'; "
                             f"row=All with col=All is not supported (the col range would be ignored)"
+                        )
+    return errors
+
+
+def _take_refs(tree):
+    """條件樹中所有 TakeRef 葉（深度優先）。"""
+    if isinstance(tree, TakeRef):
+        yield tree
+    elif isinstance(tree, Group):
+        for item in tree.items:
+            yield from _take_refs(item)
+    elif isinstance(tree, AnyGroup):
+        for group in tree.groups:
+            yield from _take_refs(group)
+    elif isinstance(tree, Not):
+        yield from _take_refs(tree.operand)
+
+
+def check_take_element_bounds(config: PowerSeqConfig) -> list[str]:
+    """gv 相對式 take 的越界：逐元素（依 slice 分支）檢查被引用的單一索引是否落在維度內。
+
+    只看實際管轄該元素的條件來源（slice 命中的分支，否則 else）。All 範圍恆在界內、不檢查；
+    固定索引（純數字）由 check_take_bounds 負責。出界即報錯，阻擋所有後端匯出（validate 閘）。
+    維度大小以 parameter 預設值（代表值）求值，與 check_take_bounds 相同的畫布假設。
+    無法解析的條件（如缺 Take）略過，由其他檢查回報根因。
+    """
+    errors: list[str] = []
+    rail_by_name = rail_index(config.rails)
+    seen: set[tuple[str, str, str, str]] = set()
+    for head in config.rails:
+        if (head.group_base is None or head.bit_index != 0
+                or head.seq_type not in ("output", "internal") or not head.dim_params):
+            continue
+        dims = list(head.dim_params)
+        for bit in range(eval_width(head.width_expr, config.parameters)):
+            gv_row, gv_col = unflatten(bit, dims, config.parameters)
+            src = branch_source(head, gv_row, gv_col)
+            for kind in ("hi", "lo", "force"):
+                try:
+                    tree = resolve_condition(src, kind, rail_by_name)
+                except ValueError:
+                    continue
+                for ref in _take_refs(tree):
+                    for detail in take_out_of_range(ref, config.parameters, gv_row, gv_col):
+                        key = (head.group_base, kind, ref.base, detail)
+                        if key in seen:  # 同一越界索引只報第一個元素，避免刷屏
+                            continue
+                        seen.add(key)
+                        label = elem_label(head.group_base, bit, dims, config.parameters)
+                        errors.append(
+                            f"'{head.group_base}' element '{label}' {kind} condition reads "
+                            f"'{ref.base}': {detail}"
                         )
     return errors
 
@@ -503,6 +618,9 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
     # 1D All-reduction row lower bound (0 <= lo < max NUM_ROW)
     errors.extend(check_take_bounds(config))
 
+    # gv 相對式 take 的逐元素越界（slice 分支管轄的元素才算）
+    errors.extend(check_take_element_bounds(config))
+
     # internal hi-only（必須有 Hi、不得有 Lo/Force）
     errors.extend(check_internal_signals(config))
 
@@ -516,6 +634,8 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
         errors.append(
             f"'{name}' and '{other}' map to the same identifier '{ident}'"
         )
+    # Identifiers the backends derive (_hi/_lo/_force/_deb, ports, fixed names; lower-cased)
+    errors.extend(check_generated_identifier_collisions(config))
 
     # Vector width must be a positive integer
     for base, wexpr in check_invalid_width(config):

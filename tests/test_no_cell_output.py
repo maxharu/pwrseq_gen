@@ -6,8 +6,6 @@
 import os
 import sys
 
-import pytest
-
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from core.config_models import PowerRail, PowerSeqConfig
@@ -249,13 +247,14 @@ def test_drawio_no_cell_output_arrow_is_black_not_red():
         "no-cell output 走線應為黑色"
 
 
-# ---- 守門（Q9：C 後端遇 no-cell output → NotImplementedError） ----
-def test_c_generator_rejects_no_cell_output():
+# ---- C 後端：no-cell output 直接驅動腳位（C generator Step 1，見 tests/test_c_generator_signals.py） ----
+def test_c_generator_emits_no_cell_output():
     from codegen.c_generator import generate_c
     cfg = PowerSeqConfig(rails=[
         PowerRail("A", seq_type="input"),
         PowerRail("NC", seq_type="output", cell_enable=False, depends_on_hi=["A"]),
     ])
-    with pytest.raises(NotImplementedError):
-        generate_c(cfg)
+    out = generate_c(cfg)
+    assert "oemgpio_DO_High(NC)" in out
+    assert "oemgpio_DO_Low(NC)" in out
 

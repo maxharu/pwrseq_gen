@@ -189,6 +189,18 @@ Draw.io 的閘拓樸是最後補上的（待辦第 2 項）。在那之前，`dr
 
 ---
 
+## 已完成（識別子撞名檢查）
+
+問題：output `VCCD_HV_EN`（有 cell）會產生 `vccd_hv_en_hi/lo/force`，若同時宣告 internal `vccd_hv_en_hi`，`validate()` 不報錯，但 Verilog 重複宣告同一條 wire。原因有二：既有 `check_identifier_collisions` 只比 `safe_name(名)`（區分大小寫、不含衍生名）；後端實際用的是全小寫的 `internal_sig`，且會衍生 `_hi/_lo/_force/_deb`。
+
+已決定（grilling）：
+- 範圍：衍生後綴（`_hi`／`_lo`／`_force`／`_deb`）、大小寫撞名、固定名稱（`iRst`／`iClk_Core`／pulse 埠，C 的 `time`／`time_isr`）。不做 instance 名（`u_<名>`、`u_deb_<名>`）。
+- 只在名稱實際會被產生時才報錯：no-cell output 與沒開 Debounce 的 input 不衍生；input 沒有 wire／C 成員，只有埠 `i<名>`（區分大小寫），所以 input `EN` 與 internal `en` 不算撞。向量以 base 名（head）計算。
+- 新增 `validator.check_generated_identifier_collisions`，由 `validate()` 呼叫，仍是匯出閘；不在新增／改名時即時阻擋。經 `safe_name` 後同名的組合維持由既有檢查負責，不重複回報。訊息以 `'name'` 開頭（可點擊跳轉），並寫出兩邊節點與產生原因。
+- 既有專案相容：掃過 repo 內所有專案 JSON 與 golden，被追蹤的檔案零命中；唯一命中是被 gitignore 的使用者專案 `output/x15pseq.json`（正是回報案例：`VCCD_HV_EN`、`CPUPWRGOOD`、`RESET_N` 各撞一個 `_hi`）。
+
+測試：`tests/test_generated_identifier_collisions.py`。
+
 ## 待辦
 
 延續同一條排序原則：先建立安全網，再動結構，GUI 放最後。
@@ -443,6 +455,7 @@ B5 當時 body assign 先用 bit 0 的條件代表整條 bus；該限制已在�
 `pwrcell_handle`、條件賦值 LHS，以及條件式裡引用其他 bit `.condition` 的 RHS——`_CCond`
 改吃 `name_to_rail` 以 `base[i]` 輸出）。**條件仍逐 bit 展開**（每 bit 一行，不做 `for` 迴圈），
 保留每 bit 條件可不同。Verilog、`cond_ir` 與非群組 rail 的成員名一律不變。
+（後續更動：條件已改為 head 為準的 `for` 迴圈；Step 4 起陣列大小用參數名、2 維為 `base[NR][NC]`，見「C generator 補齊」。）
 
 ### 追加（獨立小輪）：C vector handle 迴圈化
 
@@ -450,10 +463,11 @@ B5 當時 body assign 先用 bit 0 的條件代表整條 bus；該限制已在�
 **「GPIO 表 + `for` 迴圈」**——對每個 vector base 輸出一張 `static const pwrseq_gpio_ref_t
 base_gpio[N]`（每 bit 填 header 既有的 `<MACRO>_PORT`（`GPIO_T*` port 指標）/ `<MACRO>_BIT`
 （pin 整數）），再用 `for (UINT8 i = 0; i < N; i++) pwrcell_handle(&var.base[i], arg_hi, arg_lo,
-base_gpio[i].port, base_gpio[i].pin);` 取代。typedef `pwrseq_gpio_ref_t` 自成一體寫進產出 C 檔
+base_gpio[i].port, base_gpio[i].pin);` 取代（Step 6 起 1D 迴圈變數改為 `r`）。typedef `pwrseq_gpio_ref_t` 自成一體寫進產出 C 檔
 （不需改 firmware），只在有 vector 時出現。time 引數（arg_hi/arg_lo）全 bit 共用，取 bit 0 代表；
 **條件賦值與 static initializer 仍逐 bit**（刻意不迴圈，保 per-bit 獨立）。非群組 rail 的 handle
 行完全不變。
+（後續更動：Step 4 起 GPIO 表與迴圈上限改用參數名，2 維表為 `base_gpio[NR][NC]`、迴圈為巢狀 `r`／`c`。）
 
 兩輪都只影響**含 vector 的 C 輸出**：`tests/golden/demo_vector.c` 鎖住新形狀；
 無 vector 的 `tests/golden/demo.c` byte 不變。剩下的 Verilog `generate` 迴圈與 C 條件賦值迴圈化
@@ -694,10 +708,26 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - **Timing 框與 Node Properties 同寬（已完成）**：Properties 頁的 Debounce／Power Cell 框原本因 `InputTimingEditor`
   內容區左右各 4px 內距，比上方 Node Properties 窄 8px、邊界對不齊。現改為左右不內縮（上下 4px 保留），兩者邊界一致。
   `tests/test_qt_shell.py::test_timing_boxes_share_node_properties_edges`（紅→綠）。
+- **Node Editor 標題顯示節點名稱（已完成）**：標題由固定的 `Node Editor` 改為 `Node Editor: <名稱>`，名稱與 Node Properties 的 `Name` 欄位一致
+  （向量節點顯示 base 名，不加形狀後綴）。無選取節點時維持 `Node Editor`。標題於切換節點、改名提交、Undo／Redo 與重新整理時更新，
+  輸入過程中不逐字變動，被拒絕的改名不影響標題。標題由 `ElidedLabel`（[src/gui/qt/elided_label.py](src/gui/qt/elided_label.py)）顯示：
+  超出寬度時尾端省略（…），tooltip 保留完整文字。`tests/test_qt_shell.py::test_node_editor_heading_*`（紅→綠）。
 - **Input Conditions 無外框（已完成）**：input 的 Conditions 原本在 `Hi`／`Lo` 分頁外多包一層 `Signal Timing` 框，
   框內又有「Timing simulation only」說明，比 output 多一層。現移除外框與說明文字，分頁直接在頂層並改名 `Hi Cond`／`Lo Cond`
   （與 output 一致），分頁內 Mode 列保留；純量、legacy 向量、dimensioned slice 三條路徑一致。
   `tests/test_qt_shell.py::test_input_conditions_have_no_outer_frame_and_cond_tabs`（3 支參數化，紅→綠）。
+  （後續：input 分頁標題再由 `Hi Cond`／`Lo Cond` 簡化為 `Hi`／`Lo`，見下一項。）
+- **Condition 分頁保持選擇（已完成）**：切換 Edit group 會讓 Hi／Lo／Force 分頁跳回 `Hi`（input 亦同）。現 output（`ScalarConditionEditor`）與 input（`InputWaveEditor`）各自以 _current_kind／_current_side 連續記錄使用者選的分頁，於 Edit group 切換、row 重新指派、Slice 軸變更與節點切換時還原；
+  目標沒有該分頁（internal／未啟用 cell 只有 `Hi`）時暫顯第一個分頁但不覆寫記憶。input 分頁標題同時改為 `Hi`／`Lo`（與 output 一致；Excel 的 `|Hi Cond` 後綴與 use 下拉不受影響）。
+  `tests/test_qt_shell.py::test_output_slice_keeps_condition_tab_when_editing_group、`test_output_vector_nodes_share_remembered_condition_tab`、`test_input_slice_keeps_side_tab_when_editing_group`、`test_input_nodes_share_remembered_side_tab`、`test_output_and_input_remember_condition_tabs_independently`（紅→綠）。
+- **Condition 分頁標題顏色保持（已完成）**：Hi（綠）／Lo（紅）／Force（琥珀）分頁標題的顏色原本只在選取節點或切換主題時套用，
+  切換 Edit group、重新指派 row 等會重建分頁的操作後會掉成一般字色；input 的 Hi／Lo 分頁則從未上色。現於建立分頁時即依目前 palette 上色（	heme.py 的 color_condition_tabs），
+  input 分頁同時加上 inputConditionSegments 名稱，切換主題時與 output 一併重新上色。
+  	ests/test_qt_shell.py::test_output_condition_tabs_keep_colors_on_group_switch、	est_input_condition_tabs_colored_and_keep_colors_on_group_switch（Light／Dark 參數化）、	est_condition_tab_colors_follow_theme_switch_for_output_and_input（紅→綠）。
+- **Schemdraw 預覽以滑鼠為基準縮放（已完成）**：Ctrl＋滾輪改以滑鼠指標為錨點，縮放前後該點的圖片像素維持在滑鼠下方；工具列 −／+ 改以可視區中心為錨點。
+  撞到 10%／500% 上限時停在上限並維持錨點；縮小時仍為數字百分比、不自動切回 Fit；每個滾輪事件仍為 ×1.2。
+  限制：(1) 錨點只在該軸可捲動時生效；圖片未超出可視區的軸會靠左上對齊，點位隨之移動（Schemdraw 圖通常很寬很矮，垂直方向需放大到超過可視區高度才會捲動）。(2) 靠近左上邊界縮小時，錨點夾在邊緣，不露出空白。
+  	ests/test_qt_shell.py::test_ctrl_wheel_keeps_image_point_under_cursor、	est_ctrl_wheel_at_zoom_limit_stops_and_keeps_anchor、	est_toolbar_zoom_keeps_viewport_center（紅→綠）；	est_zoom_out_past_fit_size_stays_numeric_and_does_not_scroll（守門，既有行為）。
 - **Input 條件版面對齊 output（已完成）**：input 的 Hi／Lo 分頁原本比 output 內縮 4px（外層 content 邊距），分頁內的
   `InputWaveSideWidget` 又吃 Qt 預設 9px，條件卡片左緣落在 x=25，output 為 x=12。現外層與側邊 layout 邊距皆為 0，
   條件區直接與 output 同層；Mode 列與 wave 輸入框收進子 layout，左右內縮 10px（對齊卡片左緣）、上方 8px，不影響條件區。
@@ -733,6 +763,17 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （1D 隱藏 Slice axis，Edit group 位置不變）。rowX 列原本是 `QHBoxLayout`，標籤與下拉都可伸縮、多餘寬度被標籤吃掉，
   造成標籤與下拉間大片留白；改為 `QGridLayout`（標籤欄自然寬、下拉欄伸縮），各列下拉左緣對齊、緊接標籤。
   `tests/test_qt_shell.py::test_slice_controls_put_edit_group_first_and_hug_row_selectors`（1D／2D × output／input 四支，紅→綠）。
+- **Slice 指派移到 Properties、每個群組一個 Conditions 分頁（已完成）**：原本 Conditions 頁頂端的「Edit group／Slice axis／rowX 指派」控制區
+  移到 Properties 頁新的 `Slice` 區塊（[src/gui/qt/slice_assignment.py](src/gui/qt/slice_assignment.py)，output／internal／input 共用）；
+  節點編輯器最上層改為 `Properties` 加上動態的 Conditions 分頁：無群組時單一 `Conditions`，有群組時每群組一個
+  （`Conditions A (row 0-2,5)`、`Conditions else (col 1-2)`，else 最後），分頁內維持原本的 Hi／Lo／Force（input 為 Hi／Lo）。「Edit group」下拉移除。
+  `ScalarConditionEditor`／`InputWaveEditor` 改為隱藏的頁面擁有者（`pages`、`select_page`），由 `main_window._show_condition_editors` 依群組數增減 `node_tabs`。
+  換節點時的停留規則（`_conditions_slot`）：在 Properties 就留在 Properties；在群組分頁則停同序號群組、沒有就停 else；else 記為 else 而非序號。
+  2D 的 Slice axis 在 Properties，1D 隱藏。切軸清空群組、群組失去全部索引即消失，皆可 Undo。Hi／Lo／Force 分頁選擇跨群組同步。
+  純模型邏輯（索引→群組重新指派、區間壓縮、標題）在 [src/core/slice_assign.py](src/core/slice_assign.py)。
+  **模型、JSON、後端、validator 不變，golden 零變動。** `tests/test_slice_assign.py`、`tests/test_qt_shell.py`
+  （分頁標題／群組消失／input col 軸、停留規則、Properties 區塊顯示、Slice 區塊版面、含群組的頂端對齊；原 Edit group 相關測試改寫）。
+  取代上方「Condition 分頁保持選擇」「Conditions 切片控制區留白」中的 Edit group 控制區描述。
 - **Schemdraw 拖曳平移（已完成）**：放大後圖片超出預覽可視範圍時，左鍵按住拖曳即可水平／垂直平移（內容 1:1 跟隨滑鼠、
   放開即停），游標在可平移時為手形、拖曳中為抓握手形；圖片完整顯示（Fit）或中鍵拖曳時無作用。重新渲染不主動重設捲動位置。
   僅影響預覽視窗，不影響匯出與 config。`tests/test_qt_shell.py`（左鍵平移、中鍵／Fit 不作用、游標、重新渲染保留捲動位置，紅→綠）。
@@ -798,10 +839,146 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   - 第 5 步：一次性遷移 `core/vector_ref_migration.py` 與 `scripts/migrate_vector_refs.py`（dry-run 預設、`--write` 才寫、寫回前比對 Verilog assign 行，`c8f0bff`）。
   - 第 6 步：嚴格載入，沒有維度的向量載入即報錯；元素名引用與無 Take 的 base 引用改為驗證錯誤（`a883e9b`）。
   - 第 7 步：移除 `VectorNode`、GUI legacy 逐 bit 選擇器與 linked 編輯、Node 清單 Legacy width 分支、Verilog 無維度分支；Excel 匯入 Width/Bits 大於 1 報錯（Width 1 仍為純量）；測試夾具統一為 `tests/vector_fixtures.py`（`c675227`）。
-  - 第 8 步：純量 owner 可設定對向量依賴的取法（1 維 `ABS_ROW`、2 維 `ABS_2D`），不再整列隱藏（`e20be78`）。
+  - 第 8 步：純量 owner 可設定對向量依賴的取法（1 維 `ABS_ROW`、2 維 `ABS_2D`），不再整列隱藏（`e20be78`）；Step 6 起另可選 All（見下）。
   - 第 9 步：Excel 匯出含向量的專案由匯出閘門阻擋，比照 input take 的既有先例；純量專案匯出不受影響；Excel 範本與模組本身未修改（`6afdfbb`）。
   - 第 10 步：文件同步（README、ROADMAP、`doc/FUTURE.md`、`project-standards`）。
   - 補充（第 10 步之後）：純量 input 依賴向量的固定索引 Take 在時序模擬仍被擋（`scalar input cannot use vector take`），導致 Schemdraw 無法預覽遷移後的舊檔；已改為純量 input 不需座標，固定索引照常求值（`83d04f0`）。
   **刻意的行為變更（需遷移，見 README「舊檔相容」）**：無維度向量拒絕載入；元素名引用（`VOUT[0]`）拒絕；Width 1 視為純量；Excel 匯入向量報錯、匯出含向量被阻擋。Excel 向量的後續待辦見 `doc/FUTURE.md`「Excel 向量與 take 支援」。
   **已知缺口**：C 與 Excel 仍不寫 output 條件的 take（既有缺口）；`row=All 且 col=All` 的 2D 歸約無法表達 col 範圍（已由驗證器擋下）。
   `tests/test_vector_ref_migration.py`、`tests/test_vector_strict_load.py`、`tests/test_vector_base_dep.py`、`tests/test_vector_generators.py`、`tests/test_excel_vector.py`、`tests/test_excel_export.py::TestExcelVectorExportGate`、`tests/test_qt_shell.py::test_scalar_owner_take_dropdown_offers_only_fixed_index`。
+
+## 進行中（C generator 補齊：internal／no-cell／take／slice／2D）
+
+目標：C 後端補齊目前被 `NotImplementedError` 擋下的四類（internal、no-cell output、output 條件 slice、take），並讓維度向量（1D／2D）的條件以 runtime `for` 迴圈輸出。原分三步落地（Step 4：2D 改為 `[row][col]`、Step 5：`xxx_Init()` 向量改用 `for`，為後續追加）；每步一個本地 commit，`ci.bat` 全綠才提交，**不 push、不開 PR**。
+
+**已定案的決策（grilling 結論）**
+
+| 項目 | 決定 |
+|---|---|
+| 範圍 | internal（含 vector internal）、no-cell output、output slice（row／col）、take（維度 take、純量 ABS take）、2D 維度。不動：input debounce 的 C 寫法、Excel（仍擋 internal／向量）、input timing-only wave slice。 |
+| 條件形狀 | 維度向量的條件改為 runtime `for` 迴圈（取代原本「逐元素展開」）。這**推翻**先前「條件刻意不做 `for`」的決策（見上方「C vector 甲案」「C vector handle 迴圈化」中的 per-bit 不迴圈段落）。 |
+| 每 bit 條件 | 維度向量一律以 head（bit0）條件為準，與 Verilog／Sim／Draw.io 及 `tree_for_rail` 一致。非 head bit 自己寫的條件不再生效（`_vector_config()` 的 bit1 force 即屬此類）。 |
+| 寫入順序 | internal 與 output 條件一律依 `config.rails` 順序寫入，**不做拓撲排序**。後寫的 rail 被讀取時，讀到的是上一拍的值，比 Verilog 慢一拍；屬預期行為，不報錯、不多遍（見「已知差異」）。 |
+| 準位讀取 | 引用 output／input 準位仍讀 GPIO（`oemgpio_DI_Get`）；引用 internal 讀 struct 成員（vector：`var.<base>[i]`）；被引用的 no-cell output 退化為準位（GPIO 讀回）。 |
+| no-cell output 驅動 | 每拍依 Hi 條件驅動腳位，不經 pwrcell、無 struct 成員、不做邊緣偵測。純量：`if (cond) oemgpio_DO_High(MACRO); else oemgpio_DO_Low(MACRO);`；vector：GPIO 表 + `for`。 |
+| internal 的 C 表示 | struct 內 `UINT8 name;`（vector：`UINT8 name[N];`），只有 Hi 條件，賦值為 Hi 條件的渲染結果。 |
+| 越界 take（Q15 c） | 不加 C runtime helper。validator 精準報錯：只對「分支實際管轄且索引越界」的元素報錯。`pipeline/export.py` 的 validate 閘會擋下**所有後端**的匯出，因此這是跨後端行為變更：Verilog／Sim／Draw.io 原本輸出的 `x`／0 改為無法匯出。需更新既有測試（例：`tests/test_take_ir.py::_cfg_1d_ref1d_ripple` 沒有 slice 覆蓋 row 0，會被擋下，斷言改寫）。 |
+| 不可達 slice（Q16 a） | 在代表 N 下不可達的 slice 群組不產生 C 程式碼，與 Verilog 行為一致。`check_slice_reachability` 的警告維持現況，不改為錯誤。 |
+| 驗證（Q6） | 本機沒有 C 編譯器，不做「編譯並執行」。改用：黃金檔；一致性測試（C 的逐元素條件字串，與同一棵材質化樹經 `_CCond` 渲染的結果相同）；把 C 的 `NotImplementedError` 守門測試改為正向測試。 |
+| 文件 | README 第 17、22、37、45–46 行的 C 限制說明同步更新。`doc/FUTURE.md` 工作區不存在，原本記在那裡的「C 條件賦值迴圈化」待辦改記於本段。 |
+
+**已知差異（刻意保留，不另處理）**
+
+- 同拍內後寫的 rail 被先讀取時，C 讀到上一拍的值，比 Verilog 慢一拍。範圍：群組內、群組間、internal 互相引用、internal 讀取 output 的 `use=hi/lo`。
+- no-cell output 的腳位在條件區塊之後才驅動，因此其他 rail 讀取它的準位（`oemgpio_DI_Get(NC)`）時讀到的是上一拍的驅動結果。同屬此類。
+- 越界 take 在 Step 2 後不再產生輸出（validator 擋下），不再有 `x`／0 的分歧。
+- `pwrcell.h` 宣告的 `pwrcell_handle` 比 `pwrcell.c` 的實作多一個 `t_force` 參數，是既有不一致，本段不處理。
+
+**Step 1：internal + no-cell output + 維度向量迴圈化（已完成）**
+
+落地結果：
+- internal：struct 成員 `UINT8 name;`（向量 `UINT8 name[N];`），條件賦值依 rails 順序；引用 internal 讀 `var.<name>`（`_CCond.level`）。
+- no-cell output：條件區塊之後以 `if (...) oemgpio_DO_High(MACRO); else oemgpio_DO_Low(MACRO);` 驅動；向量走 GPIO 表 + `for`。GPIO 表改由所有 output 群組產生（含 no-cell）。
+- 維度向量：條件以 head（bit0）為準，整組 `for (UINT8 i = 0; i < N; i++)` 輸出；非 head bit 的條件不生效（`demo_vector.c` 的 bit1 force 因此消失，見 golden diff：兩行條件改為迴圈、`vout[1].force` 由 `(oemgpio_DI_Get(EN))` 變為 `0`）。（Step 6 起 1D 迴圈變數改為 `r`）
+- 測試調整（非為綠燈而改基準）：`tests/test_vector_generators.py::test_per_bit_conditions_indexed` → `test_condition_loop_uses_head_for_all_bits`（逐 bit 斷言改為迴圈斷言）；`tests/test_param_generators.py` 的 `vout[3]` 斷言改為 `i < 6` 迴圈上界。兩者皆因舊的逐 bit 展開已取消。
+- 守門翻轉：`test_internal_type.py::test_c_generator_emits_internal`、`test_no_cell_output.py::test_c_generator_emits_no_cell_output`。新增 `tests/test_c_generator_signals.py`（internal、no-cell、向量迴圈、一致性）。
+- 待確認：no-cell 純量 DO 的 `oemgpio_DO_High(MACRO)` 單一 macro 形式與 Q4 一致，但 repo 內沒有韌體的 `_user.h`，無法對照；firmware 參考檔 `src/reference/pwrcell.c` 的 `oemgpio_DO_High(port, pin)` 是兩參數形式。若韌體實際不同，需改寫這一行。
+
+- `_CCond.level`：引用 internal 時讀 `var.<name>`（vector：`var.<base>[i]`），不讀 GPIO。
+- internal：struct 成員 + 條件賦值，依 rails 順序。
+- no-cell output：驅動語句（見上表），不進 struct、不進 pwrcell 初始化與 handle；vector 的 GPIO 表需涵蓋 no-cell output 群組。
+- 維度向量（含 `demo_vector`）：條件改為 `for (UINT8 i = 0; i < N; i++)`，以 head 條件為準；2D 以 `row = i / M`、`col = i % M` 還原 gv（row-major）（Step 4 起 2D 改為巢狀 `r`／`c` 迴圈；Step 6 起 1D 也用 `r`）。
+- 黃金檔：`demo.c` 必須 byte-identical。`demo_vector.c` 重生，並逐行說明：(a) 宣告與 static initializer 不變；(b) 條件賦值改為迴圈；(c) bit1 的 force 條件消失（head 為準）。
+- 守門：移除 `assert_backend_no_internal` 對 C 的呼叫。`assert_backend_no_slices` 與 take 守門在 Step 2、3 才移除。
+- 測試：`tests/test_internal_type.py`、`tests/test_no_cell_output.py` 內 C 守門測試改為正向；新增 internal／no-cell 的 C golden fixture；新增「依 rails 順序、不排序」的 reversed-order 測試；新增一致性測試。
+
+**Step 2：take（維度 take、純量 ABS take）**
+
+已決定（grilling）：
+- ALL 歸約（全 row AND/OR、全 col AND/OR）在 C 以 **static 輔助函式**實作（例如 `pwrseq_reduce_and(base, n)`），條件賦值只呼叫它，不在賦值處展開內層迴圈。
+- `tests/test_take_ir.py::_cfg_1d_ref1d_ripple` 改為斷言「被 validator 擋下」，並另加一個有 slice 覆蓋 row 0 的合法版本，保留 Verilog 斷言。
+
+落地結果：
+- `_CCond.take_ref`：單一元素（Same／Specific）→ internal 讀 `var.base[idx]`；output／input 準位讀 GPIO 參考表 `base_gpio[idx]`（`oemgpio_DI_Get(port, pin)`）；hi／lo／force 讀 `var.base[idx].<use>.condition`。2 維索引為 row-major `row*NC + col`，row／col 由迴圈的 `i` 推出（`(i / NC)`、`(i % NC)`）。（Step 4 起改為 `[row][col]` 下標，由迴圈的 `r`／`c` 直接帶入。）
+- All 歸約：`pwrseq_<op>_<base>_<use>(start, n)` static 輔助函式，只在用到時於 mainLoop 之前輸出，同名只輸出一次。2 維 row 單點 + col All 為同一列內的連續窗（`start = row*NC + lower`）。（Step 4 起 2 維改為矩形視窗 `(row_start, row_n, col_start, col_n)`；Step 6 起 1 維改為 `(row_start, row_n)`。）All row + 逐 col（跨步）仍不支援，報 ValueError。
+- 移除 `take_ref` 的 `NotImplementedError`；`generate_c` 不再因 take 守門（`assert_backend_no_slices` 保留到 Step 3）。
+- GPIO 參考表改為涵蓋 output 與 input 的 vector 群組（input 元素讀準位需要表）。既有 golden 皆無 input vector，零變動。
+- validator：新增 `check_take_element_bounds`，經 `validate()` 作為所有後端匯出的閘。逐元素依 slice 分支（命中則該分支，否則 else）檢查 Same／Specific 的 gv 相對式索引；出界時報錯並指出元素、條件、被引用 base 與索引。同一越界索引只報第一個元素，避免刷屏。固定索引（純數字）仍由 `check_take_bounds` 負責；純量 owner 沒有 genvar，不在此檢查。
+- 跨後端行為變動（逐處說明）：Verilog／Sim／Draw.io 對「未被 slice 覆蓋的越界 gv 相對式」原本輸出 `x`／0，現改為 validator 擋下匯出。受影響的既有測試：`tests/test_take_ir.py` 的 ripple（改為 `row0_covered` 參數：未覆蓋版斷言被擋下，覆蓋版保留 Verilog 斷言）；`tests/test_vector_base_dep.py` 兩處（ripple 的 `-1` 改為合法的同索引 take；自環 ripple 改為精確斷言「不算循環、唯一錯誤為 row 0 越界」）。
+- 守門翻轉：`tests/test_take_ir.py::TestPlaceholderBackendsRaise` 的 C 佔位測試移除，改由 `tests/test_c_generator_take.py` 正向覆蓋。
+- 測試：新增 `tests/test_c_generator_take.py`（單一元素、ALL 輔助函式、2 維幾何、純量 gv 相對式拒絕，以及與 `materialize_take` 的一致性）與 `tests/test_take_element_bounds.py`（逐元素越界、slice 覆蓋、2 維 col 偏移、純量 owner 不受影響、validate 閘）。
+- 黃金檔：零變動（`demo.c`、`demo_vector.c` 與其他 golden 皆 byte 相同）。
+- 已知限制：gv 相對式（`gv_row-1`）在無 slice 覆蓋邊界時必定被擋下，因此 C 的相對式在 Step 3 有 slice 後才有合法案例可驗證。Step 2 的 C 測試以 ABS、ALL 與 2 維偏移為主。Input timing take 的越界維持既有「LOW」語意，不在 validator 範圍。
+- 待確認（同 Step 1）：`oemgpio_DI_Get(port, pin)` 與 `oemgpio_DO_High(port, pin)` 的兩參數形式，需與韌體的 `_user.h` 對照（repo 內沒有該檔）。
+
+**Step 3：output 條件 slice（row／col）**
+
+- C：slice 群組以 `if / else if / else` 鏈包住條件賦值（依 row 或 col 判斷），else 為扁平條件。
+- 不可達 slice 不輸出（Q16 a）。
+- 移除 `assert_backend_no_slices` 對 C 的呼叫。
+- 測試：`tests/test_slice.py`、`tests/test_slice_col.py` 內的 C 守門測試改為正向；新增 C slice golden 與一致性測試。
+
+落地結果（Step 3 已完成）：
+- `_slice_branches`：每個 slice 群組的 C 述詞（row 用 `row_c`、col 用 `col_c`，如 `i == 0 || i == 2`、`(i % 4) == 0`；Step 4 起 2 維為 `r == k`／`c == k`；Step 6 起 1 維為 `r == k`），三個 kind 共用同一組述詞；else 扁平條件恆在最後。
+- `_emit_branches`：只剩 else（無可達 slice）→ 與不切片相同的扁平輸出；否則 `if / else if / else` 鏈，每個分支內含該 kind 的全部賦值。適用於 output cell（scalar／vector）、internal（scalar／vector）與 no-cell output（scalar／vector）。
+- 不可達：代表 N 下 `k >= 維度大小` 的索引從述詞去掉，全部不可達的群組整段不輸出（測試以「與不切片的輸出位元組相同」鎖定）。
+- 守門移除：`generate_c` 不再呼叫 `assert_backend_no_slices`；`cond_ir.py` 內已無呼叫者的 `assert_backend_no_slices` 與 Step 1 遺留的 `assert_backend_no_internal` 一併刪除。
+- 測試：`tests/test_slice.py`、`tests/test_slice_col.py` 的 C 守門測試改為正向（row 鏈、col 鏈）；新增 `tests/test_c_generator_slice.py`（鏈結構、三行賦值、多列 OR、不可達與部分可達、internal／no-cell 向量、2 維 row／col 軸、以及與 `branch_source` 的逐元素一致性）。
+- golden：新增 `tests/golden/demo_vector_dim.c`（2×2 向量 + row0 slice + 2D All-col OR take），逐行審查：BUS 的 slice 鏈 `if ((i / 2) == 0)` 與 else 扁平條件；OUT 的 else 引用 `pwrseq_or_bus_level(0*2, 2)`，與 Step 2 的 take 語意一致。既有 `demo.c`、`demo_vector.c` 等 golden 零變動。（Step 4 已重新產生，見下。）
+- 已知：`0*2` 為未折疊的常數索引算式，語意正確，僅為可讀性；未改（Step 4 的矩形視窗改為 `(0, 1, 0, NC)`，此寫法已消失）。
+- 待確認（同 Step 1、2）：韌體 `oemgpio_DI_Get(port, pin)`／`oemgpio_DO_High(port, pin)` 兩參數形式需與 `_user.h` 對照。
+
+**Step 4：2D 向量改為 `[row][col]`（已完成）**
+
+動機：C 端原把 2D 向量攤平成 1 維陣列（`base[NR*NC]`、索引 `row*NC+col`、迴圈用 `i`）。改為與模型一致的 `[row][col]` 二維陣列。**這推翻了上方「已知差異」中曾刻意保留的「2D 維持攤平 1 維陣列」決策。**
+
+已決定（grilling）：
+- 只改維度為 2 的向量；1D 與純量維持現狀。2D 的結構成員、static 初始化、`pwrcell_Init`、`pwrcell_handle`、GPIO 表、條件迴圈、no-cell 驅動、take 讀取、slice 述詞全部改成 `[row][col]`。
+- 陣列大小與迴圈上限取 `dim_params` 的參數名：2D `pwrcell_t base[NR][NC]`、`r < NR`、`c < NC`；1D 一併改成 `base[N]`、`i < N`（不再展開成數字）。
+- GPIO 巨集名維持流水號（`BUS_0_PORT…`，定義在韌體 `_user.h`），只把表排成 row-major 二維，一個 row 一行。
+- 2D 用巢狀 `for (UINT8 r…) for (UINT8 c…)`；slice 與 take 直接用 `r`、`c`（`if (r == 0)`、`[r-1][c]`）。1D 迴圈變數維持 `i`（Step 6 改為 `r`）。
+- All 歸約輔助函式：1D 維持 `(start, n)`（Step 6 改為 `(row_start, row_n)`）；2D 改為矩形視窗 `(row_start, row_n, col_start, col_n)`，內部 `[r][c]` 巢狀迴圈。視窗的起點與個數維持數字，只有「整條軸」的個數用參數名（例：`pwrseq_or_bus_level(r, 1, 0, NC)`）。
+- 「All row 搭配單一 col」（跨步歸約）維持 C 報錯：這個限制是跨後端的（`take_expr`、validator、`take_rules`、Verilog 都拒絕），只放寬 C 會造成後端分歧，不在本步範圍。
+- 不考慮相容性：直接取代舊的攤平輸出。
+
+落地結果：
+- `c_generator.py`：新增 `_dims`、`_subscript`、`_loop_axes`、`_emit_loop`；`_c_member(rail, params)` 以 `unflatten` 取得 `[row][col]` 下標；`_decl_name` 取 `dim_params`；`_elem_read` 改吃下標串；`_reduce_helper_lines` 依維度輸出 1D／2D 版本；`_CCond.take_ref` 單一元素直接 `[row][col]`、All 歸約走矩形視窗；`_loop_renderer` 2D 以 `r`／`c` 代入 gv。移除不再使用的 `_wrap`、`_enclosed`（原供 `row*M + col` 扁平索引算式使用）。
+- 測試：新增 `tests/test_c_generator_2d.py`（宣告、static 初始化、Init、GPIO 二維表、巢狀迴圈、internal／no-cell、直接引用、take 與 1D／2D 混用）；`test_c_generator_take.py`（矩形視窗簽名與內部下標、一致性測試改解析多個下標與四個視窗參數）、`test_c_generator_slice.py`／`test_slice_col.py`（`r == k`／`c == k`）、`test_c_generator_signals.py`／`test_vector_generators.py`（`[N]`、`i < N`）、`test_param_generators.py`（`vout[NUM_CPU][NUM_CPU_MEM]`；原斷言「不引用 `#define` 符號」是甲案時的決定，此步刻意改為使用參數名）。
+- golden：只重新產生 `demo_vector.c`（`[2]` → `[N]`、迴圈上限 `2` → `N`，其餘不變）與 `demo_vector_dim.c`（`[NR][NC]`、`.bus[r][c]`、巢狀迴圈、二維 GPIO 表、`if (r == 0)`、`pwrseq_or_bus_level(0, 1, 0, NC)`、矩形視窗輔助函式）；逐行審查 diff，皆為上述預期變動。`demo.c` 與其他 golden 零變動。
+- 待確認（同 Step 1～3）：韌體 `oemgpio_DI_Get(port, pin)`／`oemgpio_DO_High(port, pin)` 兩參數形式，以及 `static const pwrseq_gpio_ref_t base_gpio[NR][NC]` 這類寫法，皆無法在 repo 內對照韌體與編譯器驗證（沒有 `_user.h`、本機沒有 C 編譯器）。
+
+**Step 5：`xxx_Init()` 的向量改用 `for`（已完成）**
+
+已決定（grilling）：
+- 只把向量群組的 `pwrcell_Init` 收成迴圈，純量維持逐行。1D `for (UINT8 i = 0; i < N; i++)`（Step 6 改為 `r`），2D 巢狀 `for (r < NR) for (c < NC)`（大小用參數名），單一陳述式不加大括號，與 `pwrcell_handle` 的迴圈一致。
+- 迴圈放在該群組第一個元素原本出現的位置（依 rails 順序）；`pwrcell_Init` 只把 `hi/lo/force` 的 `condition`、`permit`、`cnt` 歸零，各元素彼此獨立，順序不影響結果。
+- 純量行的對齊只依純量成員名長度，不再被 `bus[0][1]` 這類向量元素名撐寬。
+- static 初始化區塊維持逐元素列出：designated initializer 無法用迴圈表達，也不引入 GNU 的 `[0 ... N-1]` 範圍擴充（非標準 C）；`cycle`／`polar` 也不搬進 `Init`。
+- internal 與 no-cell output 本來就不進 `Init`，不受影響。
+
+落地結果：
+- `generate_c` 的 Init 區塊：純量逐行，向量群組以 `_loop_axes`／`_emit_loop(braces=False)` 輸出（沿用 Step 4 的迴圈工具）。
+- 測試：`tests/test_vector_generators.py::test_indexed_init_calls` → `test_init_uses_for_loop_for_vector`；`tests/test_c_generator_2d.py` 的 Init 測試改為巢狀迴圈，並新增「純量／向量混用時迴圈位置與純量對齊」測試。
+- golden：只重新產生 `demo_vector.c`（2 行 → 迴圈）與 `demo_vector_dim.c`（8 行 → 2 個巢狀迴圈），diff 逐行審查，僅 `Init` 區塊變動；`demo.c` 與其他 golden 零變動。
+
+**Step 6：1D 迴圈變數改 `r`；純量引用向量支援 All（已完成）**
+
+已決定（grilling）：
+- 所有 1D 的 C 迴圈一律 `for (UINT8 r = 0; r < <維度參數名>; r++)`：條件、`pwrcell_handle`、`xxx_Init()`、no-cell 驅動。下標 `[r]`、相對索引 `[r-1]`、slice 述詞 `r == k`。2D 維持 `r`／`c`。
+- 1D All 歸約輔助函式簽名統一為 `(UINT8 row_start, UINT8 row_n)`，迴圈變數 `r`、下標 `[row_start + r]`（不再有 `start`／`n`／`k`）。
+- 純量 owner（output 與 input 的 Signal cond. 共用同一個取法編輯器）引用 1D 向量：下拉為 Absolute／All AND／All OR（沿用 Lower 欄位與 Upper 滑桿）；引用 2D 向量：Absolute row+col／Abs row + all col OR／Abs row + all col AND（欄位 Row index、Col lower、Col upper）。**不做**整個陣列的 All AND／OR；相對偏移形狀因純量沒有 gv 繼續隱藏。
+- 新增 `take_rules.ABS_ALLCOL_OR`／`ABS_ALLCOL_AND`，存檔格式沿用現有 take 字典，不改 schema；只給純量 owner，有維度的 owner 清單不變。`take_to_form` 對「固定 row + All col」回傳新形狀（原本會被誤判成 `ROWOFF_ALLCOL_*` 且 row 偏移被讀成 0）。
+
+事實查證：後端（validator、Verilog、C、Draw.io、Schemdraw 文件、output／input 時序模擬）本來就支援純量 owner 搭配 All，缺口只在 `take_forms`／GUI 下拉；All 的上下界與固定 row 越界檢查原本就由 `check_take_bounds` 涵蓋。
+
+落地結果：
+- `c_generator.py`：`_loop_axes` 1D 改 `r`、`_loop_renderer` 1D `row_c="r"`、1D 歸約 helper 改 `(row_start, row_n)`。
+- `take_rules.py`：新增兩個形狀（欄位、上界、`form_to_take`／`take_to_form`）；純量 owner 的 `take_forms` 擴充。`condition_editor.py`：`_TAKE_LAYOUT`、`_FORM_HELP`、`_COL_ALL_FORMS` 補新形狀。
+- 測試：`test_take_rules.py`（純量清單、欄位標籤、往返、上界）、`test_qt_shell.py`（純量 owner 1D／2D 下拉與寫回）、`test_c_generator_take.py`（純量 + 固定 row + All col 的視窗呼叫與欄界）；C 相關測試改斷言 `r`。
+- golden：只重新產生 `demo_vector.c`（`i` → `r`，逐行審查僅此變動）；`demo_vector_dim.c`、`demo.c` 與其他 golden 零變動。
+
+**C generator 補齊（Step 1–6）全部完成。**
+
+**每步驗證**
+
+先紅測試 → 最小實作 → `ci.bat` 全綠 → golden 差異逐處說明（Step 1 只允許 `demo_vector.c` 變動；`demo.c` 與其他 golden 零變動；Step 2 的跨後端越界行為變動逐處說明）→ README／ROADMAP 同步 → 本地 commit（分支 `feat/node-editor-title`；不 push、不開 PR）。

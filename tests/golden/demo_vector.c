@@ -25,7 +25,7 @@
 //********************************************************//
 typedef struct
 {
-    pwrcell_t vout[2];
+    pwrcell_t vout[N];
     struct
     {
         UINT8 t_1us:1;
@@ -52,8 +52,8 @@ _pwrseq_vec_var pwrseq_vec_var = {
 //********************************************************//
 void pwrseq_vec_Init(void)
 {
-    pwrcell_Init(&pwrseq_vec_var.vout[0]);
-    pwrcell_Init(&pwrseq_vec_var.vout[1]);
+    for (UINT8 r = 0; r < N; r++)
+        pwrcell_Init(&pwrseq_vec_var.vout[r]);
 
     pwrseq_vec_var.time_isr.t_1us = 0;
     pwrseq_vec_var.time.t_1us     = 0;
@@ -68,7 +68,7 @@ void pwrseq_vec_timer_1us_ISR(void)
 // GPIO Reference Table                                   //
 //********************************************************//
 typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;
-static const pwrseq_gpio_ref_t vout_gpio[2] = { { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };
+static const pwrseq_gpio_ref_t vout_gpio[N] = { { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };
 
 void pwrseq_vec_mainLoop(void)
 {
@@ -83,16 +83,15 @@ UINT32 IRQ = m_oemsys_getIrq();
     }
 
     // Power cell handlers begin ////////////////////////////////////////////////////
-    pwrseq_vec_var.vout[0].hi.condition    = (oemgpio_DI_Get(EN));
-    pwrseq_vec_var.vout[0].lo.condition    = 0;
-    pwrseq_vec_var.vout[0].force.condition = 0;
+    for (UINT8 r = 0; r < N; r++)
+    {
+        pwrseq_vec_var.vout[r].hi.condition    = (oemgpio_DI_Get(EN));
+        pwrseq_vec_var.vout[r].lo.condition    = 0;
+        pwrseq_vec_var.vout[r].force.condition = 0;
+    }
 
-    pwrseq_vec_var.vout[1].hi.condition    = (oemgpio_DI_Get(EN));
-    pwrseq_vec_var.vout[1].lo.condition    = 0;
-    pwrseq_vec_var.vout[1].force.condition = (oemgpio_DI_Get(EN));
-
-    for (UINT8 i = 0; i < 2; i++)
-        pwrcell_handle(&pwrseq_vec_var.vout[i], pwrseq_vec_var.time.t_1us, pwrseq_vec_var.time.t_1us, vout_gpio[i].port, vout_gpio[i].pin);
+    for (UINT8 r = 0; r < N; r++)
+        pwrcell_handle(&pwrseq_vec_var.vout[r], pwrseq_vec_var.time.t_1us, pwrseq_vec_var.time.t_1us, vout_gpio[r].port, vout_gpio[r].pin);
     // Power cell handlers end //////////////////////////////////////////////////////
 
     pwrseq_vec_var.time.t_1us = 0;

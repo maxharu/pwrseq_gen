@@ -74,7 +74,7 @@ class TestCVectorArray:
 
     def test_array_declaration_replaces_per_bit_members(self):
         out = generate_c(_vector_config())
-        assert "pwrcell_t vout[2];" in out
+        assert "pwrcell_t vout[N];" in out
         # 不再有逐 bit 的成員名
         assert "pwrcell_t vout_0" not in out
         assert "pwrcell_t vout_1" not in out
@@ -87,27 +87,32 @@ class TestCVectorArray:
         assert "typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;" in out
         # 每個 vector base 一張 GPIO 表，用 header 既有的 _PORT / _BIT 符號
         assert (
-            "static const pwrseq_gpio_ref_t vout_gpio[2] = "
+            "static const pwrseq_gpio_ref_t vout_gpio[N] = "
             "{ { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };"
         ) in out
         # for 迴圈取代 N 行離散 handle；GPIO 由表索引取代單一 macro
-        assert "for (UINT8 i = 0; i < 2; i++)" in out
-        assert "pwrcell_handle(&power_var.vout[i]," in out
-        assert "vout_gpio[i].port, vout_gpio[i].pin" in out
+        assert "for (UINT8 r = 0; r < N; r++)" in out
+        assert "pwrcell_handle(&power_var.vout[r]," in out
+        assert "vout_gpio[r].port, vout_gpio[r].pin" in out
         # 舊的逐行離散 handle 消失
         assert "pwrcell_handle(&power_var.vout[0]" not in out
         assert "pwrcell_handle(&power_var.vout[1]" not in out
 
-    def test_per_bit_conditions_indexed(self):
+    def test_condition_loop_uses_head_for_all_bits(self):
+        # 維度向量條件以 head（bit0）為準、整組一個 for 迴圈（ROADMAP「C generator 補齊」Step 1）；
+        # 舊的逐 bit 各自條件已取消，bit1 的 force 不再輸出。
         out = generate_c(_vector_config())
-        # 逐 bit 各自一行條件賦值，用索引
-        assert "power_var.vout[0].hi.condition" in out
-        assert "power_var.vout[1].hi.condition" in out
+        assert "for (UINT8 r = 0; r < N; r++)" in out
+        assert "power_var.vout[r].hi.condition" in out
+        assert "power_var.vout[1].force" not in out
 
-    def test_indexed_init_calls(self):
+    def test_init_uses_for_loop_for_vector(self):
         out = generate_c(_vector_config())
-        assert "pwrcell_Init(&power_var.vout[0]" in out
-        assert "pwrcell_Init(&power_var.vout[1]" in out
+        init = out.split("void power_Init(void)")[1].split("\n}\n")[0]
+        assert "    for (UINT8 r = 0; r < N; r++)\n        pwrcell_Init(&power_var.vout[r]);" in init
+        # 逐元素的 Init 呼叫消失（static 初始化區塊仍逐元素列出，不在 Init 內）
+        assert "pwrcell_Init(&power_var.vout[0]" not in out
+        assert "pwrcell_Init(&power_var.vout[1]" not in out
 
 
 def _vector_and_scalar_cond_config() -> PowerSeqConfig:

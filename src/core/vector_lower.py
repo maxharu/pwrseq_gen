@@ -157,13 +157,40 @@ def materialize_tree(tree, params, gv_row: int | None, gv_col: int | None, take_
     return tree
 
 
-def _branch_source(head, gv_row: int, gv_col: int | None):
+def branch_source(head, gv_row: int, gv_col: int | None):
     """依具體索引命中 slice 分支的條件來源（ConditionConfig），否則回 head 自己（else 扁平）。"""
     for sg in getattr(head, "slices", None) or []:
         idx = gv_row if getattr(sg, "axis", "row") == "row" else gv_col
         if idx in sg.rows:
             return sg.cond
     return head
+
+
+def take_out_of_range(ref: TakeRef, params, gv_row: int | None, gv_col: int | None) -> list[str]:
+    """單一元素取法（Same／Specific）在具體 genvar 下的越界描述；界內（或 All 範圍）回 []。
+
+    與 materialize_take 同一套索引幾何，但回傳越界原因而非攤成 Const(0)，供 validator 報錯。
+    """
+    out: list[str] = []
+    if ref.ref_ndim == 1:
+        if ref.row.kind != ALL:
+            n = _size(ref.row_size, params)
+            idx = gv_row if ref.row.kind == SAME else _eval_index(ref.row.index, gv_row, gv_col)
+            if not 0 <= idx < n:
+                out.append(f"row index {idx} out of range 0..{n - 1}")
+        return out
+    if ref.ref_ndim == 2:
+        if ref.row.kind != ALL:
+            r_size = _size(ref.row_size, params)
+            r_idx = gv_row if ref.row.kind == SAME else _eval_index(ref.row.index, gv_row, gv_col)
+            if not 0 <= r_idx < r_size:
+                out.append(f"row index {r_idx} out of range 0..{r_size - 1}")
+        if ref.col.kind != ALL:
+            c_size = _size(ref.col_size, params)
+            c_idx = gv_col if ref.col.kind == SAME else _eval_index(ref.col.index, gv_row, gv_col)
+            if not 0 <= c_idx < c_size:
+                out.append(f"col index {c_idx} out of range 0..{c_size - 1}")
+    return out
 
 
 def resolve_elem_condition(head, kind: str, name_to_rail: dict, params,
@@ -173,7 +200,7 @@ def resolve_elem_condition(head, kind: str, name_to_rail: dict, params,
     先依 slice 命中分支（否則 else），走 resolve_condition（語意單一來源），
     再把結果樹內的 TakeRef 以此元素的 genvar 材質化（take_handler 可改寫降階方式）。
     """
-    src = _branch_source(head, gv_row, gv_col)
+    src = branch_source(head, gv_row, gv_col)
     tree = resolve_condition(src, kind, name_to_rail)
     return materialize_tree(tree, params, gv_row, gv_col, take_handler)
 

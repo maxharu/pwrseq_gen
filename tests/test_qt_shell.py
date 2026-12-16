@@ -41,10 +41,14 @@ from core.config_models import (
     Parameter,
     PowerRail,
     PowerSeqConfig,
+    SliceGroup,
     build_timing_scenario,
 )
 from core.constants import DEP_HIGH
 from core.take_rules import (
+    ABS_2D,
+    ABS_ALLCOL_AND,
+    ABS_ALLCOL_OR,
     ABS_ROW,
     ALL_ROW_AND,
     ALL_ROW_OR,
@@ -118,7 +122,7 @@ def test_semantic_colors_follow_node_type_and_theme(window):
     assert window.node_list.item(0).foreground().color().name() == "#1e3a8a"
     assert window.node_list.item(1).foreground().color().name() == "#581c87"
     assert window.node_list.item(2).foreground().color().name() == "#7c2d12"
-    tabs = window.condition_editor.findChild(QTabWidget, "conditionSegments")
+    tabs = window.node_tabs.findChild(QTabWidget, "conditionSegments")
     assert tabs is not None
     assert tabs.tabBar().tabTextColor(0).name() == "#1a7f37"
     assert tabs.tabBar().tabTextColor(1).name() == "#cf222e"
@@ -127,6 +131,103 @@ def test_semantic_colors_follow_node_type_and_theme(window):
     window.theme_selector.setCurrentText("Dark")
     assert window.node_list.item(0).foreground().color().name() == "#dbeafe"
     assert tabs.tabBar().tabTextColor(0).name() == "#3fb950"
+
+
+_CONDITION_TAB_COLORS = {
+    "Light": {"Hi": "#1a7f37", "Lo": "#cf222e", "Force": "#9a6700"},
+    "Dark": {"Hi": "#3fb950", "Lo": "#ff7b72", "Force": "#e3b341"},
+}
+
+
+def _assert_condition_tab_colors(tabs, theme):
+    assert tabs is not None
+    assert tabs.count() > 0
+    for index in range(tabs.count()):
+        label = tabs.tabText(index)
+        assert tabs.tabBar().tabTextColor(index).name() == _CONDITION_TAB_COLORS[theme][label], (theme, label)
+
+
+def _conditions_pages(window):
+    """最上層 Conditions 分頁（Properties 之後的所有分頁）的頁面。"""
+    tabs = window.node_tabs
+    return [tabs.widget(i) for i in range(1, tabs.count())]
+
+
+def _assert_all_condition_tab_colors(window, name, theme):
+    pages = _conditions_pages(window)
+    assert len(pages) >= 2  # 每個群組各一個 Conditions 分頁
+    for page in pages:
+        assert page.objectName() == name
+        _assert_condition_tab_colors(page, theme)
+
+
+def _select_group_tab(window, label):
+    """切到該群組的 Conditions 分頁（標題如 "Conditions A (row 0)"、"Conditions else (row 1-2)"）。"""
+    tabs = window.node_tabs
+    index = next(i for i in range(1, tabs.count()) if tabs.tabText(i).split(" ")[1] == label)
+    tabs.setCurrentIndex(index)
+    _settle_layout()
+
+
+@pytest.mark.parametrize("theme", ["Light", "Dark"])
+def test_output_condition_tabs_keep_colors_on_group_switch(window, tmp_path, theme):
+    rails = dim_group("OUT", "output", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), f"tab-color-out-{theme}.json")
+    window.theme_selector.setCurrentText(theme)
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    try:
+        _pick(window.slice_editor, "sliceAssignment-1", -1)  # 新增群組 A
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", theme)
+        _select_group_tab(window, "A")  # 切換群組分頁
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", theme)
+        _pick(window.slice_editor, "sliceAssignment-2", 1)  # 重新指派 row
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", theme)
+    finally:
+        window.theme_selector.setCurrentText("System")
+
+
+@pytest.mark.parametrize("theme", ["Light", "Dark"])
+def test_input_condition_tabs_colored_and_keep_colors_on_group_switch(window, tmp_path, theme):
+    rails = dim_group("VIN", "input", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), f"tab-color-in-{theme}.json")
+    window.theme_selector.setCurrentText(theme)
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    wave = window.input_wave_editor
+    try:
+        _assert_condition_tab_colors(wave.wave_tabs, theme)
+        _pick(window.slice_editor, "sliceAssignment-1", -1)  # 新增群組 A
+        _assert_condition_tab_colors(wave.wave_tabs, theme)
+        _select_group_tab(window, "A")  # 切換群組分頁
+        _assert_condition_tab_colors(wave.wave_tabs, theme)
+    finally:
+        window.theme_selector.setCurrentText("System")
+
+
+def test_condition_tab_colors_follow_theme_switch_for_output_and_input(window, tmp_path):
+    rails = [*dim_group("OUT", "output", ["R"], _SLICE_SIZES), *dim_group("VIN", "input", ["R"], _SLICE_SIZES)]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-color-switch.json")
+    window.theme_selector.setCurrentText("Light")
+    window.node_tabs.setCurrentIndex(1)
+    try:
+        window.node_list.setCurrentRow(0)  # output：新增群組後切換主題
+        _settle_layout()
+        _pick(window.slice_editor, "sliceAssignment-1", -1)
+        window.theme_selector.setCurrentText("Dark")
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", "Dark")
+
+        window.node_list.setCurrentRow(1)  # input：新增群組後切換主題
+        _settle_layout()
+        _pick(window.slice_editor, "sliceAssignment-1", -1)
+        window.theme_selector.setCurrentText("Light")
+        _assert_condition_tab_colors(window.input_wave_editor.wave_tabs, "Light")
+        window.theme_selector.setCurrentText("Dark")
+        _assert_condition_tab_colors(window.input_wave_editor.wave_tabs, "Dark")
+    finally:
+        window.theme_selector.setCurrentText("System")
 
 
 def test_preview_generates_code_and_persists_timing_globals(window, tmp_path):
@@ -182,10 +283,10 @@ def test_preview_renders_schemdraw_and_shows_timing_controls(window, tmp_path):
     assert window.preview._source_image.isNull() is False
 
 
-def _send_wheel(widget, modifiers, dy):
+def _send_wheel(widget, modifiers, dy, pos=QPoint(10, 10)):
     event = QWheelEvent(
-        QPointF(10, 10),
-        widget.mapToGlobal(QPoint(10, 10)),
+        QPointF(pos),
+        widget.mapToGlobal(pos),
         QPoint(0, 0),
         QPoint(0, dy),
         Qt.MouseButton.NoButton,
@@ -229,6 +330,103 @@ def test_schemdraw_ctrl_wheel_zooms_and_plain_wheel_only_scrolls(window, tmp_pat
     assert window.preview._zoom == pytest.approx(1.0)
 
 
+def _shrink_window_for_vertical_scroll(window):
+    # Schemdraw 圖片較寬較矮，預設視窗高度下垂直方向不會出現捲軸；視窗最小高度為 560（可視區約 403），
+    # 圖高需超過可視區，因此測試改在 3.6 倍以上驗證垂直錨點。
+    window.resize(1100, 560)
+    QApplication.processEvents()
+
+
+def _set_zoom(preview, zoom):
+    preview._zoom = zoom
+    preview._refresh_image()
+    QApplication.processEvents()
+
+
+def _assert_both_axes_scrollable(preview):
+    hbar = preview.image_scroll.horizontalScrollBar()
+    vbar = preview.image_scroll.verticalScrollBar()
+    assert hbar.maximum() > 0 and vbar.maximum() > 0, "水平與垂直都需可捲動才能驗證錨點"
+
+
+def _image_offset(preview, pos):
+    """viewport 座標 pos 對應的圖片座標（以目前縮放比例換算）。"""
+    origin = preview.image_label.mapTo(preview.image_scroll.viewport(), QPoint(0, 0))
+    zoom = preview._effective_zoom()
+    return ((pos.x() - origin.x()) / zoom, (pos.y() - origin.y()) / zoom)
+
+
+def _assert_anchored(preview, pos, image_xy, tol=2.0):
+    """同一個圖片座標在縮放後仍落在 viewport 的 pos（容許 tol 像素誤差）。"""
+    origin = preview.image_label.mapTo(preview.image_scroll.viewport(), QPoint(0, 0))
+    zoom = preview._effective_zoom()
+    x = origin.x() + image_xy[0] * zoom
+    y = origin.y() + image_xy[1] * zoom
+    assert abs(x - pos.x()) <= tol and abs(y - pos.y()) <= tol, (x, y, pos)
+
+
+def test_ctrl_wheel_keeps_image_point_under_cursor(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-wheel.json")
+    _shrink_window_for_vertical_scroll(window)
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 3.6)
+    _assert_both_axes_scrollable(preview)
+
+    pos = QPoint(150, 120)
+    before = _image_offset(preview, pos)
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, 120, pos)
+    assert preview._zoom == pytest.approx(4.32)
+    _assert_anchored(preview, pos, before)
+
+    pos = QPoint(120, 100)  # 離左上邊界夠遠，縮小時錨點不會被捲動範圍夾住
+    before = _image_offset(preview, pos)
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, -120, pos)
+    assert preview._zoom == pytest.approx(3.6)
+    _assert_anchored(preview, pos, before)
+
+
+def test_ctrl_wheel_at_zoom_limit_stops_and_keeps_anchor(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-limit.json")
+    _shrink_window_for_vertical_scroll(window)
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 5.0)
+    _assert_both_axes_scrollable(preview)
+
+    pos = QPoint(300, 200)
+    before = _image_offset(preview, pos)
+    _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, 120, pos)
+    assert preview._zoom == pytest.approx(5.0)
+    _assert_anchored(preview, pos, before)
+
+
+def test_toolbar_zoom_keeps_viewport_center(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-toolbar.json")
+    _shrink_window_for_vertical_scroll(window)
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 3.6)
+    _assert_both_axes_scrollable(preview)
+
+    center = QPoint(viewport.width() // 2, viewport.height() // 2)
+    before = _image_offset(preview, center)
+    preview.findChild(QPushButton, "previewZoomIn").click()
+    assert preview._zoom == pytest.approx(4.32)
+    _assert_anchored(preview, center, before)
+
+
+def test_zoom_out_past_fit_size_stays_numeric_and_does_not_scroll(window, tmp_path):
+    preview = _open_schemdraw_preview(window, tmp_path, "anchor-out.json")
+    viewport = preview.image_scroll.viewport()
+    _set_zoom(preview, 1.0)
+
+    for _ in range(20):
+        _send_wheel(viewport, Qt.KeyboardModifier.ControlModifier, -120, QPoint(100, 100))
+    assert preview._zoom == pytest.approx(0.1)
+    assert preview.zoom_label.text() == "10%"
+    hbar = preview.image_scroll.horizontalScrollBar()
+    vbar = preview.image_scroll.verticalScrollBar()
+    assert hbar.maximum() == 0 and vbar.maximum() == 0
+
+
 def _send_mouse(widget, event_type, pos, button, buttons):
     event = QMouseEvent(
         event_type,
@@ -261,6 +459,7 @@ def _open_schemdraw_preview(window, tmp_path, name):
         timeout_ms=15000,
     )
     QApplication.processEvents()
+    return window.preview
 
 
 def test_schemdraw_left_drag_pans_when_zoomed_in(window, tmp_path):
@@ -672,7 +871,7 @@ def test_json_open_save_preserves_vector_config_and_sets_saved_point(window, tmp
     assert window.node_list.count() == 2
     window.node_list.setCurrentRow(1)
     assert window.editor_group.isEnabled()
-    assert window.condition_editor.findChild(QComboBox, "sliceAxisSelector") is not None
+    assert window.slice_editor.findChild(QComboBox, "sliceAxisSelector") is not None
 
     window.add_node()
     destination = tmp_path / "saved.json"
@@ -790,8 +989,7 @@ def test_condition_sections_follow_node_type(window):
     assert list(window.condition_editor.sections) == ["hi"]
     window.node_list.setCurrentRow(3)
     # input 的條件在 Conditions 分頁改由 InputWaveEditor（Signal Timing）呈現。
-    assert window.condition_editor.isHidden()
-    assert not window.input_wave_editor.isHidden()
+    assert window.node_tabs.widget(1) is window.input_wave_editor.pages[0][1]
     assert set(window.input_wave_editor.side_editors) == {"hi", "lo"}
 
 
@@ -885,12 +1083,10 @@ def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
     window.node_list.setCurrentRow(2)
     window.node_tabs.setCurrentIndex(1)
 
-    assignment = window.condition_editor.findChild(QComboBox, "sliceAssignment-0")
+    assignment = window.slice_editor.findChild(QComboBox, "sliceAssignment-0")
     assert assignment is not None
     assignment.setCurrentIndex(assignment.findData(-1))
-    group_selector = window.condition_editor.findChild(QComboBox, "sliceGroupSelector")
-    assert group_selector is not None
-    group_selector.setCurrentIndex(group_selector.findData(1))
+    _select_group_tab(window, "A")
 
     section = window.condition_editor.sections["hi"]
     picker = section.group_cards[0]["picker"]
@@ -940,34 +1136,24 @@ def test_two_dimensional_slice_axis_switch_resets_groups_and_undoes(window, tmp_
     window.open_project(str(source_path))
     window.node_tabs.setCurrentIndex(1)
 
-    axis_selector = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    axis_selector = window.slice_editor.findChild(QComboBox, "sliceAxisSelector")
     assert axis_selector is not None
     axis_selector.setCurrentIndex(axis_selector.findData("col"))
-    assert window.condition_editor.findChild(QComboBox, "sliceAssignment-2") is not None
+    assert window.slice_editor.findChild(QComboBox, "sliceAssignment-2") is not None
 
-    assignment = window.condition_editor.findChild(QComboBox, "sliceAssignment-2")
+    assignment = window.slice_editor.findChild(QComboBox, "sliceAssignment-2")
     assert assignment is not None
     assignment.setCurrentIndex(assignment.findData(-1))
     assert window.config.rails[0].cond.slices[0].axis == "col"
     assert window.config.rails[0].cond.slices[0].rows == [2]
 
-    axis_selector = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
+    axis_selector = window.slice_editor.findChild(QComboBox, "sliceAxisSelector")
     assert axis_selector is not None
     axis_selector.setCurrentIndex(axis_selector.findData("row"))
     assert window.config.rails[0].cond.slices == []
     window.undo()
     assert window.config.rails[0].cond.slices[0].axis == "col"
     assert window.config.rails[0].cond.slices[0].rows == [2]
-
-
-def _select_wave_slice_group(wave, label: str) -> None:
-    """在 InputWaveEditor 的 slice 群組選擇器中選 label（如 "A"/"else"）。"""
-    selector = wave._slice_group_selector
-    for index in range(selector.count()):
-        if selector.itemText(index) == label:
-            selector.setCurrentIndex(index)
-            return
-    raise AssertionError(f"slice group {label!r} not found")
 
 
 def test_two_dimensional_input_slice_col_group_and_lowering(window, tmp_path):
@@ -988,13 +1174,13 @@ def test_two_dimensional_input_slice_col_group_and_lowering(window, tmp_path):
 
     wave = window.input_wave_editor
     # 切到 col 軸，再把 col0 指派到新群組 A。
-    axis = wave._slice_axis_selector
+    axis = window.slice_editor.findChild(QComboBox, "sliceAxisSelector")
     axis.setCurrentIndex(axis.findData("col"))
-    assign0 = wave._slice_controls.findChild(QComboBox, "waveSliceAssignment-0")
+    assign0 = window.slice_editor.findChild(QComboBox, "sliceAssignment-0")
     assert assign0 is not None
     assign0.setCurrentIndex(assign0.findData(-1))  # Add...
     # 編輯群組 A 的 Hi（custom 波形）。
-    _select_wave_slice_group(wave, "A")
+    _select_group_tab(window, "A")
     hi = wave.side_editors["hi"]
     hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("custom"))
     hi.wave_edit.setText("111")
@@ -1709,15 +1895,11 @@ def test_one_dimensional_slice_axis_row_is_hidden_for_output_and_input(window, t
     path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
     window.open_project(str(path))
 
-    window.node_list.setCurrentRow(window.node_list.count() - 1)
-    window.node_tabs.setCurrentIndex(1)
-    axis = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
-    assert not axis.isVisibleTo(window.condition_editor)
-
-    window.node_list.setCurrentRow(0)
-    window.node_tabs.setCurrentIndex(1)
-    wave = window.input_wave_editor
-    assert not wave._slice_axis_selector.isVisibleTo(wave)
+    axis = window.slice_editor.findChild(QComboBox, "sliceAxisSelector")
+    for row in (window.node_list.count() - 1, 0):  # output、input 共用同一個 Slice 區塊
+        window.node_list.setCurrentRow(row)
+        assert window.slice_editor.isVisibleTo(window.node_tabs.widget(0))
+        assert not axis.isVisibleTo(window.slice_editor)
 
 
 def test_two_dimensional_slice_axis_row_stays_visible(window, tmp_path):
@@ -1731,9 +1913,8 @@ def test_two_dimensional_slice_axis_row_stays_visible(window, tmp_path):
     path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
     window.open_project(str(path))
     window.node_list.setCurrentRow(0)
-    window.node_tabs.setCurrentIndex(1)
-    axis = window.condition_editor.findChild(QComboBox, "sliceAxisSelector")
-    assert axis.isVisibleTo(window.condition_editor)
+    axis = window.slice_editor.findChild(QComboBox, "sliceAxisSelector")
+    assert axis.isVisibleTo(window.slice_editor)
 
 
 def test_input_condition_area_stretches_like_output(window, tmp_path):
@@ -1748,9 +1929,9 @@ def test_input_condition_area_stretches_like_output(window, tmp_path):
     window.node_tabs.setCurrentIndex(1)
 
     wave = window.input_wave_editor
-    layout = wave.content_layout
+    layout = wave.wave_tabs.parentWidget().layout()
     assert layout.itemAt(layout.count() - 1).spacerItem() is None
-    assert layout.stretch(layout.indexOf(wave._wave_group)) == 1
+    assert layout.stretch(layout.indexOf(wave.wave_tabs)) == 1
     hi_side = wave.side_editors["hi"]
     side_layout = hi_side.layout()
     assert side_layout.stretch(side_layout.indexOf(hi_side.condition_section)) == 1
@@ -1819,7 +2000,7 @@ def test_input_signal_timing_compacts_unless_signal_cond_per_tab(window, tmp_pat
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    box = wave._wave_group
+    box = wave.wave_tabs
     wave.wave_tabs.setCurrentIndex(0)
     QApplication.processEvents()
     hi_compact = box.height()
@@ -1841,7 +2022,7 @@ def test_input_signal_timing_follows_mode_change(window, tmp_path):
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    box = wave._wave_group
+    box = wave.wave_tabs
     hi = wave.side_editors["hi"]
     compact = box.height()
     hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("depends"))
@@ -1864,8 +2045,9 @@ def test_compact_scalar_signal_timing_sits_at_top(window, tmp_path):
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
-    assert top <= wave.content_layout.contentsMargins().top()
+    page = wave.wave_tabs.parentWidget()
+    top = wave.wave_tabs.mapTo(page, QPoint(0, 0)).y()
+    assert top <= page.layout().contentsMargins().top()
 
 
 def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
@@ -1879,8 +2061,9 @@ def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
-    assert top <= wave.content_layout.contentsMargins().top()
+    page = wave.wave_tabs.parentWidget()
+    top = wave.wave_tabs.mapTo(page, QPoint(0, 0)).y()
+    assert top <= page.layout().contentsMargins().top()
 
 
 def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp_path):
@@ -1894,7 +2077,7 @@ def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    box = wave._wave_group
+    box = wave.wave_tabs
     wave.wave_tabs.setCurrentIndex(0)
     QApplication.processEvents()
     hi_compact = box.height()
@@ -1905,7 +2088,7 @@ def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp
 
 @pytest.mark.parametrize("kind", ["scalar", "dimensioned"])
 def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, kind):
-    # input 的 Conditions 比照 output：無 Signal Timing 外框、無說明文字，Hi/Lo 分頁標籤為 Hi Cond／Lo Cond，
+    # input 的 Conditions 比照 output：無 Signal Timing 外框、無說明文字，Hi/Lo 分頁標籤為 Hi／Lo（與 output 一致），
     # 分頁內保留 Mode 列。兩條路徑（純量、dimensioned slice）一致。
     if kind == "scalar":
         config = PowerSeqConfig(rails=[PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input")])
@@ -1920,10 +2103,242 @@ def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, ki
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    assert not isinstance(wave._wave_group, QGroupBox)
-    assert not any("Timing simulation only" in label.text() for label in wave.content.findChildren(QLabel))
-    assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi Cond", "Lo Cond"]
+    page = wave.wave_tabs.parentWidget()
+    assert not isinstance(page, QGroupBox)
+    assert not any("Timing simulation only" in label.text() for label in page.findChildren(QLabel))
+    assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi", "Lo"]
     assert wave.wave_tabs.widget(0).mode_selector.objectName() == "inputHiMode"
+
+
+_SLICE_SIZES = {"R": 4, "C": 3}
+
+
+def _output_kind_tab(editor):
+    # 各分頁內容的上上層即 QTabWidget（section → QStackedWidget → QTabWidget）。
+    tabs = editor.sections["hi"].parentWidget().parentWidget()
+    assert isinstance(tabs, QTabWidget)
+    return tabs
+
+
+def _pick(root, name, data):
+    combo = root.findChild(QComboBox, name)
+    assert combo is not None, name
+    combo.setCurrentIndex(combo.findData(data))
+    _settle_layout()
+
+
+def test_output_slice_keeps_condition_tab_when_editing_group(window, tmp_path):
+    rails = dim_group("OUT", "output", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-out.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    editor = window.condition_editor
+    _pick(window.slice_editor, "sliceAssignment-1", -1)  # 新增群組 A（id 1）
+    tabs = _output_kind_tab(editor)
+    tabs.setCurrentIndex(tabs.indexOf(editor.sections["lo"]))
+
+    _select_group_tab(window, "A")  # 切換群組分頁
+    tabs = _output_kind_tab(editor)
+    assert tabs.tabText(tabs.currentIndex()) == "Lo"
+
+    _pick(window.slice_editor, "sliceAssignment-2", 1)  # 重新指派 row
+    tabs = _output_kind_tab(editor)
+    assert tabs.tabText(tabs.currentIndex()) == "Lo"
+
+    _pick(window.slice_editor, "sliceAxisSelector", "col")  # 變更 Slice 軸
+    tabs = _output_kind_tab(editor)
+    assert tabs.tabText(tabs.currentIndex()) == "Lo"
+
+
+def _conditions_tab_titles(window):
+    """Properties 之後所有 Conditions 分頁的標題。"""
+    tabs = window.node_tabs
+    return [tabs.tabText(i) for i in range(1, tabs.count())]
+
+
+def test_output_conditions_get_one_top_level_tab_per_group_else_last(window, tmp_path):
+    rails = dim_group("OUT", "output", ["R"], _SLICE_SIZES)  # R=4
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "group-tabs-out.json")
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    block = window.slice_editor
+
+    # 沒有群組：與純量節點相同，只有一個 Conditions 分頁（Hi/Lo/Force）。
+    assert [window.node_tabs.tabText(i) for i in range(window.node_tabs.count())] == ["Properties", "Conditions"]
+    assert window.node_tabs.widget(1).objectName() == "conditionSegments"
+
+    _pick(block, "sliceAssignment-0", -1)
+    for row in (1, 2):
+        _pick(block, f"sliceAssignment-{row}", 1)
+    assert _conditions_tab_titles(window) == ["Conditions A (row 0-2)", "Conditions else (row 3)"]
+
+    _pick(block, "sliceAssignment-1", 0)
+    assert _conditions_tab_titles(window) == ["Conditions A (row 0,2)", "Conditions else (row 1,3)"]
+
+    # 群組失去全部索引即消失（連同它的條件），回到單一 Conditions 分頁。
+    _pick(block, "sliceAssignment-0", 0)
+    _pick(block, "sliceAssignment-2", 0)
+    assert window.config.rails[0].cond.slices == []
+    assert _conditions_tab_titles(window) == ["Conditions"]
+    assert window.node_tabs.widget(1).objectName() == "conditionSegments"
+
+
+def test_input_conditions_group_tabs_use_col_axis_and_keep_active_group(window, tmp_path):
+    rails = dim_group("VIN", "input", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "group-tabs-in.json")
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    block = window.slice_editor
+    assert _conditions_tab_titles(window) == ["Conditions"]
+
+    _pick(block, "sliceAxisSelector", "col")
+    _pick(block, "sliceAssignment-0", -1)
+    assert _conditions_tab_titles(window) == ["Conditions A (col 0)", "Conditions else (col 1-2)"]
+
+    _select_group_tab(window, "A")
+    _pick(block, "sliceAssignment-1", 1)  # 重新指派後仍停在 A
+    assert window.node_tabs.tabText(window.node_tabs.currentIndex()) == "Conditions A (col 0-1)"
+
+
+def test_conditions_tab_selection_follows_slot_rules(window, tmp_path):
+    two_groups = dim_group("TWO", "output", ["R"], _SLICE_SIZES)
+    two_groups[0].cond.slices = [SliceGroup(rows=[0]), SliceGroup(rows=[1])]
+    plain = dim_group("PLAIN", "output", ["R"], _SLICE_SIZES)
+    one_group = dim_group("ONE", "output", ["R"], _SLICE_SIZES)
+    one_group[0].cond.slices = [SliceGroup(rows=[0])]
+    config = dim_config([*two_groups, *plain, *one_group], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, config, "slot-rules.json")
+    tabs = window.node_tabs
+
+    def current():
+        return tabs.tabText(tabs.currentIndex())
+
+    window.node_list.setCurrentRow(0)
+    assert _conditions_tab_titles(window) == [
+        "Conditions A (row 0)", "Conditions B (row 1)", "Conditions else (row 2-3)",
+    ]
+    assert current() == "Properties"  # 預設停在 Properties，換節點也不動
+    window.node_list.setCurrentRow(2)
+    assert current() == "Properties"
+
+    window.node_list.setCurrentRow(0)
+    tabs.setCurrentIndex(2)  # 第二個群組 B
+    window.node_list.setCurrentRow(1)  # 無群組：只有一個 Conditions
+    assert current() == "Conditions"
+    window.node_list.setCurrentRow(2)  # 只有 A + else：沒有序號 1 的群組 → 停 else
+    assert current() == "Conditions else (row 1-3)"
+    window.node_list.setCurrentRow(0)
+    assert current() == "Conditions else (row 2-3)"  # else 記為 else，不是序號
+
+    _select_group_tab(window, "A")
+    window.node_list.setCurrentRow(2)
+    assert current() == "Conditions A (row 0)"  # 同序號群組
+
+
+@pytest.mark.parametrize("seq_type", ["output", "internal", "input"])
+def test_properties_slice_block_only_for_dimensioned_nodes(window, tmp_path, seq_type):
+    scalar = PowerRail("S", seq_type=seq_type)
+    vector = dim_group("V", seq_type, ["R"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config([scalar, *vector], _SLICE_SIZES), f"slice-block-{seq_type}.json")
+    window.node_tabs.setCurrentIndex(0)
+    page = window.node_tabs.widget(0)
+
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    assert not window.slice_editor.isVisibleTo(page)
+    window.node_list.setCurrentRow(1)
+    _settle_layout()
+    assert window.slice_editor.isVisibleTo(page)
+
+
+def test_output_vector_nodes_share_remembered_condition_tab(window, tmp_path):
+    rails = [
+        *dim_group("OUTA", "output", ["R"], _SLICE_SIZES),
+        *dim_group("OUTB", "output", ["R"], _SLICE_SIZES),
+        *dim_group("INTV", "internal", ["R"], _SLICE_SIZES),
+    ]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-nodes.json")
+    window.node_tabs.setCurrentIndex(1)
+    editor = window.condition_editor
+
+    def current_text():
+        tabs = _output_kind_tab(editor)
+        return tabs.tabText(tabs.currentIndex())
+
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    tabs = _output_kind_tab(editor)
+    tabs.setCurrentIndex(tabs.indexOf(editor.sections["force"]))
+
+    window.node_list.setCurrentRow(1)  # 另一個 output 向量：沿用 Force
+    _settle_layout()
+    assert current_text() == "Force"
+
+    window.node_list.setCurrentRow(2)  # internal 只有 Hi：退回第一個分頁
+    _settle_layout()
+    assert _output_kind_tab(editor).count() == 1
+    assert current_text() == "Hi"
+
+    window.node_list.setCurrentRow(0)  # 但記憶保留：回到有 Force 的節點即恢復
+    _settle_layout()
+    assert current_text() == "Force"
+
+
+def test_input_slice_keeps_side_tab_when_editing_group(window, tmp_path):
+    rails = dim_group("VIN", "input", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-in.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    wave = window.input_wave_editor
+    _pick(window.slice_editor, "sliceAssignment-1", -1)  # 新增群組 A（id 1）
+    wave.wave_tabs.setCurrentIndex(1)
+
+    _select_group_tab(window, "A")
+    assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+    _pick(window.slice_editor, "sliceAssignment-2", 1)
+    assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+    _pick(window.slice_editor, "sliceAxisSelector", "col")
+    assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+
+def test_input_nodes_share_remembered_side_tab(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input"),
+        *dim_group("VIN", "input", ["R"], _SLICE_SIZES),
+    ]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-in-nodes.json")
+    window.node_tabs.setCurrentIndex(1)
+    wave = window.input_wave_editor
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    wave.wave_tabs.setCurrentIndex(1)
+
+    for row in (1, 2):  # 純量 → 純量 → 向量，皆沿用 Lo
+        window.node_list.setCurrentRow(row)
+        _settle_layout()
+        assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+
+def test_output_and_input_remember_condition_tabs_independently(window, tmp_path):
+    rails = [
+        *dim_group("OUT", "output", ["R"], _SLICE_SIZES),
+        *dim_group("VIN", "input", ["R"], _SLICE_SIZES),
+    ]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-indep.json")
+    window.node_tabs.setCurrentIndex(1)
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    tabs = _output_kind_tab(window.condition_editor)
+    tabs.setCurrentIndex(tabs.indexOf(window.condition_editor.sections["force"]))
+
+    window.node_list.setCurrentRow(1)
+    _settle_layout()
+    assert window.input_wave_editor.wave_tabs.currentIndex() == 0  # input 不受 output 的 Force 影響
 
 
 def _settle_layout():
@@ -1978,7 +2393,7 @@ def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
         rails = [PowerRail("A", seq_type="input")] + vin + vout
         config = PowerSeqConfig(rails=rails, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
     _open_input_signal_timing(window, tmp_path, config, f"input-align-{kind}.json")
-    page = window.node_tabs.widget(1)
+    page = window.node_tabs  # 切換節點會重建 Conditions 頁，以不變的上層當座標基準
     window.node_tabs.setCurrentIndex(1)
 
     def pos(widget, ref):
@@ -1987,7 +2402,7 @@ def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
     window.node_list.setCurrentRow(2)  # output
     _settle_layout()
     out_tabs = next(
-        t for t in window.condition_editor.findChildren(QTabWidget)
+        t for t in window.node_tabs.findChildren(QTabWidget)
         if t.isVisible() and t.objectName() in ("conditionSegments", "sliceConditionSegments")
     )
     out_card = _visible_in(out_tabs.currentWidget(), QGroupBox, "conditionGroup-0")
@@ -2051,55 +2466,44 @@ def _slice_config(kind):
 
 @pytest.mark.parametrize("kind", ["1D", "2D"])
 @pytest.mark.parametrize("side", ["output", "input"])
-def test_slice_controls_put_edit_group_first_and_hug_row_selectors(window, tmp_path, kind, side):
-    # Edit group 在左、Slice axis 同列接在右（1D 隱藏）；rowX 下拉緊接標籤，且左緣對齊。
+def test_slice_block_on_properties_hugs_row_selectors(window, tmp_path, kind, side):
+    # Properties 的 Slice 區塊：Slice axis 只在 2D 顯示；rowX 下拉緊接標籤，且左緣對齊。
     _open_input_signal_timing(window, tmp_path, _slice_config(kind), f"slice-controls-{side}-{kind}.json")
     window.resize(1500, 860)
     window.node_list.setCurrentRow(2 if side == "output" else 1)
-    window.node_tabs.setCurrentIndex(1)
-    page = window.node_tabs.widget(1)
+    window.node_tabs.setCurrentIndex(0)
+    block = window.slice_editor
     _settle_layout()
 
-    assignment_name = "sliceAssignment" if side == "output" else "waveSliceAssignment"
-    group = _visible_label(page, "Edit group")
-    axis = _visible_label(page, "Slice axis")
-    row0 = _visible_label(page, "row0")
-    row1 = _visible_label(page, "row1")
-    sel0 = _visible_in(page, QComboBox, f"{assignment_name}-0")
-    sel1 = _visible_in(page, QComboBox, f"{assignment_name}-1")
-    assert group is not None and row0 is not None and row1 is not None
+    assert block.isVisible()
+    axis = _visible_label(block, "Slice axis")
+    row0 = _visible_label(block, "row0")
+    row1 = _visible_label(block, "row1")
+    sel0 = _visible_in(block, QComboBox, "sliceAssignment-0")
+    sel1 = _visible_in(block, QComboBox, "sliceAssignment-1")
+    assert row0 is not None and row1 is not None
+    assert (axis is None) == (kind == "1D")
 
-    if kind == "1D":
-        assert axis is None
-    else:
-        assert axis is not None
-        assert _page_pos(group, page).y() == _page_pos(axis, page).y()
-        assert _page_pos(group, page).x() < _page_pos(axis, page).x()
-
-    assert _page_pos(sel0, page).x() == _page_pos(sel1, page).x()
+    assert _page_pos(sel0, block).x() == _page_pos(sel1, block).x()
     # 標籤不得被撐寬（多餘寬度會變成標籤與下拉之間的空白）。
     assert row0.width() == row0.sizeHint().width()
-    assert _page_pos(sel0, page).x() - (_page_pos(row0, page).x() + row0.width()) <= 8
+    assert _page_pos(sel0, block).x() - (_page_pos(row0, block).x() + row0.width()) <= 8
 
 
-def _slice_edge_positions(root, page):
-    # 控制區頂端（Slice axis／Edit group 中最上方的可見列）與分頁頂端，皆為 page 座標。
-    tabs = next(t for t in root.findChildren(QTabWidget) if t.isVisible())
-    tabs_y = tabs.mapTo(page, tabs.rect().topLeft()).y()
-    labels = [
-        label for label in root.findChildren(QLabel)
-        if label.isVisible() and label.text() in ("Slice axis", "Edit group")
-    ]
-    control_y = min(
-        (label.mapTo(page, label.rect().topLeft()).y() for label in labels),
-        default=tabs_y,
-    )
-    return control_y, tabs_y
+def _conditions_tabs_top(window):
+    # 目前 Conditions 分頁內 Hi／Lo(／Force) 分頁的頂端，以 node_tabs 為座標基準。
+    tabs = window.node_tabs.currentWidget()
+    if not isinstance(tabs, QTabWidget):
+        tabs = tabs.findChild(QTabWidget)
+    return tabs.mapTo(window.node_tabs, tabs.rect().topLeft()).y()
 
 
-@pytest.mark.parametrize("kind", ["0D", "1D", "2D"])
-def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind):
-    # 0D／1D／2D 的 output 與 input 條件頁，控制區頂端與分頁頂端須同高（以 input 為準）。
+@pytest.mark.parametrize(
+    "kind, grouped",
+    [("0D", False), ("1D", False), ("2D", False), ("1D", True), ("2D", True)],
+)
+def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind, grouped):
+    # 0D／1D／2D（含有 slice 群組）的 output 與 input 條件頁，最上方分頁須同高（以 input 為準）。
     rails_a = PowerRail("A", seq_type="input")
     if kind == "0D":
         in_rail = PowerRail("IN", seq_type="input", hi_mode="depends",
@@ -2124,19 +2528,22 @@ def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind):
             rail.depends_on_hi_inv_groups = [[False]]
             rail.depends_on_hi_use_groups = [["self"]]
         config = PowerSeqConfig(rails=[rails_a] + vin + vout, parameters=params, dimensions=dims)
-    _open_input_signal_timing(window, tmp_path, config, f"vertical-edge-{kind}.json")
+    _open_input_signal_timing(window, tmp_path, config, f"vertical-edge-{kind}-{grouped}.json")
+    if grouped:  # 各加一個群組：Conditions 變成每群組一個分頁
+        for row in (2, 1):
+            window.node_list.setCurrentRow(row)
+            _pick(window.slice_editor, "sliceAssignment-1", -1)
     window.node_tabs.setCurrentIndex(1)
-    page = window.node_tabs.widget(1)
 
     window.node_list.setCurrentRow(2)  # output
     _settle_layout()
-    out_edges = _slice_edge_positions(window.condition_editor, page)
+    out_top = _conditions_tabs_top(window)
 
     window.node_list.setCurrentRow(1)  # input（以 input 為準）
     _settle_layout()
-    in_edges = _slice_edge_positions(window.input_wave_editor, page)
+    in_top = _conditions_tabs_top(window)
 
-    assert out_edges == in_edges
+    assert out_top == in_top
 
 
 def test_code_view_keeps_top_line_and_selection_when_lines_shift(window):
@@ -2361,8 +2768,8 @@ def test_always_on_top_before_show_sets_flag_without_showing(window):
     assert not window.isVisible()
 
 
-def test_scalar_owner_take_dropdown_offers_only_fixed_index(window, tmp_path):
-    # 純量 owner 也能設定 Take：依賴為 1 維向量時下拉只有固定索引 ABS_ROW，改索引會寫回 Take。
+def test_scalar_owner_take_dropdown_offers_fixed_index_and_all_for_1d(window, tmp_path):
+    # 純量 owner 也能設定 Take：依賴為 1 維向量時下拉有固定索引與 All AND／OR（無相對偏移），改索引會寫回 Take。
     out = PowerRail(
         "OUT", seq_type="output", depends_on_hi_groups=[["VOUT"]],
         depends_on_hi_take_groups=[[form_to_take(ABS_ROW, 0, 0)]],
@@ -2374,13 +2781,45 @@ def test_scalar_owner_take_dropdown_offers_only_fixed_index(window, tmp_path):
     window.node_list.setCurrentRow(0)
     window.node_tabs.setCurrentIndex(1)
 
-    selector = window.condition_editor.findChild(QComboBox, "conditionTake-0-0")
+    selector = window.node_tabs.findChild(QComboBox, "conditionTake-0-0")
     assert selector is not None
-    assert [selector.itemData(i) for i in range(selector.count())] == [ABS_ROW]
-    take_index = window.condition_editor.findChild(QSpinBox, "takeN-0-0")
+    assert [selector.itemData(i) for i in range(selector.count())] == [ABS_ROW, ALL_ROW_AND, ALL_ROW_OR]
+    take_index = window.node_tabs.findChild(QSpinBox, "takeN-0-0")
     assert take_index is not None
     take_index.setValue(2)
     assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ROW, 2, 0)]]
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ALL_ROW_OR, 2, 0)]]
+
+
+def test_scalar_owner_take_dropdown_offers_fixed_row_all_col_for_2d(window, tmp_path):
+    # 純量 owner 引用 2 維向量：固定索引 + 「固定 row + All col」AND／OR（Row index、Col lower、Col upper）。
+    sizes = {"R": 3, "C": 4}
+    out = PowerRail(
+        "OUT", seq_type="output", depends_on_hi_groups=[["BUS"]],
+        depends_on_hi_take_groups=[[form_to_take(ABS_2D, 0, 0)]],
+    )
+    config = dim_config([out, *dim_group("BUS", "output", ["R", "C"], sizes)], sizes)
+    path = tmp_path / "scalar-owner-take-2d.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+
+    selector = window.node_tabs.findChild(QComboBox, "conditionTake-0-0")
+    assert [selector.itemData(i) for i in range(selector.count())] == [ABS_2D, ABS_ALLCOL_OR, ABS_ALLCOL_AND]
+    selector.setCurrentIndex(selector.findData(ABS_ALLCOL_AND))
+    row_index = window.node_tabs.findChild(QSpinBox, "takeN-0-0")
+    col_lower = window.node_tabs.findChild(QSpinBox, "takeM-0-0")
+    assert window.node_tabs.findChild(QLabel, "takeNLabel-0-0").text() == "Row index"
+    assert window.node_tabs.findChild(QLabel, "takeMLabel-0-0").text() == "Col lower"
+    row_index.setValue(2)
+    col_lower.setValue(1)
+    assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ALLCOL_AND, 2, 1)]]
+    upper = window.node_tabs.findChild(QSpinBox, "takeUpper-0-0")
+    upper.setValue(2)
+    assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ALLCOL_AND, 2, 1, 2)]]
+
 
 def _open_mixed_take_owner(window, tmp_path, name):
     # 向量 OUT[0] 的 hi 條件：第一組 A（1D）、B（2D）、CV（1D）並列，第二組只有 A；
@@ -2505,6 +2944,76 @@ def test_dependency_rows_alternate_background_within_each_group(window, tmp_path
 
     assert [stripe(0, ii) for ii in range(3)] == [base, alternate, base]
     assert stripe(1, 0) == base
+
+
+def _open_heading_project(window, tmp_path, name, config, selected):
+    path = tmp_path / name
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(selected)
+    window.show()
+    _settle_layout()
+    return window.editor_heading
+
+
+def test_node_editor_heading_is_plain_without_selection(window):
+    heading = window.editor_heading
+    assert heading is not None
+    assert heading.text() == "Node Editor"
+
+
+def test_node_editor_heading_shows_selected_node_name(window, tmp_path):
+    rails = [PowerRail("SIG_A", seq_type="input"), PowerRail("SIG_B", seq_type="input")]
+    heading = _open_heading_project(
+        window, tmp_path, "heading-name.json", PowerSeqConfig(rails=rails), 1,
+    )
+    assert heading.text() == "Node Editor: SIG_B"
+    assert heading.toolTip() == "Node Editor: SIG_B"
+
+
+def test_node_editor_heading_uses_vector_base_name_without_shape(window, tmp_path):
+    sizes = {"R": 4}
+    rails = dim_group("VIN", "input", ["R"], sizes)
+    config = PowerSeqConfig(
+        rails=rails, parameters=[Parameter("R", 4)], dimensions=["R"],
+    )
+    heading = _open_heading_project(window, tmp_path, "heading-vector.json", config, 0)
+    assert heading.text() == "Node Editor: VIN"
+
+
+def test_node_editor_heading_follows_rename_and_ignores_rejected_rename(window, tmp_path):
+    rails = [PowerRail("SIG_A", seq_type="input"), PowerRail("SIG_B", seq_type="input")]
+    heading = _open_heading_project(
+        window, tmp_path, "heading-rename.json", PowerSeqConfig(rails=rails), 1,
+    )
+    window.name_edit.setText("SIG_NEW")
+    window.name_edit.editingFinished.emit()
+    assert heading.fullText() == "Node Editor: SIG_NEW"
+
+    window.name_edit.setText("SIG_A")
+    window.name_edit.editingFinished.emit()
+    assert heading.fullText() == "Node Editor: SIG_NEW"
+
+    window.undo()
+    assert heading.fullText() == "Node Editor: SIG_B"
+
+
+def test_node_editor_heading_elides_long_name_and_keeps_full_tooltip(window, tmp_path):
+    long_name = "VERY_LONG_SIGNAL_NAME_" * 4
+    rails = [PowerRail(long_name, seq_type="input")]
+    heading = _open_heading_project(
+        window, tmp_path, "heading-elide.json", PowerSeqConfig(rails=rails), 0,
+    )
+    full = f"Node Editor: {long_name}"
+    heading.setFixedWidth(140)
+    _settle_layout()
+    assert heading.text().endswith("…")
+    assert heading.text() != full
+    assert heading.toolTip() == full
+
+    heading.setFixedWidth(2000)
+    _settle_layout()
+    assert heading.text() == full
 
 
 def test_dependency_blocks_touch_without_gap(window, tmp_path):

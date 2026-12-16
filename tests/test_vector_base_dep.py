@@ -55,7 +55,7 @@ class TestRailIndex:
 
 class TestBaseDependency:
     def test_base_dep_with_take_validates(self):
-        cfg = _ripple_cfg("SIGB", form_to_take(REL_ROW, -1, 0))
+        cfg = _ripple_cfg("SIGB", form_to_take(REL_ROW, 0, 0))
         ok, errs = validate(cfg)
         assert ok, errs
 
@@ -128,8 +128,9 @@ class TestBaseDependencyCycle:
     def test_ripple_self_ref_is_not_loop(self):
         cfg = self._self_cfg(form_to_take(REL_ROW, -1, 0))
         assert find_circular_dependencies(cfg) == []
-        ok, errs = validate(cfg)
-        assert ok, errs
+        # 不算循環；未被 slice 覆蓋的 row 0 讀 SIGA[-1] 則是越界（Q15 validator 擋下）。
+        _, errs = validate(cfg)
+        assert len(errs) == 1 and "out of range" in errs[0], errs
 
     def test_base_loop_matches_element_loop(self):
         """base 名與元素名在循環判定上一致（同元素自環都報錯）。"""

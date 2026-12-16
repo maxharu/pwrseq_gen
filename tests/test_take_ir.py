@@ -9,12 +9,10 @@ B1（本檔）：ConditionConfig 承載 depends_on_{kind}_take_groups（與 use_
 import os
 import sys
 
-import pytest
-
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from core.cond_ir import AnyGroup, TakeRef, resolve_condition
-from core.config_models import PowerRail, PowerSeqConfig
+from core.config_models import ConditionConfig, PowerRail, PowerSeqConfig, SliceGroup
 from core.take_expr import Take
 from core.take_rules import (
     REL_ROW,
@@ -22,6 +20,7 @@ from core.take_rules import (
     ROWOFF_COLOFF,
     form_to_take,
 )
+from core.validator import validate
 
 _TAKE = {"row": {"kind": "same", "index": "", "op": "and"},
          "col": {"kind": "all", "index": "", "op": "or"}}
@@ -217,15 +216,6 @@ class TestVerilogTakeInputBus:
         assert item.accept(_VerilogCond(n2r)) == "inp_deb[gv_row]"
 
 
-class TestPlaceholderBackendsRaise:
-    def test_c_backend_placeholder_raises(self):
-        from codegen.c_generator import _CCond
-        sig2, n2r = _sig4_sig2(with_take=True)
-        item = resolve_condition(sig2, "hi", n2r).groups[0].items[0]
-        with pytest.raises(NotImplementedError):
-            item.accept(_CCond("x", n2r))
-
-
 # B3：維度 vector 的條件改走 generate-for，修好 1D←2D 幾何 bug。
 def _two_dim_bug_config():
     from core.config_models import Parameter
@@ -296,17 +286,25 @@ def _params_dims():
     return [Parameter("NUM_CPU", 2), Parameter("NUM_CPU_MEM", 4)], ["NUM_CPU", "NUM_CPU_MEM"]
 
 
-def _cfg_1d_ref1d_ripple():
-    """1D 輸出引用 1D，row 相對偏移 gv_row-1（ripple）。"""
+def _cfg_1d_ref1d_ripple(row0_covered: bool = True):
+    """1D 輸出引用 1D，row 相對偏移 gv_row-1（ripple）。
+
+    row0_covered=False：row 0 無 slice 覆蓋，會讀 SIGB[-1]（越界，validator 擋下）。
+    row0_covered=True：row 0 由 slice 以常數高覆蓋，其餘 row 才讀 SIGB[gv_row-1]（合法）。
+    """
     from core.config_models import Parameter
     rails = [PowerRail(f"SIGB[{i}]", "output", group_base="SIGB", bit_index=i,
                        width_expr="NUM_CPU", dim_params=["NUM_CPU"]) for i in range(2)]
-    rails.append(PowerRail(
+    sig1_0 = PowerRail(
         "SIG1[0]", "output", group_base="SIG1", bit_index=0,
         width_expr="NUM_CPU", dim_params=["NUM_CPU"],
         depends_on_hi=["SIGB[0]"], depends_on_hi_groups=[["SIGB[0]"]],
         depends_on_hi_use_groups=[["hi"]],
-        depends_on_hi_take_groups=[[form_to_take(REL_ROW, -1, 0)]]))
+        depends_on_hi_take_groups=[[form_to_take(REL_ROW, -1, 0)]])
+    if row0_covered:
+        sig1_0.cond.slices = [SliceGroup(rows=[0], cond=ConditionConfig(
+            depends_on_hi_groups=[["__HIGH__"]]))]
+    rails.append(sig1_0)
     rails.append(PowerRail("SIG1[1]", "output", group_base="SIG1", bit_index=1,
                            width_expr="NUM_CPU", dim_params=["NUM_CPU"]))
     return PowerSeqConfig(rails=rails, parameters=[Parameter("NUM_CPU", 2)],
@@ -348,8 +346,13 @@ class TestVerilogSection6Forms:
         return generate_verilog(cfg)
 
     def test_ripple_relative_row(self):
-        out = self._v(_cfg_1d_ref1d_ripple())
+        out = self._v(_cfg_1d_ref1d_ripple(row0_covered=True))
         assert "assign sig1_hi   [gv_row] = (sigb_hi[gv_row-1]);" in out
+
+    def test_ripple_unsliced_is_blocked_by_validator(self):
+        ok, errs = validate(_cfg_1d_ref1d_ripple(row0_covered=False))
+        assert ok is False
+        assert any("SIGB" in e and "-1" in e for e in errs)
 
     def test_2d_output_col_aligned(self):
         out = self._v(_cfg_2d_ref2d_coloff())

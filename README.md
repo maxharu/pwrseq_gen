@@ -14,13 +14,14 @@
   不進模組埠、嚴格 module 內部。條件具完整表達力（可引用 input／output 準位或 output 的 Hi／Lo／Force、take 歸約、slice），
   也可引用另一個 internal；被引用時一律以**準位**取用（如 input）。用途：先把複雜運算式算到一個 internal，再用現有的
   row 全 AND／OR 歸約（`&internal`）接進 output 條件。Verilog 產生 `wire` + 單一 `assign`、Sim 每步組合求值、Draw.io
-  畫成 gate-only block（準位形紫色網名）；**C 產生器與 Excel 匯入尚未支援，遇 internal 會拋 `NotImplementedError`**。
+  畫成 gate-only block（準位形紫色網名）；**C 產生器**以 `UINT8` 成員（向量為 `UINT8 base[N]`，2 維 `base[NR][NC]`）保存，依 rails 順序寫入（不排序，見 ROADMAP「已知差異」）；**Excel 匯入尚未支援，遇 internal 會拋 `NotImplementedError`**。
 - **No-cell output（純組合輸出埠）**：output 節點的 Timing 區有 **Enable Cell** 開關（與 input 的 Enable Debounce 對齊），
   關閉後該 output 變成**純組合輸出埠**——只有 Hi 條件（無 Lo／Force／debounce／Power Cell），語意同 internal，但**仍是模組
   output 埠 `oXXX`**。Verilog 產生 `wire` + 組合 `assign`（向量走 generate-for）再 `assign oXXX = <組合值>`；被引用時以
   **準位**取用；Sim 每步組合求值並納入 WaveDrom／Schemdraw 波形（含依賴箭頭）；Draw.io 畫成 gate-only block 但以 output
-  樣式呈現；**C 產生器與 Excel 匯入尚未支援，遇 no-cell output 會拋 `NotImplementedError`**。用途：PERST_N／CPU_PRSNT
+  樣式呈現；**C 產生器每拍以 `if (...) oemgpio_DO_High/Low` 直接驅動腳位（向量走 GPIO 表 + `for`）；Excel 匯入尚未支援，遇 no-cell output 會拋 `NotImplementedError`**。用途：PERST_N／CPU_PRSNT
   這類「序列狀態的組合輸出腳位」原本只能用 internal 表達（不出埠），現在可直接產生成埠。
+- **識別子撞名檢查**：`validate()` 除了名稱重複與 `FOO[2]`／`FOO_2` 撞名，也擋「後端實際會產生的識別子」撞名：有 cell 的 output 會衍生 `<名>_hi`／`_lo`／`_force`、有 Debounce 的 input 會衍生 `<名>_deb`（例如 output `VCCD_HV_EN` 搭配 internal `vccd_hv_en_hi` 會讓 Verilog 重複宣告同一條 wire）；wire／C 成員一律轉小寫，所以只差大小寫（`VCCD_HV_EN` 與 `vccd_hv_en`）也會撞；input 取名 `Rst`／`Clk_Core`／pulse 名會撞固定埠，output／internal 取名 `time`／`time_isr` 會撞 C 的固定成員。只在名稱實際會被產生時才報錯（no-cell output、沒開 Debounce 的 input 不衍生這些名稱）；向量以 base 名計算。
 - **全域維度（dimensions）**：parameter 面板直接以「**維度個數 [0/1/2]**」下拉宣告維度——選了 N 就長出 N 列
   「**名稱＋最大值**」欄位，填進去即同時建立該 parameter 並標記為維度1(row)/維度2(col)；本應用的 parameter
   就是維度本身（dims-only，不需另外新增 parameter）。該 parameter 的值即該維度最大值，供「維度＋slice」條件模型
@@ -34,19 +35,22 @@
   1 維引用＝相對偏移／指定絕對／全部AND／全部OR（全部AND/OR 可帶 row 上下界（下界 `lower`、上界 `upper`，缺省不限上界），即 `&oneDim[upper : lower]`，`NUM_ROW > upper >= lower >= 0`，預設為整條）；2 維引用＝row 偏移＋{指定 col／全 col OR／全 col AND}（全 col OR/AND 可帶 col 上下界（同上，缺省不限上界），即 `|bus[base*NUM_COL + upper : base*NUM_COL + lower]`，`NUM_COL > upper >= lower >= 0`，預設為整列），輸出 2 維再加
   row 偏移＋col 偏移（含完全對齊 `gv_row*C+gv_col`）。非法組合（§3.4 輸出缺 gv_col、§3.5 跨步 All-row）直接不顯示。
   取法列版面（GUI）：取法下拉為獨立第二行，選項與欄位標籤為英文（如 `Relative offset`、`All AND`、`Row + all col OR`）；下拉寬度取所有形狀中最寬者、各列一致，欄位依區段（S1、S2、滑桿、S3）對齊；下拉 tooltip 第一行為 `Take`，第二行說明該形狀語意。依賴列以交替底色區分。
-  Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C 的 output take 尚未支援；Excel 匯出含向量時整體阻擋（見 Excel I/O）。純量節點引用向量時只列固定索引形狀（1 維 `ABS_ROW`、2 維 `ABS_2D`，預設索引 0，越界報錯）；時序模擬同樣支援純量 input 的固定索引取法。
+  Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C 的 output take 已支援（單一元素直接索引，All 歸約走 `pwrseq_<op>_<base>_<use>` 輔助函式；2 維向量為 `[row][col]` 二維陣列，All 歸約用矩形視窗）；未被 slice 覆蓋的越界 gv 相對式（如 row 0 讀 `gv_row-1`）由 validator 擋下所有後端匯出；Excel 匯出含向量時整體阻擋（見 Excel I/O）。純量節點引用向量時沒有 gv，取法為固定索引（1 維 `ABS_ROW`、2 維 `ABS_2D`，預設索引 0，越界報錯）或 All 歸約（1 維 All AND／All OR；2 維「固定 row + All col」AND／OR，可設 col 下界與上界）；時序模擬同樣支援純量 input 的這些取法。
   1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；
   設定保存於 project JSON，屬 timing-only。Excel 尚不能保存 input take，含此設定時 Excel 匯出會明確拒絕。
-- **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件頁可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 以
-  per-軸群組下拉＋群組選擇器切換編輯器（取代逐 bit 勾選），上方「切片軸」下拉 2D 提供 row/col、1D 只有 row；
-  切軸會清空目前分組、新軸從全 else 重來，群組選項＝現有群組＋else＋「新增…」，空群組自動移除、else 恆最後唯一。
+- **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 在 **Properties** 頁的
+  `Slice` 區塊指派索引（每個 row／col 一個下拉；2D 另有「Slice axis」row/col，1D 隱藏），群組選項＝現有群組＋else＋「Add...」；
+  切軸會清空目前分組、新軸從全 else 重來，空群組自動移除（連同其條件，可 Undo 還原）、else 恆最後唯一。
+  節點編輯器最上層則一個群組一個 **Conditions** 分頁（`Properties`、`Conditions A (row 0-2,5)`、`Conditions else (col 1-2)`，else 最後），
+  分頁內才是 Hi／Lo／Force；沒有任何群組時只有單一 `Conditions`，與純量節點相同。換節點時分頁停留位置：在 Properties 就留在 Properties，
+  在某群組分頁則停同序號群組、沒有就停 else。output／internal／input 一致。
   底層 `ConditionConfig.slices`（`SliceGroup{rows, axis, cond}`，扁平 `depends_on_*` 即 else，非空才序列化、
   只有 col 才輸出 `axis` 鍵 → row／舊檔 byte 不變）；Verilog 展成 generate-for 內 `if/else if/else`（row 述詞
-  `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），其餘後端遇 slice 報 `NotImplementedError`；不可達索引
+  `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），C 展成 runtime 的 `if/else if/else` 鏈（1 維述詞 `r == k`；2 維為 `r == k`／`c == k`；代表 N 下不可達的群組不輸出），模擬器與 Draw.io 已材質化；不可達索引
   （row 比 `NUM_ROW`、col 比 `NUM_COL`）出警告不阻擋匯出，col 軸用在非 2D 訊號則由 `validate()` 擋下。
-  col／兩者軸尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
-- **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing（Conditions 分頁）也可用同一套 slice 版面
-  （軸選擇＋群組＋索引指派），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
+  row 與 col 兩軸巢狀組合（同時切兩軸）尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
+- **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing 也可用同一套 slice 設定
+  （Properties 的 `Slice` 區塊指派、每組一個 Conditions 分頁），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
   `PowerRail.wave_slices`（`InputWaveSlice{rows, axis, wave: InputWaveSpec}`，**非空才序列化**、只有 col 才輸出
   `axis` 鍵 → 舊檔／無切片 byte 不變）。因 input Signal Timing 僅供時序模擬、不進 Verilog，slice **不影響 golden**：
   `build_timing_scenario` 依每個元素的 row/col 座標命中組、否則落 else；無切片則所有元素共用同一組 Hi/Lo。Excel 不支援 input slice（只存 JSON/GUI）。
@@ -54,7 +58,8 @@
 - **左欄高度**：Timing Signals 清單依訊號數動態調整，最多顯示 3 列，超過以捲軸查看；Dimensions 與 Timing Signals 的錯誤訊息平常隱藏，有錯誤才顯示，把空間讓給 Nodes。
 - **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
 - **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
-  頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量與維度 slice 一致）。
+  頂層直接是 `Hi`／`Lo` 分頁（名稱與 output 一致），分頁內保留 Mode 列（純量與維度 slice 一致）。
+- **Condition 分頁保持選擇**：output 的 `Hi`／`Lo`／`Force` 與 input 的 `Hi`／`Lo` 分頁會記住目前選擇，切換群組分頁、重新指派 row、變更 Slice 軸、切換節點時都不會跳回 `Hi`（各群組的 Hi／Lo／Force 分頁同步）；目標沒有該分頁（如 internal 只有 `Hi`）時暫顯第一個分頁，記憶仍保留，換到有該分頁的節點即恢復。output 與 input 各自記憶。
   分頁與條件卡片左緣和 output 對齊；分頁內 Mode 列與 wave 輸入框對齊卡片左緣、上方留 8px。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
@@ -64,7 +69,7 @@
   - 時序邏輯模擬引擎（供 Schemdraw 匯出使用，`timing_*.py`）
   - Schemdraw 時序圖（SVG／PNG／PDF，`schemdraw_export.py`）
 - **Excel I/O**：`.xlsx`／`.xlsm` 開啟與儲存、Nodes／Conditions／Lists 工作表、xlsm 內建 VBA Sync 按鈕（`excel_import.py`、`excel_export.py`）。向量尚未支援：匯入 Width/Bits 大於 1 的節點會報錯（Width 填 1 或留空＝純量）；匯出含向量的專案會被阻擋並提示改用 JSON。
-- **即時預覽**：右側面板即時顯示 Verilog／C／Schemdraw，支援字級記憶、Undo／Redo、節點多選與拖拉重排。Schemdraw 預覽可按住 Ctrl 滾輪縮放（與 Verilog／C 的 Ctrl 縮放一致），Alt 仍為水平捲動；放大後圖片超出可視範圍時，可按住左鍵拖曳平移（游標變為手形）。
+- **即時預覽**：右側面板即時顯示 Verilog／C／Schemdraw，支援字級記憶、Undo／Redo、節點多選與拖拉重排。Schemdraw 預覽可按住 Ctrl 滾輪以滑鼠指標為基準縮放（與 Verilog／C 的 Ctrl 縮放一致），工具列 −／+ 以可視區中心為基準，縮放到邊界時夾在圖片邊緣，Alt 仍為水平捲動；放大後圖片超出可視範圍時，可按住左鍵拖曳平移（游標變為手形）。
 
 ## 安裝與執行
 
@@ -72,7 +77,7 @@
 
 直接執行 `run.bat`，它會檢查 Python、必要時自動安裝相依套件，並啟動程式。
 
-主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取、多選刪除（多選時 Delete 按鈕改為 Delete selected）與重排（向量節點顯示形狀，如 `[2×4]`）、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take、Undo/Redo、驗證導覽、最近專案、預覽與主題設定，以及選單列右上角的視窗置頂（Always on top）圖示鈕。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
+主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取、多選刪除（多選時 Delete 按鈕改為 Delete selected）與重排（向量節點顯示形狀，如 `[2×4]`）、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take（編輯器標題顯示目前節點名稱）、Undo/Redo、驗證導覽、最近專案、預覽與主題設定，以及選單列右上角的視窗置頂（Always on top）圖示鈕。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
 
 ### 手動
 
@@ -179,12 +184,16 @@ templates/               Excel／Draw.io／時序圖範本與資產
   委派，呼叫點、`cond_ir` 與五個後端零改動。
 - **Vector 節點**：同一群組的元素以扁平 `PowerRail` 加群組 metadata（`group_base` / `bit_index` / `width_expr`）表示，canonical 名 `base[i]`；`config_models._expand_vector_dict` 依 `eval_width(width_expr, parameters)` 展開（舊的 `VectorNode` 類別已於 Vector 參照語意重構中移除）。config 以**扁平 rails + 群組 metadata** 保存：`to_dict` 把同群組收合成一筆（保留 `width_expr` 字串與 `dim_params`）、`from_dict` 展開。Verilog 把群組收合成一條 bus
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
-  （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`
-  並以索引 `base[i]` 引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N]`）+ `for`
-  迴圈」，條件賦值仍逐 bit（保留每 bit 條件可不同）。
+  （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`，大小一律用維度參數名，不展開成數字）
+  並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
+  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊仍逐元素列出），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。
+  **已知限制（parameter 覆寫）**：Verilog 的 `parameter` 可在實例化時覆寫，C 的 `#define` 則在產生時固定；validator 與
+  所有範圍檢查只看專案內宣告的值。All 歸約的範圍（如 `[NUM_CPU-1:1]`）以 parameter 運算式輸出，若實例化時把 parameter
+  覆寫成比宣告值小的數（例如 `NUM_CPU` 覆寫成 1，範圍變成 `[0:1]` 而反向），工具不會警告，模擬器／合成器可能報錯或行為不符預期。
+  請讓宣告值維持實際會用到的最小值，或在條件中自行加上 `NUM_CPU >= 2` 之類的保護（目前不支援以 parameter 做條件分支）。
 - **全域維度（dimensions）**：`PowerSeqConfig.dimensions` 是 0～2 個 parameter 名稱（維度1＝row、維度2＝col），
   該 parameter 的值即該維度最大值。`to_dict` 僅在非空時輸出 `"dimensions"` 鍵（空則省略，舊檔 byte 不變）、
   `from_dict` 做型別正規化並最多取前 2 個。validator 檢查個數 0～2、名稱需存在於 `parameters`、不重複、最大值 ≥ 1。
