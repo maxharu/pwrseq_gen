@@ -9,6 +9,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 from core.take_expr import take_expr, take_from_dict
 from core.take_rules import (
     ABS_2D,
+    ABS_ALLCOL_AND,
+    ABS_ALLCOL_OR,
     ABS_ROW,
     ALL_ROW_AND,
     ALL_ROW_OR,
@@ -20,6 +22,7 @@ from core.take_rules import (
     default_form,
     default_take,
     form_to_take,
+    has_upper_bound,
     take_forms,
     take_to_form,
     take_upper,
@@ -57,10 +60,45 @@ class TestTakeForms:
 
 
 class TestAbsoluteForms:
-    # Q8/Q9：純量 owner 只能用固定索引；2D 固定索引（row 索引 n、col 索引 m）為新形狀 ABS_2D。
-    def test_scalar_owner_only_fixed_index_forms(self):
-        assert _ids(0, 1) == [ABS_ROW]
-        assert _ids(0, 2) == [ABS_2D]
+    # 純量 owner 沒有 gv：1D 可用固定索引與 All AND/OR；2D 可用固定索引與「固定 row + All col」AND/OR。
+    def test_scalar_owner_forms(self):
+        assert _ids(0, 1) == [ABS_ROW, ALL_ROW_AND, ALL_ROW_OR]
+        assert _ids(0, 2) == [ABS_2D, ABS_ALLCOL_OR, ABS_ALLCOL_AND]
+
+    def test_scalar_owner_never_lists_gv_forms(self):
+        for dep in (1, 2):
+            ids = _ids(0, dep)
+            assert REL_ROW not in ids
+            assert not {ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ROWOFF_COLOFF} & set(ids)
+
+    def test_abs_allcol_form_fields(self):
+        forms = {f.id: f for f in take_forms(0, 2)}
+        for fid in (ABS_ALLCOL_OR, ABS_ALLCOL_AND):
+            assert forms[fid].needs == (("n", "Row index"), ("m", "Col lower"))
+        assert forms[ABS_ALLCOL_OR].label == "Abs row + all col OR"
+        assert forms[ABS_ALLCOL_AND].label == "Abs row + all col AND"
+
+    def test_abs_allcol_not_offered_to_dimensioned_owners(self):
+        for out in (1, 2):
+            assert ABS_ALLCOL_OR not in _ids(out, 2)
+            assert ABS_ALLCOL_AND not in _ids(out, 2)
+
+    def test_abs_allcol_round_trip(self):
+        for fid, op in ((ABS_ALLCOL_OR, "or"), (ABS_ALLCOL_AND, "and")):
+            take = form_to_take(fid, 1, 0)
+            assert take == {"row": {"kind": "specific", "index": "1"}, "col": {"kind": "all", "op": op}}
+            assert take_to_form(take) == (fid, 1, 0)
+            take = form_to_take(fid, 1, 2, upper=3)
+            assert take["col"] == {"kind": "all", "op": op, "lower": 2, "upper": 3}
+            assert take_to_form(take) == (fid, 1, 2)
+            assert take_upper(take) == 3
+
+    def test_abs_allcol_has_upper_bound(self):
+        assert has_upper_bound(ABS_ALLCOL_OR) and has_upper_bound(ABS_ALLCOL_AND)
+
+    def test_relative_row_allcol_still_maps_to_rowoff(self):
+        take = form_to_take(ROWOFF_ALLCOL_OR, 1, 0)
+        assert take_to_form(take) == (ROWOFF_ALLCOL_OR, 1, 0)
 
     def test_abs_2d_listed_for_every_2d_dep(self):
         assert _ids(1, 2) == [ROWOFF_SPEC_COL, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ABS_2D]

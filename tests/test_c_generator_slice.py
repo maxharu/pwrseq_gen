@@ -67,25 +67,25 @@ def _line_index(out: str, needle: str) -> int:
 class TestRowChainCellVector:
     def test_loop_emits_if_else_chain_on_row(self):
         out = generate_c(_row_cfg([0]), FILE)
-        assert "if (i == 0)" in out
+        assert "if (r == 0)" in out
         assert "else" in out
-        assert _line_index(out, "if (i == 0)") < _line_index(out, "else")
+        assert _line_index(out, "if (r == 0)") < _line_index(out, "else")
 
     def test_each_branch_assigns_all_three_conditions(self):
         out = generate_c(_row_cfg([0]), FILE)
         # 兩個分支 × 三個 kind = 六行條件賦值（else 扁平條件也完整三行）。
-        assert out.count(f"{VAR}.foo[i].hi.condition") == 2
-        assert out.count(f"{VAR}.foo[i].lo.condition") == 2
-        assert out.count(f"{VAR}.foo[i].force.condition") == 2
+        assert out.count(f"{VAR}.foo[r].hi.condition") == 2
+        assert out.count(f"{VAR}.foo[r].lo.condition") == 2
+        assert out.count(f"{VAR}.foo[r].force.condition") == 2
 
     def test_slice_branch_uses_its_own_condition(self):
         out = generate_c(_row_cfg([0]), FILE)
-        assert f"{VAR}.foo[i].hi.condition    = (1);" in out
-        assert f"{VAR}.foo[i].hi.condition    = (oemgpio_DI_Get(EN));" in out
+        assert f"{VAR}.foo[r].hi.condition    = (1);" in out
+        assert f"{VAR}.foo[r].hi.condition    = (oemgpio_DI_Get(EN));" in out
 
     def test_multiple_rows_joined_with_or(self):
         out = generate_c(_row_cfg([0, 2]), FILE)
-        assert "if (i == 0 || i == 2)" in out
+        assert "if (r == 0 || r == 2)" in out
 
     def test_unreachable_group_emits_nothing(self):
         # N=4：row 7 不可達 → 與完全不切片的輸出位元組相同（Q16 a）。
@@ -93,22 +93,22 @@ class TestRowChainCellVector:
 
     def test_partially_reachable_keeps_only_reachable_rows(self):
         out = generate_c(_row_cfg([1, 7]), FILE)
-        assert "if (i == 1)" in out
-        assert "i == 7" not in out
+        assert "if (r == 1)" in out
+        assert "r == 7" not in out
 
 
 # ---- 其他 kind：internal 向量、no-cell 向量 ----
 class TestRowChainOtherKinds:
     def test_internal_vector_chain_assigns_uint8_elements(self):
         out = generate_c(_row_cfg([0], seq_type="internal"), FILE)
-        assert "if (i == 0)" in out
-        assert f"{VAR}.foo[i] = (1);" in out
-        assert f"{VAR}.foo[i] = (oemgpio_DI_Get(EN));" in out
+        assert "if (r == 0)" in out
+        assert f"{VAR}.foo[r] = (1);" in out
+        assert f"{VAR}.foo[r] = (oemgpio_DI_Get(EN));" in out
 
     def test_no_cell_vector_chain_drives_per_branch(self):
         out = generate_c(_row_cfg([0], cell_enable=False), FILE)
-        assert "if (i == 0)" in out
-        drives = [ln for ln in out.splitlines() if "oemgpio_DO_High(foo_gpio[i].port" in ln]
+        assert "if (r == 0)" in out
+        drives = [ln for ln in out.splitlines() if "oemgpio_DO_High(foo_gpio[r].port" in ln]
         assert len(drives) == 2
 
 

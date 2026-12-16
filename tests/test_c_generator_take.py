@@ -2,7 +2,7 @@
 
 對應 ROADMAP「進行中（C generator 補齊）」Step 2：
 - 單一元素（Same／Specific）→ 直接索引：internal 讀成員、output 讀 GPIO 參考表、cond 讀 `.condition`。
-- All 歸約 → static 輔助函式 `pwrseq_<op>_<base>_<use>`：1 維 `(start, n)`、2 維矩形視窗
+- All 歸約 → static 輔助函式 `pwrseq_<op>_<base>_<use>`：1 維 `(row_start, row_n)`、2 維矩形視窗
   `(row_start, row_n, col_start, col_n)`（Step 4）；只在用到時輸出、同名只輸出一次。
 - 逐元素的 C 索引與共用 take 模型（vector_lower.materialize_take）一致。
 """
@@ -18,6 +18,7 @@ from codegen.c_generator import _CCond, generate_c
 from core.cond_ir import Group, Level, resolve_condition
 from core.config_models import Parameter, PowerRail, PowerSeqConfig, rail_index
 from core.take_rules import (
+    ABS_ALLCOL_AND,
     ABS_ROW,
     ROWOFF_ALLCOL_OR,
     ROWOFF_COLOFF,
@@ -106,7 +107,7 @@ class TestAllReduceHelper:
 
     def test_helper_defined_once_before_mainloop(self):
         out = _gen(self._cfg_all("or"))
-        sig = "static UINT8 pwrseq_or_bus_level(UINT8 start, UINT8 n)"
+        sig = "static UINT8 pwrseq_or_bus_level(UINT8 row_start, UINT8 row_n)"
         assert out.count(sig) == 1
         assert out.index(sig) < out.index("void pwrseq_take_mainLoop(void)")
 
@@ -120,15 +121,15 @@ class TestAllReduceHelper:
 
     def test_cell_level_helper_reads_gpio_table_per_element(self):
         out = _gen(self._cfg_all("or"))
-        assert "oemgpio_DI_Get(bus_gpio[start + k].port, bus_gpio[start + k].pin)" in out
+        assert "oemgpio_DI_Get(bus_gpio[row_start + r].port, bus_gpio[row_start + r].pin)" in out
 
     def test_internal_level_helper_reads_struct_member_per_element(self):
         out = _gen(self._cfg_all("or", base_internal=True))
-        assert f"if ({VAR}.bus[start + k]) return 1;" in out
+        assert f"if ({VAR}.bus[row_start + r]) return 1;" in out
 
     def test_and_helper_returns_zero_on_first_false(self):
         out = _gen(self._cfg_all("and"))
-        assert ("if (!(oemgpio_DI_Get(bus_gpio[start + k].port, bus_gpio[start + k].pin))) "
+        assert ("if (!(oemgpio_DI_Get(bus_gpio[row_start + r].port, bus_gpio[row_start + r].pin))) "
                 "return 0;") in out
         assert "    return 1;\n}" in out
 
@@ -167,7 +168,20 @@ class TestTwoDim:
         assert ("static UINT8 pwrseq_or_bus_level"
                 "(UINT8 row_start, UINT8 row_n, UINT8 col_start, UINT8 col_n)") in out
         assert "oemgpio_DI_Get(bus_gpio[r][c].port, bus_gpio[r][c].pin)" in out
-        assert "start + k" not in out
+        assert "[row_start + r]" not in out
+
+    def test_scalar_owner_fixed_row_all_col_calls_window_helper(self):
+        # 純量 owner 沒有迴圈：固定 row 索引直接進視窗的 row_start，col 整條軸用參數名 NC
+        rails = _vec("BUS", "output", ["NR", "NC"], [2, 3])
+        rails.append(_scalar_owner(form_to_take(ABS_ALLCOL_AND, 1, 0)))
+        out = _gen(_cfg(rails, {"NR": 2, "NC": 3}))
+        assert "pwrseq_and_bus_level(1, 1, 0, NC)" in out
+
+    def test_scalar_owner_fixed_row_all_col_honors_col_bounds(self):
+        rails = _vec("BUS", "output", ["NR", "NC"], [2, 3])
+        rails.append(_scalar_owner(form_to_take(ABS_ALLCOL_AND, 1, 1, upper=2)))
+        out = _gen(_cfg(rails, {"NR": 2, "NC": 3}))
+        assert "pwrseq_and_bus_level(1, 1, 1, 2)" in out
 
     def test_row_col_offset_element_index_in_loop(self):
         rails = _vec("BUS", "output", ["NR", "NC"], [2, 2])

@@ -39,7 +39,7 @@ def _c_member(rail: PowerRail, params) -> str:
     """rail 在 C 結構裡的引用名（甲案）：群組 bit → 陣列索引；非群組 → 成員名。
 
     C 把 vector 收合成 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`），所以 init / handle / 條件賦值、
-    以及條件式裡引用另一個 bit 的 `.condition`，一律走索引（1 維 `base[i]`、2 維 `base[r][c]`，
+    以及條件式裡引用另一個 bit 的 `.condition`，一律走索引（1 維 `base[r]`、2 維 `base[r][c]`，
     row-major）而非舊的 `base_i` 成員名。宣告那一行（含大小）另外處理。
     """
     if rail.group_base is not None:
@@ -118,7 +118,7 @@ def _collect_used_time_fields(config: PowerSeqConfig, sequenced: list[PowerRail]
 
 def _elem_read(var_name: str, name_to_rail: dict[str, PowerRail], base: str, use: str,
                sub: str) -> str:
-    """vector base 的某個元素（sub 為下標串，如 `[i]`、`[r][c]`）在 use 下的讀法。
+    """vector base 的某個元素（sub 為下標串，如 `[r]`、`[r][c]`）在 use 下的讀法。
 
     level：internal → struct 成員（UINT8 陣列）；其餘 → GPIO 參考表 `base_gpio<sub>`。
     hi/lo/force → 該元素 pwrcell 的 `.condition`。
@@ -136,7 +136,7 @@ def _elem_read(var_name: str, name_to_rail: dict[str, PowerRail], base: str, use
 def _reduce_helper_lines(name: str, op: str, elem: str, ndim: int) -> list[str]:
     """All 歸約的 static 輔助函式：對元素逐一取 and／or。
 
-    1 維：`(start, n)` 走 [start, start+n)；2 維：矩形視窗 `(row_start, row_n, col_start, col_n)`，
+    1 維：`(row_start, row_n)` 走 [row_start, row_start+row_n)；2 維：矩形視窗 `(row_start, row_n, col_start, col_n)`，
     內部以 `[r][c]` 巢狀迴圈（elem 為該下標的讀法）。
     """
     if op == "and":
@@ -145,11 +145,11 @@ def _reduce_helper_lines(name: str, op: str, elem: str, ndim: int) -> list[str]:
         test, tail = f"if ({elem}) return 1;", "return 0;"
     if ndim == 1:
         return [
-            f"static UINT8 {name}(UINT8 start, UINT8 n)",
+            f"static UINT8 {name}(UINT8 row_start, UINT8 row_n)",
             "{",
-            "    UINT8 k;",
+            "    UINT8 r;",
             "",
-            "    for (k = 0; k < n; k++)",
+            "    for (r = row_start; r < row_start + row_n; r++)",
             "    {",
             f"        {test}",
             "    }",
@@ -202,7 +202,7 @@ class _CCond(CondVisitor):
         return f"oemgpio_DI_Get({_gpio_macro(name)})"
 
     def cond(self, name: str, kind: str) -> str:
-        # vector bit 的 .condition 要走陣列索引（base[i]／base[r][c]），與結構宣告一致
+        # vector bit 的 .condition 要走陣列索引（base[r]／base[r][c]），與結構宣告一致
         rail = self.name_to_rail.get(name)
         member = _c_member(rail, self.params) if rail is not None else internal_sig(name)
         return f"{self.var_name}.{member}.{kind}.condition"
@@ -241,11 +241,11 @@ class _CCond(CondVisitor):
     def _reduce(self, node: TakeRef, op: str, args: list[str]) -> str:
         """All 歸約 → 呼叫 static 輔助函式；同名只輸出一次。
 
-        1 維 args＝(start, n)；2 維 args＝(row_start, row_n, col_start, col_n)。
+        1 維 args＝(row_start, row_n)；2 維 args＝(row_start, row_n, col_start, col_n)。
         """
         name = f"pwrseq_{op}_{internal_sig(node.base)}_{node.use}"
         if name not in self.helpers:
-            sub = "[start + k]" if node.ref_ndim == 1 else "[r][c]"
+            sub = "[row_start + r]" if node.ref_ndim == 1 else "[r][c]"
             elem = _elem_read(self.var_name, self.name_to_rail, node.base, node.use, sub)
             self.helpers[name] = _reduce_helper_lines(name, op, elem, node.ref_ndim)
         return f"{name}({', '.join(args)})"
@@ -278,14 +278,14 @@ class _CCond(CondVisitor):
 
 def _loop_renderer(r: PowerRail, var_name: str, name_to_rail: dict[str, PowerRail],
                    params, helpers: dict[str, list[str]]) -> _CCond:
-    """vector 元素迴圈內的渲染器：gv_row／gv_col 以迴圈變數代入（1 維 `i`；2 維 `r`／`c`）。"""
+    """vector 元素迴圈內的渲染器：gv_row／gv_col 以迴圈變數代入（1 維 `r`；2 維 `r`／`c`）。"""
     if len(r.dim_params) >= 2:
         return _CCond(var_name, name_to_rail, params=params, row_c="r", col_c="c", helpers=helpers)
-    return _CCond(var_name, name_to_rail, params=params, row_c="i", helpers=helpers)
+    return _CCond(var_name, name_to_rail, params=params, row_c="r", helpers=helpers)
 
 
 def _slice_pred(rail: PowerRail, sg: SliceGroup, renderer: _CCond, params) -> str | None:
-    """slice 群組的 C 述詞（如 `i == 0 || i == 2`）；代表 N 下不可達的索引去掉，全不可達回 None。"""
+    """slice 群組的 C 述詞（如 `r == 0 || r == 2`）；代表 N 下不可達的索引去掉，全不可達回 None。"""
     on_col = getattr(sg, "axis", "row") == "col"
     dims = list(rail.dim_params)
     if len(dims) < (2 if on_col else 1):
@@ -318,9 +318,9 @@ def _slice_branches(rail: PowerRail, kinds: tuple[str, ...], name_to_rail: dict[
 
 
 def _loop_axes(rail: PowerRail, params) -> list[tuple[str, str]]:
-    """vector 元素迴圈的各軸 (迴圈變數, 上限)：1 維 `i`；2 維 `r`、`c`（上限為參數名）。"""
+    """vector 元素迴圈的各軸 (迴圈變數, 上限)：1 維 `r`；2 維 `r`、`c`（上限為參數名）。"""
     dims = _dims(rail, params)
-    names = ("r", "c") if len(dims) >= 2 else ("i",)
+    names = ("r", "c")
     return list(zip(names, dims))
 
 
@@ -624,7 +624,7 @@ def generate_c(
     scalar_renderer = _CCond(var_name, name_to_rail, params=config.parameters, helpers=helpers)
 
     def _renderer_for(r: PowerRail) -> _CCond:
-        """純量 → 無迴圈的渲染器；vector 元素 → 迴圈內（for i）的渲染器。"""
+        """純量 → 無迴圈的渲染器；vector 元素 → 迴圈內（for r）的渲染器。"""
         if r.group_base is None:
             return scalar_renderer
         return _loop_renderer(r, var_name, name_to_rail, config.parameters, helpers)

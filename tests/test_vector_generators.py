@@ -91,9 +91,9 @@ class TestCVectorArray:
             "{ { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };"
         ) in out
         # for 迴圈取代 N 行離散 handle；GPIO 由表索引取代單一 macro
-        assert "for (UINT8 i = 0; i < N; i++)" in out
-        assert "pwrcell_handle(&power_var.vout[i]," in out
-        assert "vout_gpio[i].port, vout_gpio[i].pin" in out
+        assert "for (UINT8 r = 0; r < N; r++)" in out
+        assert "pwrcell_handle(&power_var.vout[r]," in out
+        assert "vout_gpio[r].port, vout_gpio[r].pin" in out
         # 舊的逐行離散 handle 消失
         assert "pwrcell_handle(&power_var.vout[0]" not in out
         assert "pwrcell_handle(&power_var.vout[1]" not in out
@@ -102,14 +102,14 @@ class TestCVectorArray:
         # 維度向量條件以 head（bit0）為準、整組一個 for 迴圈（ROADMAP「C generator 補齊」Step 1）；
         # 舊的逐 bit 各自條件已取消，bit1 的 force 不再輸出。
         out = generate_c(_vector_config())
-        assert "for (UINT8 i = 0; i < N; i++)" in out
-        assert "power_var.vout[i].hi.condition" in out
+        assert "for (UINT8 r = 0; r < N; r++)" in out
+        assert "power_var.vout[r].hi.condition" in out
         assert "power_var.vout[1].force" not in out
 
     def test_init_uses_for_loop_for_vector(self):
         out = generate_c(_vector_config())
         init = out.split("void power_Init(void)")[1].split("\n}\n")[0]
-        assert "    for (UINT8 i = 0; i < N; i++)\n        pwrcell_Init(&power_var.vout[i]);" in init
+        assert "    for (UINT8 r = 0; r < N; r++)\n        pwrcell_Init(&power_var.vout[r]);" in init
         # 逐元素的 Init 呼叫消失（static 初始化區塊仍逐元素列出，不在 Init 內）
         assert "pwrcell_Init(&power_var.vout[0]" not in out
         assert "pwrcell_Init(&power_var.vout[1]" not in out

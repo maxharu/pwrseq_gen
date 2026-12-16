@@ -189,7 +189,7 @@ class TestBackendSliceGuards:
         # C generator Step 3：row slice 以 if / else if / else 鏈輸出（詳見 test_c_generator_slice.py）。
         from codegen.c_generator import generate_c
         out = generate_c(_sliced_1d_config())
-        assert "if (i == 0)" in out
+        assert "if (r == 0)" in out
         assert "else" in out
 
     def test_timing_sim_supports_slices(self):

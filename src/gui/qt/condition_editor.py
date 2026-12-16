@@ -26,6 +26,8 @@ from core.config_models import Parameter, PowerRail, SliceGroup, rail_index
 from core.constants import DEP_HIGH, DEP_LOW
 from core.take_rules import (
     ABS_2D,
+    ABS_ALLCOL_AND,
+    ABS_ALLCOL_OR,
     ABS_ROW,
     ALL_ROW_AND,
     ALL_ROW_OR,
@@ -64,6 +66,8 @@ _TAKE_LAYOUT: dict[str, tuple[str | None, str | None, str | None]] = {
     ROWOFF_ALLCOL_AND: ("n", "upper", "m"),
     ROWOFF_COLOFF: ("n", "m", None),
     ABS_2D: ("n", "m", None),
+    ABS_ALLCOL_OR: ("n", "upper", "m"),
+    ABS_ALLCOL_AND: ("n", "upper", "m"),
 }
 _FORM_BY_ID = {form.id: form for form in all_forms()}
 _FORM_HELP = {
@@ -76,10 +80,12 @@ _FORM_HELP = {
     ROWOFF_ALLCOL_AND: "Row + all col AND：row 偏移 n 後，取該列 col 下界 m 到上界之間的 AND",
     ROWOFF_COLOFF: "Row + col offset：row 偏移 n，col 偏移 m",
     ABS_2D: "Absolute row+col：row 固定索引 n，col 固定索引 m",
+    ABS_ALLCOL_OR: "Abs row + all col OR：row 固定索引 n，取該列 col 下界 m 到上界之間的 OR",
+    ABS_ALLCOL_AND: "Abs row + all col AND：row 固定索引 n，取該列 col 下界 m 到上界之間的 AND",
 }
 # All 軸下界的欄位：1D 全 AND/OR 用 n，2D 全 col 用 m；上下界限制在 0..Max-1。
 _ONE_DIM_ALL_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR})
-_COL_ALL_FORMS = frozenset({ROWOFF_ALLCOL_AND, ROWOFF_ALLCOL_OR})
+_COL_ALL_FORMS = frozenset({ROWOFF_ALLCOL_AND, ROWOFF_ALLCOL_OR, ABS_ALLCOL_AND, ABS_ALLCOL_OR})
 _INT32_MIN = -2_147_483_648
 _INT32_MAX = 2_147_483_647
 
@@ -848,7 +854,7 @@ class ConditionSectionWidget(QWidget):
         if dep_ndim < 1:
             return None
 
-        # 純量 owner 沒有 gv 迴圈變數，take_forms 只回固定索引形狀（ABS_ROW／ABS_2D），預設索引 0。
+        # 純量 owner 沒有 gv 迴圈變數，take_forms 只回固定索引與 All 形狀（無相對偏移），預設為固定索引 0。
         forms = take_forms(owner_ndim, dep_ndim)
         if not forms:
             return None

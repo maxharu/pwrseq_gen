@@ -45,6 +45,9 @@ from core.config_models import (
 )
 from core.constants import DEP_HIGH
 from core.take_rules import (
+    ABS_2D,
+    ABS_ALLCOL_AND,
+    ABS_ALLCOL_OR,
     ABS_ROW,
     ALL_ROW_AND,
     ALL_ROW_OR,
@@ -2667,8 +2670,8 @@ def test_always_on_top_before_show_sets_flag_without_showing(window):
     assert not window.isVisible()
 
 
-def test_scalar_owner_take_dropdown_offers_only_fixed_index(window, tmp_path):
-    # 純量 owner 也能設定 Take：依賴為 1 維向量時下拉只有固定索引 ABS_ROW，改索引會寫回 Take。
+def test_scalar_owner_take_dropdown_offers_fixed_index_and_all_for_1d(window, tmp_path):
+    # 純量 owner 也能設定 Take：依賴為 1 維向量時下拉有固定索引與 All AND／OR（無相對偏移），改索引會寫回 Take。
     out = PowerRail(
         "OUT", seq_type="output", depends_on_hi_groups=[["VOUT"]],
         depends_on_hi_take_groups=[[form_to_take(ABS_ROW, 0, 0)]],
@@ -2682,11 +2685,43 @@ def test_scalar_owner_take_dropdown_offers_only_fixed_index(window, tmp_path):
 
     selector = window.condition_editor.findChild(QComboBox, "conditionTake-0-0")
     assert selector is not None
-    assert [selector.itemData(i) for i in range(selector.count())] == [ABS_ROW]
+    assert [selector.itemData(i) for i in range(selector.count())] == [ABS_ROW, ALL_ROW_AND, ALL_ROW_OR]
     take_index = window.condition_editor.findChild(QSpinBox, "takeN-0-0")
     assert take_index is not None
     take_index.setValue(2)
     assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ROW, 2, 0)]]
+    selector.setCurrentIndex(selector.findData(ALL_ROW_OR))
+    assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ALL_ROW_OR, 2, 0)]]
+
+
+def test_scalar_owner_take_dropdown_offers_fixed_row_all_col_for_2d(window, tmp_path):
+    # 純量 owner 引用 2 維向量：固定索引 + 「固定 row + All col」AND／OR（Row index、Col lower、Col upper）。
+    sizes = {"R": 3, "C": 4}
+    out = PowerRail(
+        "OUT", seq_type="output", depends_on_hi_groups=[["BUS"]],
+        depends_on_hi_take_groups=[[form_to_take(ABS_2D, 0, 0)]],
+    )
+    config = dim_config([out, *dim_group("BUS", "output", ["R", "C"], sizes)], sizes)
+    path = tmp_path / "scalar-owner-take-2d.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+
+    selector = window.condition_editor.findChild(QComboBox, "conditionTake-0-0")
+    assert [selector.itemData(i) for i in range(selector.count())] == [ABS_2D, ABS_ALLCOL_OR, ABS_ALLCOL_AND]
+    selector.setCurrentIndex(selector.findData(ABS_ALLCOL_AND))
+    row_index = window.condition_editor.findChild(QSpinBox, "takeN-0-0")
+    col_lower = window.condition_editor.findChild(QSpinBox, "takeM-0-0")
+    assert window.condition_editor.findChild(QLabel, "takeNLabel-0-0").text() == "Row index"
+    assert window.condition_editor.findChild(QLabel, "takeMLabel-0-0").text() == "Col lower"
+    row_index.setValue(2)
+    col_lower.setValue(1)
+    assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ALLCOL_AND, 2, 1)]]
+    upper = window.condition_editor.findChild(QSpinBox, "takeUpper-0-0")
+    upper.setValue(2)
+    assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ALLCOL_AND, 2, 1, 2)]]
+
 
 def _open_mixed_take_owner(window, tmp_path, name):
     # 向量 OUT[0] 的 hi 條件：第一組 A（1D）、B（2D）、CV（1D）並列，第二組只有 A；

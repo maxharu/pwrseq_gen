@@ -23,7 +23,9 @@ ROWOFF_SPEC_COL = "rowoff_spec_col"    # 2 維：row 偏移 + Specific col m
 ROWOFF_ALLCOL_OR = "rowoff_allcol_or"  # 2 維：row 偏移 + All col OR
 ROWOFF_ALLCOL_AND = "rowoff_allcol_and"  # 2 維：row 偏移 + All col AND
 ROWOFF_COLOFF = "rowoff_coloff"        # 2 維(輸出2維)：row 偏移 + col 偏移 gv_col±m
-ABS_2D = "abs_2d"                      # 2 維：指定絕對 row 索引 n + col 索引 m（純量 owner 只能用這類固定索引）
+ABS_2D = "abs_2d"                      # 2 維：指定絕對 row 索引 n + col 索引 m（純量 owner 的固定索引）
+ABS_ALLCOL_OR = "abs_allcol_or"        # 2 維（純量 owner）：固定 row 索引 n + All col OR
+ABS_ALLCOL_AND = "abs_allcol_and"      # 2 維（純量 owner）：固定 row 索引 n + All col AND
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,11 @@ _FORMS = {
     ROWOFF_COLOFF: TakeForm(ROWOFF_COLOFF, "Row + col offset",
                             (("n", "Row offset"), ("m", "Col offset"))),
     ABS_2D: TakeForm(ABS_2D, "Absolute row+col", (("n", "Row index"), ("m", "Col index"))),
+    # 純量 owner 沒有 gv_row，row 是固定索引；col 下界複用 m slot（同 ROWOFF_ALLCOL_*）
+    ABS_ALLCOL_OR: TakeForm(ABS_ALLCOL_OR, "Abs row + all col OR",
+                            (("n", "Row index"), ("m", "Col lower"))),
+    ABS_ALLCOL_AND: TakeForm(ABS_ALLCOL_AND, "Abs row + all col AND",
+                             (("n", "Row index"), ("m", "Col lower"))),
 }
 
 
@@ -62,8 +69,9 @@ def take_forms(out_ndim: int, dep_ndim: int) -> list[TakeForm]:
     """回合法取法形狀清單（§3.4/§3.5 已收斂）。dep 0 維回空（直接引用）。"""
     if dep_ndim <= 0:
         return []
-    if out_ndim == 0:  # 純量 owner 沒有 gv 迴圈變數，只能用固定索引（Q8）
-        return [_FORMS[ABS_ROW]] if dep_ndim == 1 else [_FORMS[ABS_2D]]
+    if out_ndim == 0:  # 純量 owner 沒有 gv 迴圈變數：固定索引，或對 All 軸歸約
+        ids = [ABS_ROW, ALL_ROW_AND, ALL_ROW_OR] if dep_ndim == 1 else [ABS_2D, ABS_ALLCOL_OR, ABS_ALLCOL_AND]
+        return [_FORMS[i] for i in ids]
     if dep_ndim == 1:
         return [_FORMS[i] for i in (REL_ROW, ABS_ROW, ALL_ROW_AND, ALL_ROW_OR)]
     # dep 2 維
@@ -110,7 +118,8 @@ def _col_expr(m: int) -> str:
     return f"{GV_COL}+{m}" if m > 0 else f"{GV_COL}{m}"
 
 
-_UPPER_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND})
+_UPPER_FORMS = frozenset({ALL_ROW_AND, ALL_ROW_OR, ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND,
+                          ABS_ALLCOL_OR, ABS_ALLCOL_AND})
 
 
 def has_upper_bound(form_id: str | None) -> bool:
@@ -141,13 +150,14 @@ def form_to_take(form_id: str | None, n: int = 0, m: int = 0, upper: int | None 
     if form_id == ROWOFF_SPEC_COL:
         return {"row": {"kind": "specific", "index": _row_expr(n)},
                 "col": {"kind": "specific", "index": str(m)}}
-    if form_id in (ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND):
-        col = {"kind": "all", "op": "or" if form_id == ROWOFF_ALLCOL_OR else "and"}
+    if form_id in (ROWOFF_ALLCOL_OR, ROWOFF_ALLCOL_AND, ABS_ALLCOL_OR, ABS_ALLCOL_AND):
+        col = {"kind": "all", "op": "or" if form_id in (ROWOFF_ALLCOL_OR, ABS_ALLCOL_OR) else "and"}
         if m:
             col["lower"] = m  # col 下界，只在非零時寫入（m=0 的輸出與舊格式不變）
         if upper is not None:
             col["upper"] = upper
-        return {"row": {"kind": "specific", "index": _row_expr(n)}, "col": col}
+        row_index = str(n) if form_id in (ABS_ALLCOL_OR, ABS_ALLCOL_AND) else _row_expr(n)
+        return {"row": {"kind": "specific", "index": row_index}, "col": col}
     if form_id == ROWOFF_COLOFF:
         return {"row": {"kind": "specific", "index": _row_expr(n)},
                 "col": {"kind": "specific", "index": _col_expr(m)}}
@@ -190,6 +200,9 @@ def take_to_form(take: dict | None) -> tuple[str | None, int, int]:
     ridx = str(row.get("index", GV_ROW)) if rkind != "same" else GV_ROW
     ckind = col.get("kind", "same")
     if rkind == "specific" and not ridx.startswith(GV_ROW):
+        if col.get("kind") == "all":  # 純量 owner：固定 row + All col
+            lower = int(col.get("lower", 0))
+            return (ABS_ALLCOL_AND if col.get("op") == "and" else ABS_ALLCOL_OR, int(ridx), lower)
         cidx = str(col.get("index", ""))
         if ckind != "specific" or cidx.startswith(GV_COL):
             raise ValueError("2 維固定 row 索引需搭配固定 col 索引")

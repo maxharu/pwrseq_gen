@@ -3,7 +3,7 @@
 對應 ROADMAP「進行中（C generator 補齊）」Step 4：
 - 2 維：結構成員、static 初始化、`pwrcell_Init`、`pwrcell_handle`、GPIO 表、條件迴圈、no-cell 驅動、
   take 讀取、slice 述詞全部以 `[row][col]` 表示；迴圈為巢狀 `for (r…) for (c…)`。
-- 陣列大小與迴圈上限取 `dim_params` 的參數名（`[NR][NC]`、`i < N`），不展開成數字。
+- 陣列大小與迴圈上限取 `dim_params` 的參數名（`[NR][NC]`、`r < N`），不展開成數字。
 - GPIO 巨集名維持流水號（`VV_0_PORT…`），表依 row-major 排成二維。
 """
 import os

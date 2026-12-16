@@ -52,8 +52,8 @@ _pwrseq_vec_var pwrseq_vec_var = {
 //********************************************************//
 void pwrseq_vec_Init(void)
 {
-    for (UINT8 i = 0; i < N; i++)
-        pwrcell_Init(&pwrseq_vec_var.vout[i]);
+    for (UINT8 r = 0; r < N; r++)
+        pwrcell_Init(&pwrseq_vec_var.vout[r]);
 
     pwrseq_vec_var.time_isr.t_1us = 0;
     pwrseq_vec_var.time.t_1us     = 0;
@@ -83,15 +83,15 @@ UINT32 IRQ = m_oemsys_getIrq();
     }
 
     // Power cell handlers begin ////////////////////////////////////////////////////
-    for (UINT8 i = 0; i < N; i++)
+    for (UINT8 r = 0; r < N; r++)
     {
-        pwrseq_vec_var.vout[i].hi.condition    = (oemgpio_DI_Get(EN));
-        pwrseq_vec_var.vout[i].lo.condition    = 0;
-        pwrseq_vec_var.vout[i].force.condition = 0;
+        pwrseq_vec_var.vout[r].hi.condition    = (oemgpio_DI_Get(EN));
+        pwrseq_vec_var.vout[r].lo.condition    = 0;
+        pwrseq_vec_var.vout[r].force.condition = 0;
     }
 
-    for (UINT8 i = 0; i < N; i++)
-        pwrcell_handle(&pwrseq_vec_var.vout[i], pwrseq_vec_var.time.t_1us, pwrseq_vec_var.time.t_1us, vout_gpio[i].port, vout_gpio[i].pin);
+    for (UINT8 r = 0; r < N; r++)
+        pwrcell_handle(&pwrseq_vec_var.vout[r], pwrseq_vec_var.time.t_1us, pwrseq_vec_var.time.t_1us, vout_gpio[r].port, vout_gpio[r].pin);
     // Power cell handlers end //////////////////////////////////////////////////////
 
     pwrseq_vec_var.time.t_1us = 0;
