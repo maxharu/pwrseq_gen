@@ -105,7 +105,7 @@ class TestDimVectorLoops:
                         head_kw=dict(depends_on_hi_groups=[["EN"]]))
         rails[-1].depends_on_force_groups = [["EN"]]  # bit1 自己的 force：不生效
         out = _gen(_dim_cfg(rails))
-        assert "for (UINT8 i = 0; i < 2; i++)" in out
+        assert "for (UINT8 i = 0; i < N; i++)" in out
         assert "vout[i].force.condition" in out
         assert "vout[1].force" not in out
         assert "vout[0].hi" not in out
@@ -125,8 +125,8 @@ class TestDimVectorLoops:
         rails += _elems("W", "internal", 2, head_kw=dict(depends_on_hi_groups=[["EN"]]))
         rails.append(PowerRail("OUT", "output", depends_on_hi=["EN"]))
         out = _gen(_dim_cfg(rails))
-        assert "UINT8 w[2];" in out
-        assert "for (UINT8 i = 0; i < 2; i++)" in out
+        assert "UINT8 w[N];" in out
+        assert "for (UINT8 i = 0; i < N; i++)" in out
         assert f"{VAR}.w[i] = (oemgpio_DI_Get(EN));" in out
 
     def test_no_cell_vector_drives_through_gpio_table_loop(self):
@@ -134,8 +134,8 @@ class TestDimVectorLoops:
         rails += _elems("NV", "output", 2, head_kw=dict(depends_on_hi_groups=[["EN"]]),
                         cell_enable=False)
         out = _gen(_dim_cfg(rails))
-        assert "static const pwrseq_gpio_ref_t nv_gpio[2] = " in out
-        assert "for (UINT8 i = 0; i < 2; i++)" in out
+        assert "static const pwrseq_gpio_ref_t nv_gpio[N] = " in out
+        assert "for (UINT8 i = 0; i < N; i++)" in out
         drive = [ln for ln in out.splitlines() if "oemgpio_DO_High(nv_gpio[i].port, nv_gpio[i].pin)" in ln]
         assert len(drive) == 1
         assert "oemgpio_DI_Get(EN)" in drive[0]

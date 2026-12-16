@@ -25,7 +25,7 @@
 //********************************************************//
 typedef struct
 {
-    pwrcell_t vout[2];
+    pwrcell_t vout[N];
     struct
     {
         UINT8 t_1us:1;
@@ -68,7 +68,7 @@ void pwrseq_vec_timer_1us_ISR(void)
 // GPIO Reference Table                                   //
 //********************************************************//
 typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;
-static const pwrseq_gpio_ref_t vout_gpio[2] = { { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };
+static const pwrseq_gpio_ref_t vout_gpio[N] = { { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };
 
 void pwrseq_vec_mainLoop(void)
 {
@@ -83,14 +83,14 @@ UINT32 IRQ = m_oemsys_getIrq();
     }
 
     // Power cell handlers begin ////////////////////////////////////////////////////
-    for (UINT8 i = 0; i < 2; i++)
+    for (UINT8 i = 0; i < N; i++)
     {
         pwrseq_vec_var.vout[i].hi.condition    = (oemgpio_DI_Get(EN));
         pwrseq_vec_var.vout[i].lo.condition    = 0;
         pwrseq_vec_var.vout[i].force.condition = 0;
     }
 
-    for (UINT8 i = 0; i < 2; i++)
+    for (UINT8 i = 0; i < N; i++)
         pwrcell_handle(&pwrseq_vec_var.vout[i], pwrseq_vec_var.time.t_1us, pwrseq_vec_var.time.t_1us, vout_gpio[i].port, vout_gpio[i].pin);
     // Power cell handlers end //////////////////////////////////////////////////////
 

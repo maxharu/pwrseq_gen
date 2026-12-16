@@ -123,11 +123,13 @@ class TestTwoDimAxes:
 
     def test_col_axis_uses_col_term(self):
         out = generate_c(self._cfg2([0], "col"), FILE)
-        assert "if ((i % 4) == 0)" in out
+        assert "if (c == 0)" in out
+        assert "(i % 4)" not in out
 
     def test_row_axis_uses_row_term(self):
         out = generate_c(self._cfg2([1], "row"), FILE)
-        assert "if ((i / 4) == 1)" in out
+        assert "if (r == 1)" in out
+        assert "(i / 4)" not in out
 
 
 # ---- 共用模型一致性：每個元素選中的 C 分支 == branch_source 的分支 ----

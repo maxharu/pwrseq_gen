@@ -18,20 +18,33 @@ from core.config_models import PowerRail, PowerSeqConfig, SliceGroup, eval_width
 from core.group_logic import c_intra_expr
 from core.naming import internal_sig, safe_name
 from core.take_expr import ALL, SAME
+from core.vector_lower import unflatten
 
 
 def _gpio_macro(name: str) -> str:
     return safe_name(name).upper()
 
 
-def _c_member(rail: PowerRail) -> str:
-    """rail 在 C 結構裡的引用名（甲案）：群組 bit → 陣列索引 `base[i]`；非群組 → 成員名。
+def _subscript(*terms: object) -> str:
+    """下標串：`_subscript("r", 1)` → `[r][1]`。"""
+    return "".join(f"[{t}]" for t in terms)
 
-    C 把 vector 收合成 `pwrcell_t base[N]`，所以 init / handle / 條件賦值、以及條件式裡引用
-    另一個 bit 的 `.condition`，一律走索引而非舊的 `base_i` 成員名。宣告那一行（含 N）另外處理。
+
+def _dims(rail: PowerRail, params) -> list[str]:
+    """C 陣列各軸的大小：取 dim_params 的參數名；無維度資訊的群組退回 width_expr 的數值。"""
+    return list(rail.dim_params) or [str(eval_width(rail.width_expr, params))]
+
+
+def _c_member(rail: PowerRail, params) -> str:
+    """rail 在 C 結構裡的引用名（甲案）：群組 bit → 陣列索引；非群組 → 成員名。
+
+    C 把 vector 收合成 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`），所以 init / handle / 條件賦值、
+    以及條件式裡引用另一個 bit 的 `.condition`，一律走索引（1 維 `base[i]`、2 維 `base[r][c]`，
+    row-major）而非舊的 `base_i` 成員名。宣告那一行（含大小）另外處理。
     """
     if rail.group_base is not None:
-        return f"{internal_sig(rail.group_base)}[{rail.bit_index}]"
+        row, col = unflatten(rail.bit_index, list(rail.dim_params), params)
+        return internal_sig(rail.group_base) + _subscript(*(t for t in (row, col) if t is not None))
     return internal_sig(rail.name)
 
 
@@ -46,9 +59,9 @@ def _has_struct_member(rail: PowerRail) -> bool:
 
 
 def _decl_name(rail: PowerRail, params) -> str:
-    """結構成員宣告名：群組 head → `base[N]`，其餘 → 成員名。"""
+    """結構成員宣告名：群組 head → `base[N]`（2 維 `base[NR][NC]`），其餘 → 成員名。"""
     if rail.group_base is not None:
-        return f"{internal_sig(rail.group_base)}[{eval_width(rail.width_expr, params)}]"
+        return internal_sig(rail.group_base) + _subscript(*_dims(rail, params))
     return internal_sig(rail.name)
 
 
@@ -103,56 +116,57 @@ def _collect_used_time_fields(config: PowerSeqConfig, sequenced: list[PowerRail]
     return result
 
 
-def _wrap(term: str) -> str:
-    """索引算式需要時加括號（進 `*M` 或與其他項相加時優先權才正確）；已整體括住者不重複加。"""
-    if re.fullmatch(r"[A-Za-z_]\w*|\d+", term) or _enclosed(term):
-        return term
-    return f"({term})"
-
-
-def _enclosed(term: str) -> bool:
-    """term 是否整體被同一對括號包住（如 `(i / 2)`，而 `(i / 2)*2` 不是）。"""
-    if not (term.startswith("(") and term.endswith(")")):
-        return False
-    depth = 0
-    for pos, ch in enumerate(term):
-        depth += (ch == "(") - (ch == ")")
-        if depth == 0 and pos != len(term) - 1:
-            return False
-    return True
-
-
 def _elem_read(var_name: str, name_to_rail: dict[str, PowerRail], base: str, use: str,
-               idx: str) -> str:
-    """vector base 的第 idx 個元素（idx 為 C 運算式）在 use 下的讀法。
+               sub: str) -> str:
+    """vector base 的某個元素（sub 為下標串，如 `[i]`、`[r][c]`）在 use 下的讀法。
 
-    level：internal → struct 成員（UINT8 陣列）；其餘 → GPIO 參考表 `base_gpio[idx]`。
+    level：internal → struct 成員（UINT8 陣列）；其餘 → GPIO 參考表 `base_gpio<sub>`。
     hi/lo/force → 該元素 pwrcell 的 `.condition`。
     """
     member = internal_sig(base)
     if use == "level":
         head = name_to_rail.get(base)
         if head is not None and head.seq_type == "internal":
-            return f"{var_name}.{member}[{idx}]"
+            return f"{var_name}.{member}{sub}"
         tbl = f"{member}_gpio"
-        return f"oemgpio_DI_Get({tbl}[{idx}].port, {tbl}[{idx}].pin)"
-    return f"{var_name}.{member}[{idx}].{use}.condition"
+        return f"oemgpio_DI_Get({tbl}{sub}.port, {tbl}{sub}.pin)"
+    return f"{var_name}.{member}{sub}.{use}.condition"
 
 
-def _reduce_helper_lines(name: str, op: str, elem: str) -> list[str]:
-    """All 歸約的 static 輔助函式：對 [start, start+n) 逐元素取 and／or。"""
+def _reduce_helper_lines(name: str, op: str, elem: str, ndim: int) -> list[str]:
+    """All 歸約的 static 輔助函式：對元素逐一取 and／or。
+
+    1 維：`(start, n)` 走 [start, start+n)；2 維：矩形視窗 `(row_start, row_n, col_start, col_n)`，
+    內部以 `[r][c]` 巢狀迴圈（elem 為該下標的讀法）。
+    """
     if op == "and":
         test, tail = f"if (!({elem})) return 0;", "return 1;"
     else:
         test, tail = f"if ({elem}) return 1;", "return 0;"
+    if ndim == 1:
+        return [
+            f"static UINT8 {name}(UINT8 start, UINT8 n)",
+            "{",
+            "    UINT8 k;",
+            "",
+            "    for (k = 0; k < n; k++)",
+            "    {",
+            f"        {test}",
+            "    }",
+            f"    {tail}",
+            "}",
+        ]
     return [
-        f"static UINT8 {name}(UINT8 start, UINT8 n)",
+        f"static UINT8 {name}(UINT8 row_start, UINT8 row_n, UINT8 col_start, UINT8 col_n)",
         "{",
-        "    UINT8 k;",
+        "    UINT8 r, c;",
         "",
-        "    for (k = 0; k < n; k++)",
+        "    for (r = row_start; r < row_start + row_n; r++)",
         "    {",
-        f"        {test}",
+        "        for (c = col_start; c < col_start + col_n; c++)",
+        "        {",
+        f"            {test}",
+        "        }",
         "    }",
         f"    {tail}",
         "}",
@@ -184,13 +198,13 @@ class _CCond(CondVisitor):
         # internal 沒有 GPIO，準位即其 struct 成員的值（上一拍寫入，見 ROADMAP 已知差異）。
         rail = self.name_to_rail.get(name)
         if rail is not None and rail.seq_type == "internal":
-            return f"{self.var_name}.{_c_member(rail)}"
+            return f"{self.var_name}.{_c_member(rail, self.params)}"
         return f"oemgpio_DI_Get({_gpio_macro(name)})"
 
     def cond(self, name: str, kind: str) -> str:
-        # vector bit 的 .condition 要走陣列索引（base[i]），與結構宣告一致
+        # vector bit 的 .condition 要走陣列索引（base[i]／base[r][c]），與結構宣告一致
         rail = self.name_to_rail.get(name)
-        member = _c_member(rail) if rail is not None else internal_sig(name)
+        member = _c_member(rail, self.params) if rail is not None else internal_sig(name)
         return f"{self.var_name}.{member}.{kind}.condition"
 
     def invert(self, operand: str) -> str:
@@ -217,52 +231,56 @@ class _CCond(CondVisitor):
                 expr = re.sub(rf"\b{name}\b", c, expr)
         return expr
 
-    def _reduce(self, node: TakeRef, op: str, start: str, count: int) -> str:
-        """All 歸約 → 呼叫 static 輔助函式；同名只輸出一次。"""
+    def _count(self, size: str, lower: int, upper: int | None) -> str:
+        """All 軸的元素個數：整條軸（lower=0、無上界）用參數名 size，其餘為數字。"""
+        if lower == 0 and upper is None:
+            return size
+        hi = eval_width(size, self.params) - 1 if upper is None else upper
+        return str(hi - lower + 1)
+
+    def _reduce(self, node: TakeRef, op: str, args: list[str]) -> str:
+        """All 歸約 → 呼叫 static 輔助函式；同名只輸出一次。
+
+        1 維 args＝(start, n)；2 維 args＝(row_start, row_n, col_start, col_n)。
+        """
         name = f"pwrseq_{op}_{internal_sig(node.base)}_{node.use}"
         if name not in self.helpers:
-            elem = _elem_read(self.var_name, self.name_to_rail, node.base, node.use, "start + k")
-            self.helpers[name] = _reduce_helper_lines(name, op, elem)
-        return f"{name}({start}, {count})"
+            sub = "[start + k]" if node.ref_ndim == 1 else "[r][c]"
+            elem = _elem_read(self.var_name, self.name_to_rail, node.base, node.use, sub)
+            self.helpers[name] = _reduce_helper_lines(name, op, elem, node.ref_ndim)
+        return f"{name}({', '.join(args)})"
 
     def take_ref(self, node: TakeRef) -> str:
-        """維度 vector 的 take 引用葉：單一元素直接索引，All 歸約走輔助函式（連續區間）。"""
+        """維度 vector 的 take 引用葉：單一元素直接索引，All 歸約走輔助函式（連續區間／矩形視窗）。"""
         if node.ref_ndim == 1:
             row = node.row
             if row.kind == ALL:
-                n = eval_width(node.row_size, self.params)
-                hi = n - 1 if row.upper is None else row.upper
-                return self._reduce(node, row.op, str(row.lower), hi - row.lower + 1)
+                count = self._count(node.row_size, row.lower, row.upper)
+                return self._reduce(node, row.op, [str(row.lower), count])
             idx = self._index(row, "gv_row", self.row_c)
-            return _elem_read(self.var_name, self.name_to_rail, node.base, node.use, idx)
+            return _elem_read(self.var_name, self.name_to_rail, node.base, node.use, _subscript(idx))
 
         row, col = node.row, node.col
-        m = eval_width(node.col_size, self.params)
         if row.kind == ALL and col.kind == ALL:
             if row.op != col.op:
                 raise ValueError("All row 與 All col 的歸約 op 需一致")
-            total = eval_width(node.row_size, self.params) * m
-            return self._reduce(node, row.op, "0", total)
+            return self._reduce(node, row.op, ["0", node.row_size, "0", node.col_size])
         if row.kind == ALL:
             raise ValueError("All row 搭配逐 col 為跨步歸約（strided），此步尚不支援")
         row_term = self._index(row, "gv_row", self.row_c)
-        if col.kind == ALL:  # row 單點 + col 範圍 → 同一列內的連續窗
-            hi = m - 1 if col.upper is None else col.upper
-            start = f"{_wrap(row_term)}*{m}" + (f" + {col.lower}" if col.lower else "")
-            return self._reduce(node, col.op, start, hi - col.lower + 1)
+        if col.kind == ALL:  # row 單點 + col 範圍 → 同一列內的視窗
+            count = self._count(node.col_size, col.lower, col.upper)
+            return self._reduce(node, col.op, [row_term, "1", str(col.lower), count])
         col_term = self._index(col, "gv_col", self.col_c)
-        idx = f"{_wrap(row_term)}*{m} + {_wrap(col_term)}"  # row-major 扁平索引
-        return _elem_read(self.var_name, self.name_to_rail, node.base, node.use, idx)
+        return _elem_read(self.var_name, self.name_to_rail, node.base, node.use,
+                          _subscript(row_term, col_term))
 
 
 def _loop_renderer(r: PowerRail, var_name: str, name_to_rail: dict[str, PowerRail],
                    params, helpers: dict[str, list[str]]) -> _CCond:
-    """vector 元素迴圈（for i）內的渲染器：gv_row／gv_col 以 `i` 的 C 運算式代入（2 維 row-major）。"""
-    dims = list(r.dim_params)
-    if len(dims) >= 2:
-        m = eval_width(dims[1], params)
-        return _CCond(var_name, name_to_rail, params=params, row_c=f"(i / {m})",
-                      col_c=f"(i % {m})", helpers=helpers)
+    """vector 元素迴圈內的渲染器：gv_row／gv_col 以迴圈變數代入（1 維 `i`；2 維 `r`／`c`）。"""
+    if len(r.dim_params) >= 2:
+        return _CCond(var_name, name_to_rail, params=params, row_c="r", col_c="c", helpers=helpers)
     return _CCond(var_name, name_to_rail, params=params, row_c="i", helpers=helpers)
 
 
@@ -297,6 +315,27 @@ def _slice_branches(rail: PowerRail, kinds: tuple[str, ...], name_to_rail: dict[
     branches.append((None, {k: resolve_condition(rail, k, name_to_rail).accept(renderer)
                             for k in kinds}))
     return branches
+
+
+def _loop_axes(rail: PowerRail, params) -> list[tuple[str, str]]:
+    """vector 元素迴圈的各軸 (迴圈變數, 上限)：1 維 `i`；2 維 `r`、`c`（上限為參數名）。"""
+    dims = _dims(rail, params)
+    names = ("r", "c") if len(dims) >= 2 else ("i",)
+    return list(zip(names, dims))
+
+
+def _emit_loop(lines: list[str], indent: str, axes: list[tuple[str, str]], body,
+               *, braces: bool = True) -> None:
+    """輸出（巢狀）for 迴圈；body(內層縮排) 在最內層呼叫。braces=False 時迴圈本體為單一陳述式。"""
+    for depth, (var, bound) in enumerate(axes):
+        pad = indent + "    " * depth
+        lines.append(f"{pad}for (UINT8 {var} = 0; {var} < {bound}; {var}++)")
+        if braces:
+            lines.append(f"{pad}{{")
+    body(indent + "    " * len(axes))
+    if braces:
+        for depth in reversed(range(len(axes))):
+            lines.append(f"{indent}{'    ' * depth}}}")
 
 
 def _emit_branches(lines: list[str], indent: str, branches, stmts) -> None:
@@ -466,12 +505,12 @@ def generate_c(
 
     # Static initializer
     lines.append(f"{type_name} {var_name} = {{")
-    w_init = max((len(_c_member(r)) for r in sequenced), default=0)
+    w_init = max((len(_c_member(r, config.parameters)) for r in sequenced), default=0)
     w_chi = max((len(str(r.cycle_hi)) for r in sequenced), default=1)
     w_clo = max((len(str(r.cycle_lo)) for r in sequenced), default=1)
     w_polar = max((len(str(getattr(r, "force_val", 0))) for r in sequenced), default=1)
     for i, r in enumerate(sequenced):
-        m = _c_member(r)
+        m = _c_member(r, config.parameters)
         comma = "," if i < len(sequenced) - 1 else ""
         hi_c = str(r.cycle_hi).rjust(w_chi)
         lo_c = str(r.cycle_lo).rjust(w_clo)
@@ -494,9 +533,9 @@ def generate_c(
     ))
     lines.append(f"void {prefix}_Init(void)")
     lines.append("{")
-    w_init_call = max((len(_c_member(r)) for r in sequenced), default=0)
+    w_init_call = max((len(_c_member(r, config.parameters)) for r in sequenced), default=0)
     for r in sequenced:
-        m = _c_member(r)
+        m = _c_member(r, config.parameters)
         lines.append(f"    pwrcell_Init(&{var_name}.{m.ljust(w_init_call)});")
     if time_fields:
         lines.append("")
@@ -535,11 +574,18 @@ def generate_c(
         lines.append("typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;")
         for base, bits in vector_groups:
             tbl = f"{internal_sig(base)}_gpio"
-            n = eval_width(bits[0].width_expr, config.parameters)
-            entries = ", ".join(
-                f"{{ {_gpio_macro(b.name)}_PORT, {_gpio_macro(b.name)}_BIT }}" for b in bits
-            )
-            lines.append(f"static const pwrseq_gpio_ref_t {tbl}[{n}] = {{ {entries} }};")
+            dims = _dims(bits[0], config.parameters)
+            entries = [f"{{ {_gpio_macro(b.name)}_PORT, {_gpio_macro(b.name)}_BIT }}" for b in bits]
+            if len(dims) < 2:
+                lines.append(f"static const pwrseq_gpio_ref_t {tbl}{_subscript(*dims)} = "
+                             f"{{ {', '.join(entries)} }};")
+                continue
+            # 2 維：row-major 排成二維，一個 row 一行。
+            m = eval_width(dims[1], config.parameters)
+            rows = [f"    {{ {', '.join(entries[i:i + m])} }}" for i in range(0, len(entries), m)]
+            lines.append(f"static const pwrseq_gpio_ref_t {tbl}{_subscript(*dims)} = {{")
+            lines.append(",\n".join(rows))
+            lines.append("};")
         lines.append("")
 
     # mainLoop（All 歸約的輔助函式於渲染完畢後插在此行之前，見下方）
@@ -561,7 +607,7 @@ def generate_c(
 
     lines.append(_C_HANDLER_BEGIN)
 
-    w_cell = max((len(_c_member(r)) for r in sequenced), default=0)
+    w_cell = max((len(_c_member(r, config.parameters)) for r in sequenced), default=0)
     helpers: dict[str, list[str]] = {}
     scalar_renderer = _CCond(var_name, name_to_rail, params=config.parameters, helpers=helpers)
 
@@ -580,7 +626,7 @@ def generate_c(
         kinds = ("hi", "lo", "force") if r.has_pseqcell else ("hi",)
         branches = _slice_branches(r, kinds, name_to_rail, renderer, config.parameters)
         if r.has_pseqcell and r.group_base is None:
-            s = _c_member(r)
+            s = _c_member(r, config.parameters)
             _emit_branches(lines, "    ", branches, lambda p: [
                 f"{var_name}.{s.ljust(w_cell)}.hi.condition    = {p['hi']};",
                 f"{var_name}.{s.ljust(w_cell)}.lo.condition    = {p['lo']};",
@@ -589,35 +635,31 @@ def generate_c(
             lines.append("")
         elif r.has_pseqcell:
             base = internal_sig(r.group_base)
-            n = eval_width(r.width_expr, config.parameters)
-            lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
-            lines.append("    {")
-            _emit_branches(lines, "        ", branches, lambda p: [
-                f"{var_name}.{base}[i].hi.condition    = {p['hi']};",
-                f"{var_name}.{base}[i].lo.condition    = {p['lo']};",
-                f"{var_name}.{base}[i].force.condition = {p['force']};",
-            ])
-            lines.append("    }")
+            axes = _loop_axes(r, config.parameters)
+            sub = _subscript(*(v for v, _ in axes))
+            _emit_loop(lines, "    ", axes, lambda pad: _emit_branches(lines, pad, branches, lambda p: [
+                f"{var_name}.{base}{sub}.hi.condition    = {p['hi']};",
+                f"{var_name}.{base}{sub}.lo.condition    = {p['lo']};",
+                f"{var_name}.{base}{sub}.force.condition = {p['force']};",
+            ]))
             lines.append("")
         elif r.group_base is None:
             _emit_branches(lines, "    ", branches,
-                           lambda p: [f"{var_name}.{_c_member(r)} = {p['hi']};"])
+                           lambda p: [f"{var_name}.{_c_member(r, config.parameters)} = {p['hi']};"])
             lines.append("")
         else:
             base = internal_sig(r.group_base)
-            n = eval_width(r.width_expr, config.parameters)
-            lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
-            lines.append("    {")
-            _emit_branches(lines, "        ", branches,
-                           lambda p: [f"{var_name}.{base}[i] = {p['hi']};"])
-            lines.append("    }")
+            axes = _loop_axes(r, config.parameters)
+            sub = _subscript(*(v for v, _ in axes))
+            _emit_loop(lines, "    ", axes, lambda pad: _emit_branches(
+                lines, pad, branches, lambda p: [f"{var_name}.{base}{sub} = {p['hi']};"]))
             lines.append("")
 
     # pwrcell_handle：非 vector 逐行（引數對齊，維持原樣）；vector 收成 GPIO 表 + for 迴圈。
     # 迴圈 body 同構、只差 GPIO：time 引數（arg_hi/arg_lo）全 bit 共用，取 bit 0 代表整組。
     scalar_specs = [
         {
-            "member": _c_member(r),
+            "member": _c_member(r, config.parameters),
             "arg_hi": _pulse_time_expr(getattr(r, "pulse_hi", "default") or "default", var_name),
             "arg_lo": _pulse_time_expr(getattr(r, "pulse_lo", "default") or "default", var_name),
             "gpio": _gpio_macro(r.name),
@@ -642,14 +684,14 @@ def generate_c(
         elif r.group_base not in emitted_bases:
             emitted_bases.add(r.group_base)
             base = internal_sig(r.group_base)
-            n = eval_width(r.width_expr, config.parameters)
+            axes = _loop_axes(r, config.parameters)
+            sub = _subscript(*(v for v, _ in axes))
             arg_hi = _pulse_time_expr(getattr(r, "pulse_hi", "default") or "default", var_name)
             arg_lo = _pulse_time_expr(getattr(r, "pulse_lo", "default") or "default", var_name)
-            lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
-            lines.append(
-                f"        pwrcell_handle(&{var_name}.{base}[i], "
-                f"{arg_hi}, {arg_lo}, {base}_gpio[i].port, {base}_gpio[i].pin);"
-            )
+            _emit_loop(lines, "    ", axes, lambda pad: lines.append(
+                f"{pad}pwrcell_handle(&{var_name}.{base}{sub}, "
+                f"{arg_hi}, {arg_lo}, {base}_gpio{sub}.port, {base}_gpio{sub}.pin);"
+            ), braces=False)
 
     lines.append(_C_HANDLER_END)
     lines.append("")
@@ -667,14 +709,12 @@ def generate_c(
             ])
         else:
             base = internal_sig(r.group_base)
-            n = eval_width(r.width_expr, config.parameters)
-            lines.append(f"    for (UINT8 i = 0; i < {n}; i++)")
-            lines.append("    {")
-            _emit_branches(lines, "        ", branches, lambda p: [
-                f"if ({p['hi']}) oemgpio_DO_High({base}_gpio[i].port, {base}_gpio[i].pin);",
-                f"else oemgpio_DO_Low({base}_gpio[i].port, {base}_gpio[i].pin);",
-            ])
-            lines.append("    }")
+            axes = _loop_axes(r, config.parameters)
+            sub = _subscript(*(v for v, _ in axes))
+            _emit_loop(lines, "    ", axes, lambda pad: _emit_branches(lines, pad, branches, lambda p: [
+                f"if ({p['hi']}) oemgpio_DO_High({base}_gpio{sub}.port, {base}_gpio{sub}.pin);",
+                f"else oemgpio_DO_Low({base}_gpio{sub}.port, {base}_gpio{sub}.pin);",
+            ]))
             lines.append("")
 
     # All 歸約輔助函式：只在有用到時輸出，位於 mainLoop 之前（此時才知道用到哪些）。

@@ -96,11 +96,12 @@ class TestCParameterDefine:
         out = generate_c(_plain_config())
         assert "#define NUM_CPU" not in out
 
-    def test_body_uses_expanded_literal_n(self):
+    def test_body_uses_parameter_names(self):
         out = generate_c(_param_config())
-        # 公式寬度 NUM_CPU*2=4 → 陣列宣告用具體數值 4（甲案），不引用 #define 符號
-        assert "pwrcell_t vout[6];" in out
-        assert "vout[NUM_CPU" not in out
-        # 條件以 head 為準、整組一個 for 迴圈，上界即展開後的具體數值（ROADMAP「C generator 補齊」Step 1）
-        assert "for (UINT8 i = 0; i < 6; i++)" in out
-        assert "power_var.vout[i].hi.condition" in out
+        # 2 維陣列大小取 dim_params 的參數名（C generator Step 4），不展開成數字
+        assert "pwrcell_t vout[NUM_CPU][NUM_CPU_MEM];" in out
+        assert "pwrcell_t vout[6];" not in out
+        # 條件以 head 為準、整組一個巢狀 for 迴圈，上界為參數名
+        assert "for (UINT8 r = 0; r < NUM_CPU; r++)" in out
+        assert "for (UINT8 c = 0; c < NUM_CPU_MEM; c++)" in out
+        assert "power_var.vout[r][c].hi.condition" in out

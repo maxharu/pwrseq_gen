@@ -169,7 +169,7 @@ class TestColBackendSliceGuards:
         # C generator Step 3：col slice 以 if / else if / else 鏈輸出，述詞用元素的欄索引。
         from codegen.c_generator import generate_c
         out = generate_c(_sliced_2d_config())
-        assert "if ((i % 4) == 0)" in out
+        assert "if (c == 0)" in out
 
     def test_timing_sim_supports_col_slices(self):
         # 階段F：模擬器已支援 col slice（降階材質化成逐元素），不再丟 NotImplementedError。

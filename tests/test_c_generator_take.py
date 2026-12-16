@@ -2,7 +2,8 @@
 
 對應 ROADMAP「進行中（C generator 補齊）」Step 2：
 - 單一元素（Same／Specific）→ 直接索引：internal 讀成員、output 讀 GPIO 參考表、cond 讀 `.condition`。
-- All 歸約 → static 輔助函式 `pwrseq_<op>_<base>_<use>(start, n)`，只在用到時輸出、同名只輸出一次。
+- All 歸約 → static 輔助函式 `pwrseq_<op>_<base>_<use>`：1 維 `(start, n)`、2 維矩形視窗
+  `(row_start, row_n, col_start, col_n)`（Step 4）；只在用到時輸出、同名只輸出一次。
 - 逐元素的 C 索引與共用 take 模型（vector_lower.materialize_take）一致。
 """
 import os
@@ -101,7 +102,7 @@ class TestAllReduceHelper:
 
     def test_all_or_calls_helper_with_start_and_count(self):
         out = _gen(self._cfg_all("or"))
-        assert "pwrseq_or_bus_level(0, 4)" in out
+        assert "pwrseq_or_bus_level(0, N)" in out  # 整條軸的個數用參數名（Step 4）
 
     def test_helper_defined_once_before_mainloop(self):
         out = _gen(self._cfg_all("or"))
@@ -139,7 +140,7 @@ class TestAllReduceHelper:
         rails.append(second)
         out = _gen(_cfg(rails, {"N": 4}))
         assert out.count("static UINT8 pwrseq_or_bus_level(") == 1
-        assert out.count("pwrseq_or_bus_level(0, 4)") == 2
+        assert out.count("pwrseq_or_bus_level(0, N)") == 2
 
 
 # ---- 2 維：row/col 幾何 ----
@@ -152,7 +153,21 @@ class TestTwoDim:
         owner[0].depends_on_hi_use_groups = [["level"]]
         owner[0].depends_on_hi_take_groups = [[form_to_take(ROWOFF_ALLCOL_OR, 0, 0)]]
         out = _gen(_cfg(rails + owner, {"NR": 2, "NC": 2}))
-        assert "pwrseq_or_bus_level((i / 2)*2, 2)" in out
+        # row 單點（沿迴圈的 r）、col 整條軸（參數名 NC）→ 矩形視窗 (row_start, row_n, col_start, col_n)
+        assert "pwrseq_or_bus_level(r, 1, 0, NC)" in out
+
+    def test_two_dim_helper_walks_rectangle_with_nested_index(self):
+        rails = _vec("BUS", "output", ["NR", "NC"], [2, 2])
+        owner = _vec("OWN", "output", ["NR", "NC"], [2, 2])
+        owner[0].depends_on_hi = ["BUS[0]"]
+        owner[0].depends_on_hi_groups = [["BUS[0]"]]
+        owner[0].depends_on_hi_use_groups = [["level"]]
+        owner[0].depends_on_hi_take_groups = [[form_to_take(ROWOFF_ALLCOL_OR, 0, 0)]]
+        out = _gen(_cfg(rails + owner, {"NR": 2, "NC": 2}))
+        assert ("static UINT8 pwrseq_or_bus_level"
+                "(UINT8 row_start, UINT8 row_n, UINT8 col_start, UINT8 col_n)") in out
+        assert "oemgpio_DI_Get(bus_gpio[r][c].port, bus_gpio[r][c].pin)" in out
+        assert "start + k" not in out
 
     def test_row_col_offset_element_index_in_loop(self):
         rails = _vec("BUS", "output", ["NR", "NC"], [2, 2])
@@ -162,7 +177,8 @@ class TestTwoDim:
         owner[0].depends_on_hi_use_groups = [["level"]]
         owner[0].depends_on_hi_take_groups = [[form_to_take(ROWOFF_COLOFF, 0, 0)]]
         out = _gen(_cfg(rails + owner, {"NR": 2, "NC": 2}))
-        assert "bus_gpio[(i / 2)*2 + (i % 2)].port" in out
+        assert "bus_gpio[r][c].port" in out
+        assert "(i / 2)" not in out
 
     def test_scalar_relative_index_without_loop_is_rejected(self):
         rails = _vec("BUS", "output", ["N"], [4])
@@ -175,12 +191,15 @@ class TestTwoDim:
 
 
 # ---- 與共用 take 模型一致（Q6）：C 的索引 == materialize_take 的葉元素 ----
-def _eval_c_index(text: str) -> int:
-    """從 C 片段取出 bus_gpio[...] 或 bus[...] 的索引式並以整數運算求值（C 的 / 與 % 對非負整數等價）。"""
-    m = re.search(r"bus_gpio\[(.+?)\]\.port|pwrseq_take_var\.bus\[(.+?)\]", text)
+def _eval_c_index(text: str, ncols: int = 1) -> int:
+    """取出 bus_gpio[..] 或 bus[..] 的下標（1 個或 2 個）求值，回傳 row-major 的扁平索引。
+
+    只含整數與 + - * // % 的受控字串；2 維為 [row][col] → row*ncols + col。
+    """
+    m = re.search(r"(?:bus_gpio|pwrseq_take_var\.bus)((?:\[[^\]]+\])+)", text)
     assert m, text
-    expr = m.group(1) or m.group(2)
-    return int(eval(expr.replace("/", "//")))  # 只含整數與 + - * // % 的受控字串
+    subs = [int(eval(s.replace("/", "//"))) for s in re.findall(r"\[([^\]]+)\]", m.group(1))]
+    return subs[0] if len(subs) == 1 else subs[0] * ncols + subs[1]
 
 
 class TestConsistencyWithSharedModel:
@@ -206,7 +225,7 @@ class TestConsistencyWithSharedModel:
                 leaf = materialize_take(item, params, r, c)
                 assert isinstance(leaf, Level)
                 want = int(leaf.name[len("BUS["):-1])
-                assert _eval_c_index(text) == want, (r, c, text)
+                assert _eval_c_index(text, ncols=2) == want, (r, c, text)
 
     def test_all_col_window_matches_materialize_take_group(self):
         params = {"NR": 2, "NC": 2}
@@ -222,10 +241,13 @@ class TestConsistencyWithSharedModel:
         for r in range(2):
             text = item.accept(_CCond(VAR, n2r, params=cfg.parameters,
                                       row_c=str(r), col_c="0", helpers={}))
-            m = re.search(r"pwrseq_or_bus_level\((.+), (\d+)\)$", text)
+            m = re.search(r"pwrseq_or_bus_level\((.+), (.+), (.+), (.+)\)$", text)
             assert m, text
-            start, count = int(eval(m.group(1))), int(m.group(2))
+            row_start, row_n, col_start, col_n = (int(eval(g, {}, params)) for g in m.groups())
             group = materialize_take(item, params, r, 0)
             assert isinstance(group, Group)
             want = [int(leaf.name[len("BUS["):-1]) for leaf in group.items]
-            assert list(range(start, start + count)) == want
+            got = [row * params["NC"] + col
+                   for row in range(row_start, row_start + row_n)
+                   for col in range(col_start, col_start + col_n)]
+            assert got == want
