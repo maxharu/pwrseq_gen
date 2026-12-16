@@ -30,6 +30,11 @@ def _gen(rails: list[PowerRail], sizes: dict[str, int] | None = None) -> str:
     return generate_c(dim_config(rails, sizes or SIZES), FILE)
 
 
+def _init_body(out: str) -> str:
+    """`pwrseq_2d_Init` 函式本體（不含最外層大括號後的結尾）。"""
+    return out.split("void pwrseq_2d_Init(void)")[1].split("\n}\n")[0]
+
+
 def _line_index(out: str, needle: str) -> int:
     for idx, line in enumerate(out.splitlines()):
         if needle in line:
@@ -50,10 +55,23 @@ class TestTwoDimDeclarations:
         assert ".vv[1][2]" in out
         assert ".vv[5]" not in out
 
-    def test_init_calls_use_row_col(self):
-        out = _gen(_vv())
-        assert f"pwrcell_Init(&{VAR}.vv[0][0]);" in out
-        assert f"pwrcell_Init(&{VAR}.vv[1][2]);" in out
+    def test_init_uses_nested_for_loop(self):
+        init = _init_body(_gen(_vv()))
+        assert ("    for (UINT8 r = 0; r < NR; r++)\n"
+                "        for (UINT8 c = 0; c < NC; c++)\n"
+                f"            pwrcell_Init(&{VAR}.vv[r][c]);") in init
+        assert "vv[0][0]" not in init
+        assert "vv[1][2]" not in init
+
+    def test_init_keeps_rails_order_and_aligns_scalars_independently(self):
+        # 純量 A、向量 VV、純量 B：迴圈位於向量第一個元素原本的位置；
+        # 純量行只依純量成員名對齊（不被 vv[1][2] 這類向量元素名撐寬）。
+        rails = [PowerRail("A", "output")] + _vv() + [PowerRail("B", "output")]
+        init = _init_body(_gen(rails))
+        a_line = _line_index(init, f"pwrcell_Init(&{VAR}.a);")
+        loop_line = _line_index(init, "for (UINT8 r = 0; r < NR; r++)")
+        b_line = _line_index(init, f"pwrcell_Init(&{VAR}.b);")
+        assert a_line < loop_line < b_line
 
     def test_gpio_table_is_two_dimensional_one_row_per_line(self):
         out = _gen(_vv())

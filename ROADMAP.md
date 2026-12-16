@@ -826,7 +826,7 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 
 ## 進行中（C generator 補齊：internal／no-cell／take／slice／2D）
 
-目標：C 後端補齊目前被 `NotImplementedError` 擋下的四類（internal、no-cell output、output 條件 slice、take），並讓維度向量（1D／2D）的條件以 runtime `for` 迴圈輸出。原分三步落地（Step 4：2D 改為 `[row][col]` 為後續追加）；每步一個本地 commit，`ci.bat` 全綠才提交，**不 push、不開 PR**。
+目標：C 後端補齊目前被 `NotImplementedError` 擋下的四類（internal、no-cell output、output 條件 slice、take），並讓維度向量（1D／2D）的條件以 runtime `for` 迴圈輸出。原分三步落地（Step 4：2D 改為 `[row][col]`、Step 5：`xxx_Init()` 向量改用 `for`，為後續追加）；每步一個本地 commit，`ci.bat` 全綠才提交，**不 push、不開 PR**。
 
 **已定案的決策（grilling 結論）**
 
@@ -924,7 +924,21 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - golden：只重新產生 `demo_vector.c`（`[2]` → `[N]`、迴圈上限 `2` → `N`，其餘不變）與 `demo_vector_dim.c`（`[NR][NC]`、`.bus[r][c]`、巢狀迴圈、二維 GPIO 表、`if (r == 0)`、`pwrseq_or_bus_level(0, 1, 0, NC)`、矩形視窗輔助函式）；逐行審查 diff，皆為上述預期變動。`demo.c` 與其他 golden 零變動。
 - 待確認（同 Step 1～3）：韌體 `oemgpio_DI_Get(port, pin)`／`oemgpio_DO_High(port, pin)` 兩參數形式，以及 `static const pwrseq_gpio_ref_t base_gpio[NR][NC]` 這類寫法，皆無法在 repo 內對照韌體與編譯器驗證（沒有 `_user.h`、本機沒有 C 編譯器）。
 
-**C generator 補齊（Step 1–4）全部完成。**
+**Step 5：`xxx_Init()` 的向量改用 `for`（已完成）**
+
+已決定（grilling）：
+- 只把向量群組的 `pwrcell_Init` 收成迴圈，純量維持逐行。1D `for (UINT8 i = 0; i < N; i++)`，2D 巢狀 `for (r < NR) for (c < NC)`（大小用參數名），單一陳述式不加大括號，與 `pwrcell_handle` 的迴圈一致。
+- 迴圈放在該群組第一個元素原本出現的位置（依 rails 順序）；`pwrcell_Init` 只把 `hi/lo/force` 的 `condition`、`permit`、`cnt` 歸零，各元素彼此獨立，順序不影響結果。
+- 純量行的對齊只依純量成員名長度，不再被 `bus[0][1]` 這類向量元素名撐寬。
+- static 初始化區塊維持逐元素列出：designated initializer 無法用迴圈表達，也不引入 GNU 的 `[0 ... N-1]` 範圍擴充（非標準 C）；`cycle`／`polar` 也不搬進 `Init`。
+- internal 與 no-cell output 本來就不進 `Init`，不受影響。
+
+落地結果：
+- `generate_c` 的 Init 區塊：純量逐行，向量群組以 `_loop_axes`／`_emit_loop(braces=False)` 輸出（沿用 Step 4 的迴圈工具）。
+- 測試：`tests/test_vector_generators.py::test_indexed_init_calls` → `test_init_uses_for_loop_for_vector`；`tests/test_c_generator_2d.py` 的 Init 測試改為巢狀迴圈，並新增「純量／向量混用時迴圈位置與純量對齊」測試。
+- golden：只重新產生 `demo_vector.c`（2 行 → 迴圈）與 `demo_vector_dim.c`（8 行 → 2 個巢狀迴圈），diff 逐行審查，僅 `Init` 區塊變動；`demo.c` 與其他 golden 零變動。
+
+**C generator 補齊（Step 1–5）全部完成。**
 
 **每步驗證**
 

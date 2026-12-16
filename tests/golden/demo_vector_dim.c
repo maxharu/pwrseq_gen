@@ -60,14 +60,12 @@ _pwrseq_vec_dim_var pwrseq_vec_dim_var = {
 //********************************************************//
 void pwrseq_vec_dim_Init(void)
 {
-    pwrcell_Init(&pwrseq_vec_dim_var.bus[0][0]);
-    pwrcell_Init(&pwrseq_vec_dim_var.bus[0][1]);
-    pwrcell_Init(&pwrseq_vec_dim_var.bus[1][0]);
-    pwrcell_Init(&pwrseq_vec_dim_var.bus[1][1]);
-    pwrcell_Init(&pwrseq_vec_dim_var.out[0][0]);
-    pwrcell_Init(&pwrseq_vec_dim_var.out[0][1]);
-    pwrcell_Init(&pwrseq_vec_dim_var.out[1][0]);
-    pwrcell_Init(&pwrseq_vec_dim_var.out[1][1]);
+    for (UINT8 r = 0; r < NR; r++)
+        for (UINT8 c = 0; c < NC; c++)
+            pwrcell_Init(&pwrseq_vec_dim_var.bus[r][c]);
+    for (UINT8 r = 0; r < NR; r++)
+        for (UINT8 c = 0; c < NC; c++)
+            pwrcell_Init(&pwrseq_vec_dim_var.out[r][c]);
 
     pwrseq_vec_dim_var.time_isr.t_1us = 0;
     pwrseq_vec_dim_var.time.t_1us     = 0;

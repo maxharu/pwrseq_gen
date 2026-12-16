@@ -106,10 +106,13 @@ class TestCVectorArray:
         assert "power_var.vout[i].hi.condition" in out
         assert "power_var.vout[1].force" not in out
 
-    def test_indexed_init_calls(self):
+    def test_init_uses_for_loop_for_vector(self):
         out = generate_c(_vector_config())
-        assert "pwrcell_Init(&power_var.vout[0]" in out
-        assert "pwrcell_Init(&power_var.vout[1]" in out
+        init = out.split("void power_Init(void)")[1].split("\n}\n")[0]
+        assert "    for (UINT8 i = 0; i < N; i++)\n        pwrcell_Init(&power_var.vout[i]);" in init
+        # 逐元素的 Init 呼叫消失（static 初始化區塊仍逐元素列出，不在 Init 內）
+        assert "pwrcell_Init(&power_var.vout[0]" not in out
+        assert "pwrcell_Init(&power_var.vout[1]" not in out
 
 
 def _vector_and_scalar_cond_config() -> PowerSeqConfig:

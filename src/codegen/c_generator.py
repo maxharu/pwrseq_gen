@@ -533,10 +533,22 @@ def generate_c(
     ))
     lines.append(f"void {prefix}_Init(void)")
     lines.append("{")
-    w_init_call = max((len(_c_member(r, config.parameters)) for r in sequenced), default=0)
+    # 純量逐行（只依純量成員名對齊）；vector 群組在第一個元素的位置收成一個（巢狀）for 迴圈。
+    w_init_call = max((len(_c_member(r, config.parameters))
+                       for r in sequenced if r.group_base is None), default=0)
+    init_emitted: set[str] = set()
     for r in sequenced:
-        m = _c_member(r, config.parameters)
-        lines.append(f"    pwrcell_Init(&{var_name}.{m.ljust(w_init_call)});")
+        if r.group_base is None:
+            m = _c_member(r, config.parameters)
+            lines.append(f"    pwrcell_Init(&{var_name}.{m.ljust(w_init_call)});")
+        elif r.group_base not in init_emitted:
+            init_emitted.add(r.group_base)
+            axes = _loop_axes(r, config.parameters)
+            sub = _subscript(*(v for v, _ in axes))
+            base = internal_sig(r.group_base)
+            _emit_loop(lines, "    ", axes,
+                       lambda pad: lines.append(f"{pad}pwrcell_Init(&{var_name}.{base}{sub});"),
+                       braces=False)
     if time_fields:
         lines.append("")
         lines.extend(_c_time_init_lines(var_name, time_fields))

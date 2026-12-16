@@ -182,7 +182,7 @@ templates/               Excel／Draw.io／時序圖範本與資產
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`，大小一律用維度參數名，不展開成數字）
   並以索引 `base[i]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
-  迴圈」；條件賦值收成 `for (UINT8 i …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 i …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊仍逐元素列出），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。

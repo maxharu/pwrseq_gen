@@ -52,8 +52,8 @@ _pwrseq_vec_var pwrseq_vec_var = {
 //********************************************************//
 void pwrseq_vec_Init(void)
 {
-    pwrcell_Init(&pwrseq_vec_var.vout[0]);
-    pwrcell_Init(&pwrseq_vec_var.vout[1]);
+    for (UINT8 i = 0; i < N; i++)
+        pwrcell_Init(&pwrseq_vec_var.vout[i]);
 
     pwrseq_vec_var.time_isr.t_1us = 0;
     pwrseq_vec_var.time.t_1us     = 0;
