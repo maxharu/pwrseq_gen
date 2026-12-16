@@ -6,9 +6,11 @@ Power Sequence 配置驗證
 """
 import re
 
+from core.cond_ir import AnyGroup, Group, Not, TakeRef, resolve_condition
 from core.config_models import PowerSeqConfig, eval_width, rail_index
 from core.naming import safe_name
 from core.take_expr import ALL, SAME, SPECIFIC, take_from_dict
+from core.vector_lower import branch_source, elem_label, take_out_of_range, unflatten
 
 _PARAM_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -205,6 +207,58 @@ def check_take_bounds(config: PowerSeqConfig) -> list[str]:
                         errors.append(
                             f"'{rail.name}' sets a col range with an All row for '{dep}'; "
                             f"row=All with col=All is not supported (the col range would be ignored)"
+                        )
+    return errors
+
+
+def _take_refs(tree):
+    """條件樹中所有 TakeRef 葉（深度優先）。"""
+    if isinstance(tree, TakeRef):
+        yield tree
+    elif isinstance(tree, Group):
+        for item in tree.items:
+            yield from _take_refs(item)
+    elif isinstance(tree, AnyGroup):
+        for group in tree.groups:
+            yield from _take_refs(group)
+    elif isinstance(tree, Not):
+        yield from _take_refs(tree.operand)
+
+
+def check_take_element_bounds(config: PowerSeqConfig) -> list[str]:
+    """gv 相對式 take 的越界：逐元素（依 slice 分支）檢查被引用的單一索引是否落在維度內。
+
+    只看實際管轄該元素的條件來源（slice 命中的分支，否則 else）。All 範圍恆在界內、不檢查；
+    固定索引（純數字）由 check_take_bounds 負責。出界即報錯，阻擋所有後端匯出（validate 閘）。
+    維度大小以 parameter 預設值（代表值）求值，與 check_take_bounds 相同的畫布假設。
+    無法解析的條件（如缺 Take）略過，由其他檢查回報根因。
+    """
+    errors: list[str] = []
+    rail_by_name = rail_index(config.rails)
+    seen: set[tuple[str, str, str, str]] = set()
+    for head in config.rails:
+        if (head.group_base is None or head.bit_index != 0
+                or head.seq_type not in ("output", "internal") or not head.dim_params):
+            continue
+        dims = list(head.dim_params)
+        for bit in range(eval_width(head.width_expr, config.parameters)):
+            gv_row, gv_col = unflatten(bit, dims, config.parameters)
+            src = branch_source(head, gv_row, gv_col)
+            for kind in ("hi", "lo", "force"):
+                try:
+                    tree = resolve_condition(src, kind, rail_by_name)
+                except ValueError:
+                    continue
+                for ref in _take_refs(tree):
+                    for detail in take_out_of_range(ref, config.parameters, gv_row, gv_col):
+                        key = (head.group_base, kind, ref.base, detail)
+                        if key in seen:  # 同一越界索引只報第一個元素，避免刷屏
+                            continue
+                        seen.add(key)
+                        label = elem_label(head.group_base, bit, dims, config.parameters)
+                        errors.append(
+                            f"'{head.group_base}' element '{label}' {kind} condition reads "
+                            f"'{ref.base}': {detail}"
                         )
     return errors
 
@@ -502,6 +556,9 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
 
     # 1D All-reduction row lower bound (0 <= lo < max NUM_ROW)
     errors.extend(check_take_bounds(config))
+
+    # gv 相對式 take 的逐元素越界（slice 分支管轄的元素才算）
+    errors.extend(check_take_element_bounds(config))
 
     # internal hi-only（必須有 Hi、不得有 Lo/Force）
     errors.extend(check_internal_signals(config))

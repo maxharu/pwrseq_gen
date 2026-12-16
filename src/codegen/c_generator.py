@@ -6,16 +6,19 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 
 from core.cond_ir import (
     CondVisitor,
+    TakeRef,
     assert_backend_no_slices,
     resolve_condition,
 )
 from core.config_models import PowerRail, PowerSeqConfig, eval_width, pulse_suffix, rail_index
 from core.group_logic import c_intra_expr
 from core.naming import internal_sig, safe_name
+from core.take_expr import ALL, SAME
 
 
 def _gpio_macro(name: str) -> str:
@@ -101,15 +104,79 @@ def _collect_used_time_fields(config: PowerSeqConfig, sequenced: list[PowerRail]
     return result
 
 
+def _wrap(term: str) -> str:
+    """索引算式需要時加括號（進 `*M` 或與其他項相加時優先權才正確）；已整體括住者不重複加。"""
+    if re.fullmatch(r"[A-Za-z_]\w*|\d+", term) or _enclosed(term):
+        return term
+    return f"({term})"
+
+
+def _enclosed(term: str) -> bool:
+    """term 是否整體被同一對括號包住（如 `(i / 2)`，而 `(i / 2)*2` 不是）。"""
+    if not (term.startswith("(") and term.endswith(")")):
+        return False
+    depth = 0
+    for pos, ch in enumerate(term):
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0 and pos != len(term) - 1:
+            return False
+    return True
+
+
+def _elem_read(var_name: str, name_to_rail: dict[str, PowerRail], base: str, use: str,
+               idx: str) -> str:
+    """vector base 的第 idx 個元素（idx 為 C 運算式）在 use 下的讀法。
+
+    level：internal → struct 成員（UINT8 陣列）；其餘 → GPIO 參考表 `base_gpio[idx]`。
+    hi/lo/force → 該元素 pwrcell 的 `.condition`。
+    """
+    member = internal_sig(base)
+    if use == "level":
+        head = name_to_rail.get(base)
+        if head is not None and head.seq_type == "internal":
+            return f"{var_name}.{member}[{idx}]"
+        tbl = f"{member}_gpio"
+        return f"oemgpio_DI_Get({tbl}[{idx}].port, {tbl}[{idx}].pin)"
+    return f"{var_name}.{member}[{idx}].{use}.condition"
+
+
+def _reduce_helper_lines(name: str, op: str, elem: str) -> list[str]:
+    """All 歸約的 static 輔助函式：對 [start, start+n) 逐元素取 and／or。"""
+    if op == "and":
+        test, tail = f"if (!({elem})) return 0;", "return 1;"
+    else:
+        test, tail = f"if ({elem}) return 1;", "return 0;"
+    return [
+        f"static UINT8 {name}(UINT8 start, UINT8 n)",
+        "{",
+        "    UINT8 k;",
+        "",
+        "    for (k = 0; k < n; k++)",
+        "    {",
+        f"        {test}",
+        "    }",
+        f"    {tail}",
+        "}",
+    ]
+
+
 class _CCond(CondVisitor):
     """把 CondTree 渲染成 firmware C 運算式。
 
     準位一律讀回 GPIO（output 也是），只有 use=hi/lo/force 才讀 pwrcell 的條件欄位。
+    row_c／col_c：vector 元素迴圈中 gv_row／gv_col 的 C 運算式（純量為 None）。
+    helpers：All 歸約用到的 static 輔助函式（名 → 函式本文），由呼叫端在 mainLoop 前輸出。
     """
 
-    def __init__(self, var_name: str, name_to_rail: dict[str, PowerRail] | None = None):
+    def __init__(self, var_name: str, name_to_rail: dict[str, PowerRail] | None = None, *,
+                 params=None, row_c: str | None = None, col_c: str | None = None,
+                 helpers: dict[str, list[str]] | None = None):
         self.var_name = var_name
         self.name_to_rail = name_to_rail or {}
+        self.params = params or []
+        self.row_c = row_c
+        self.col_c = col_c
+        self.helpers = helpers if helpers is not None else {}
 
     def const(self, value: int) -> str:
         return "1" if value else "0"
@@ -137,8 +204,67 @@ class _CCond(CondVisitor):
     def any_group(self, groups: list[str]) -> str:
         return " | ".join(groups)
 
-    def take_ref(self, node):
-        raise NotImplementedError("dim-vector take 尚未接線（階段F：C 後端）")
+    def _index(self, take, gv_name: str, gv_c: str | None) -> str:
+        """單軸取法的 C 索引運算式：Same → gv 的 C 運算式；Specific → 索引式代入 gv。"""
+        if take.kind == SAME:
+            if gv_c is None:
+                raise ValueError(f"take 的 {gv_name} 需要 vector 元素迴圈（純量引用不可用）")
+            return gv_c
+        expr = take.index
+        for name, c in (("gv_row", self.row_c), ("gv_col", self.col_c)):
+            if re.search(rf"\b{name}\b", expr):
+                if c is None:
+                    raise ValueError(f"take 索引 '{take.index}' 含 {name}，但此處沒有該 genvar")
+                expr = re.sub(rf"\b{name}\b", c, expr)
+        return expr
+
+    def _reduce(self, node: TakeRef, op: str, start: str, count: int) -> str:
+        """All 歸約 → 呼叫 static 輔助函式；同名只輸出一次。"""
+        name = f"pwrseq_{op}_{internal_sig(node.base)}_{node.use}"
+        if name not in self.helpers:
+            elem = _elem_read(self.var_name, self.name_to_rail, node.base, node.use, "start + k")
+            self.helpers[name] = _reduce_helper_lines(name, op, elem)
+        return f"{name}({start}, {count})"
+
+    def take_ref(self, node: TakeRef) -> str:
+        """維度 vector 的 take 引用葉：單一元素直接索引，All 歸約走輔助函式（連續區間）。"""
+        if node.ref_ndim == 1:
+            row = node.row
+            if row.kind == ALL:
+                n = eval_width(node.row_size, self.params)
+                hi = n - 1 if row.upper is None else row.upper
+                return self._reduce(node, row.op, str(row.lower), hi - row.lower + 1)
+            idx = self._index(row, "gv_row", self.row_c)
+            return _elem_read(self.var_name, self.name_to_rail, node.base, node.use, idx)
+
+        row, col = node.row, node.col
+        m = eval_width(node.col_size, self.params)
+        if row.kind == ALL and col.kind == ALL:
+            if row.op != col.op:
+                raise ValueError("All row 與 All col 的歸約 op 需一致")
+            total = eval_width(node.row_size, self.params) * m
+            return self._reduce(node, row.op, "0", total)
+        if row.kind == ALL:
+            raise ValueError("All row 搭配逐 col 為跨步歸約（strided），此步尚不支援")
+        row_term = self._index(row, "gv_row", self.row_c)
+        if col.kind == ALL:  # row 單點 + col 範圍 → 同一列內的連續窗
+            hi = m - 1 if col.upper is None else col.upper
+            start = f"{_wrap(row_term)}*{m}" + (f" + {col.lower}" if col.lower else "")
+            return self._reduce(node, col.op, start, hi - col.lower + 1)
+        col_term = self._index(col, "gv_col", self.col_c)
+        idx = f"{_wrap(row_term)}*{m} + {_wrap(col_term)}"  # row-major 扁平索引
+        return _elem_read(self.var_name, self.name_to_rail, node.base, node.use, idx)
+
+
+def _loop_renderer(r: PowerRail, var_name: str, name_to_rail: dict[str, PowerRail],
+                   params, helpers: dict[str, list[str]]) -> _CCond:
+    """vector 元素迴圈（for i）內的渲染器：gv_row／gv_col 以 `i` 的 C 運算式代入（2 維 row-major）。"""
+    dims = list(r.dim_params)
+    if len(dims) >= 2:
+        m = eval_width(dims[1], params)
+        return _CCond(var_name, name_to_rail, params=params, row_c=f"(i / {m})",
+                      col_c=f"(i % {m})", helpers=helpers)
+    return _CCond(var_name, name_to_rail, params=params, row_c="i", helpers=helpers)
 
 
 _C_BANNER_INNER = 56  # power.c：// 與結尾 // 之間固定 56 字元
@@ -338,16 +464,16 @@ def generate_c(
         lines.append("}")
         lines.append("")
 
-    # vector 群組（依序、去重）：base → 該群組的 bit rails（按 bit_index）。供 GPIO 表與 handle 迴圈共用。
-    # 有 GPIO 的 output（有 cell 或 no-cell）才需要表；internal 沒有腳位。
-    driven_outputs = [r for r in node_order if r.seq_type == "output"]
+    # vector 群組（依序、去重）：base → 該群組的 bit rails（按 bit_index）。供 GPIO 表、handle 迴圈
+    # 與 take 的逐元素讀取共用。有腳位的 output／input 才需要表；internal 沒有腳位。
+    pinned = [r for r in node_order if r.seq_type in ("output", "input")]
     vector_groups: list[tuple[str, list[PowerRail]]] = []
     seen_bases: set[str] = set()
-    for r in driven_outputs:
+    for r in pinned:
         if r.group_base is not None and r.group_base not in seen_bases:
             seen_bases.add(r.group_base)
             bits = sorted(
-                (x for x in driven_outputs if x.group_base == r.group_base),
+                (x for x in pinned if x.group_base == r.group_base),
                 key=lambda x: x.bit_index,
             )
             vector_groups.append((r.group_base, bits))
@@ -367,7 +493,8 @@ def generate_c(
             lines.append(f"static const pwrseq_gpio_ref_t {tbl}[{n}] = {{ {entries} }};")
         lines.append("")
 
-    # mainLoop
+    # mainLoop（All 歸約的輔助函式於渲染完畢後插在此行之前，見下方）
+    helper_at = len(lines)
     lines.append(f"void {prefix}_mainLoop(void)")
     lines.append("{")
     lines.append("UINT32 IRQ = m_oemsys_getIrq();")
@@ -386,13 +513,21 @@ def generate_c(
     lines.append(_C_HANDLER_BEGIN)
 
     w_cell = max((len(_c_member(r)) for r in sequenced), default=0)
-    renderer = _CCond(var_name, name_to_rail)
+    helpers: dict[str, list[str]] = {}
+    scalar_renderer = _CCond(var_name, name_to_rail, params=config.parameters, helpers=helpers)
+
+    def _renderer_for(r: PowerRail) -> _CCond:
+        """純量 → 無迴圈的渲染器；vector 元素 → 迴圈內（for i）的渲染器。"""
+        if r.group_base is None:
+            return scalar_renderer
+        return _loop_renderer(r, var_name, name_to_rail, config.parameters, helpers)
 
     # 依 rails 順序寫入（不做拓撲排序；後寫者被讀取時為上一拍值，見 ROADMAP 已知差異）。
     # 維度向量的條件只取 head（bit0），整組以 for 迴圈輸出（其餘 bit 的條件不生效）。
     for r in node_order:
         if not _has_struct_member(r) or (r.group_base is not None and r.bit_index != 0):
             continue
+        renderer = _renderer_for(r)
         if r.has_pseqcell and r.group_base is None:
             s = _c_member(r)
             hi_expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
@@ -474,6 +609,7 @@ def generate_c(
     for r in node_order:
         if not _is_no_cell_output(r) or (r.group_base is not None and r.bit_index != 0):
             continue
+        renderer = _renderer_for(r)
         expr = resolve_condition(r, "hi", name_to_rail).accept(renderer)
         if r.group_base is None:
             macro = _gpio_macro(r.name)
@@ -486,7 +622,15 @@ def generate_c(
             lines.append(f"        if ({expr}) oemgpio_DO_High({base}_gpio[i].port, {base}_gpio[i].pin);")
             lines.append(f"        else oemgpio_DO_Low({base}_gpio[i].port, {base}_gpio[i].pin);")
             lines.append("    }")
-        lines.append("")
+            lines.append("")
+
+    # All 歸約輔助函式：只在有用到時輸出，位於 mainLoop 之前（此時才知道用到哪些）。
+    if helpers:
+        block = _c_banner_title_block(" Take Reduction Helpers") + [""]
+        for body in helpers.values():
+            block.extend(body)
+            block.append("")
+        lines[helper_at:helper_at] = block
     lines.extend(_c_time_clear_lines(var_name, time_fields))
     lines.append("}")
     lines.append(f"#endif  //{guard}")

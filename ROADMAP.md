@@ -870,11 +870,22 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 
 **Step 2：take（維度 take、純量 ABS take）**
 
-- `_CCond.take_ref` 對每個元素依 `materialize_take` 的語意產生 C 運算式：1D `base[i+off]`；ALL 歸約以區域變數加內層 `for`；2D `base[row*NC+col]`。越界已由 validator 擋下，C 不做 runtime 判斷。
-- 移除 `take_ref` 的 `NotImplementedError` 與 `generate_c` 的 take 守門。
-- validator：新增越界的精準報錯（Q15 c）；`tests/test_take_ir.py::_cfg_1d_ref1d_ripple` 改寫為「被擋下」的斷言，或補 slice 覆蓋 row 0 後保留原斷言（實作時擇一並在回報說明）。
-- 測試：`tests/test_validator.py` 新增越界測試；C 一致性測試擴充到 take。
-- 黃金檔：若既有 golden 因 take 改寫而變動，逐處說明來由。
+已決定（grilling）：
+- ALL 歸約（全 row AND/OR、全 col AND/OR）在 C 以 **static 輔助函式**實作（例如 `pwrseq_reduce_and(base, n)`），條件賦值只呼叫它，不在賦值處展開內層迴圈。
+- `tests/test_take_ir.py::_cfg_1d_ref1d_ripple` 改為斷言「被 validator 擋下」，並另加一個有 slice 覆蓋 row 0 的合法版本，保留 Verilog 斷言。
+
+落地結果：
+- `_CCond.take_ref`：單一元素（Same／Specific）→ internal 讀 `var.base[idx]`；output／input 準位讀 GPIO 參考表 `base_gpio[idx]`（`oemgpio_DI_Get(port, pin)`）；hi／lo／force 讀 `var.base[idx].<use>.condition`。2 維索引為 row-major `row*NC + col`，row／col 由迴圈的 `i` 推出（`(i / NC)`、`(i % NC)`）。
+- All 歸約：`pwrseq_<op>_<base>_<use>(start, n)` static 輔助函式，只在用到時於 mainLoop 之前輸出，同名只輸出一次。2 維 row 單點 + col All 為同一列內的連續窗（`start = row*NC + lower`）。All row + 逐 col（跨步）仍不支援，報 ValueError。
+- 移除 `take_ref` 的 `NotImplementedError`；`generate_c` 不再因 take 守門（`assert_backend_no_slices` 保留到 Step 3）。
+- GPIO 參考表改為涵蓋 output 與 input 的 vector 群組（input 元素讀準位需要表）。既有 golden 皆無 input vector，零變動。
+- validator：新增 `check_take_element_bounds`，經 `validate()` 作為所有後端匯出的閘。逐元素依 slice 分支（命中則該分支，否則 else）檢查 Same／Specific 的 gv 相對式索引；出界時報錯並指出元素、條件、被引用 base 與索引。同一越界索引只報第一個元素，避免刷屏。固定索引（純數字）仍由 `check_take_bounds` 負責；純量 owner 沒有 genvar，不在此檢查。
+- 跨後端行為變動（逐處說明）：Verilog／Sim／Draw.io 對「未被 slice 覆蓋的越界 gv 相對式」原本輸出 `x`／0，現改為 validator 擋下匯出。受影響的既有測試：`tests/test_take_ir.py` 的 ripple（改為 `row0_covered` 參數：未覆蓋版斷言被擋下，覆蓋版保留 Verilog 斷言）；`tests/test_vector_base_dep.py` 兩處（ripple 的 `-1` 改為合法的同索引 take；自環 ripple 改為精確斷言「不算循環、唯一錯誤為 row 0 越界」）。
+- 守門翻轉：`tests/test_take_ir.py::TestPlaceholderBackendsRaise` 的 C 佔位測試移除，改由 `tests/test_c_generator_take.py` 正向覆蓋。
+- 測試：新增 `tests/test_c_generator_take.py`（單一元素、ALL 輔助函式、2 維幾何、純量 gv 相對式拒絕，以及與 `materialize_take` 的一致性）與 `tests/test_take_element_bounds.py`（逐元素越界、slice 覆蓋、2 維 col 偏移、純量 owner 不受影響、validate 閘）。
+- 黃金檔：零變動（`demo.c`、`demo_vector.c` 與其他 golden 皆 byte 相同）。
+- 已知限制：gv 相對式（`gv_row-1`）在無 slice 覆蓋邊界時必定被擋下，因此 C 的相對式在 Step 3 有 slice 後才有合法案例可驗證。Step 2 的 C 測試以 ABS、ALL 與 2 維偏移為主。Input timing take 的越界維持既有「LOW」語意，不在 validator 範圍。
+- 待確認（同 Step 1）：`oemgpio_DI_Get(port, pin)` 與 `oemgpio_DO_High(port, pin)` 的兩參數形式，需與韌體的 `_user.h` 對照（repo 內沒有該檔）。
 
 **Step 3：output 條件 slice（row／col）**
 

@@ -34,7 +34,7 @@
   1 維引用＝相對偏移／指定絕對／全部AND／全部OR（全部AND/OR 可帶 row 上下界（下界 `lower`、上界 `upper`，缺省不限上界），即 `&oneDim[upper : lower]`，`NUM_ROW > upper >= lower >= 0`，預設為整條）；2 維引用＝row 偏移＋{指定 col／全 col OR／全 col AND}（全 col OR/AND 可帶 col 上下界（同上，缺省不限上界），即 `|bus[base*NUM_COL + upper : base*NUM_COL + lower]`，`NUM_COL > upper >= lower >= 0`，預設為整列），輸出 2 維再加
   row 偏移＋col 偏移（含完全對齊 `gv_row*C+gv_col`）。非法組合（§3.4 輸出缺 gv_col、§3.5 跨步 All-row）直接不顯示。
   取法列版面（GUI）：取法下拉為獨立第二行，選項與欄位標籤為英文（如 `Relative offset`、`All AND`、`Row + all col OR`）；下拉寬度取所有形狀中最寬者、各列一致，欄位依區段（S1、S2、滑桿、S3）對齊；下拉 tooltip 第一行為 `Take`，第二行說明該形狀語意。依賴列以交替底色區分。
-  Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C 的 output take 尚未支援；Excel 匯出含向量時整體阻擋（見 Excel I/O）。純量節點引用向量時只列固定索引形狀（1 維 `ABS_ROW`、2 維 `ABS_2D`，預設索引 0，越界報錯）；時序模擬同樣支援純量 input 的固定索引取法。
+  Verilog 以 generate-for 展開；Sim／Draw.io 已將 output take 材質化；C 的 output take 已支援（單一元素直接索引，All 歸約走 `pwrseq_<op>_<base>_<use>` 輔助函式）；未被 slice 覆蓋的越界 gv 相對式（如 row 0 讀 `gv_row-1`）由 validator 擋下所有後端匯出；Excel 匯出含向量時整體阻擋（見 Excel I/O）。純量節點引用向量時只列固定索引形狀（1 維 `ABS_ROW`、2 維 `ABS_2D`，預設索引 0，越界報錯）；時序模擬同樣支援純量 input 的固定索引取法。
   1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；
   設定保存於 project JSON，屬 timing-only。Excel 尚不能保存 input take，含此設定時 Excel 匯出會明確拒絕。
 - **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件頁可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 以
