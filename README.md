@@ -190,6 +190,10 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。
+  **已知限制（parameter 覆寫）**：Verilog 的 `parameter` 可在實例化時覆寫，C 的 `#define` 則在產生時固定；validator 與
+  所有範圍檢查只看專案內宣告的值。All 歸約的範圍（如 `[NUM_CPU-1:1]`）以 parameter 運算式輸出，若實例化時把 parameter
+  覆寫成比宣告值小的數（例如 `NUM_CPU` 覆寫成 1，範圍變成 `[0:1]` 而反向），工具不會警告，模擬器／合成器可能報錯或行為不符預期。
+  請讓宣告值維持實際會用到的最小值，或在條件中自行加上 `NUM_CPU >= 2` 之類的保護（目前不支援以 parameter 做條件分支）。
 - **全域維度（dimensions）**：`PowerSeqConfig.dimensions` 是 0～2 個 parameter 名稱（維度1＝row、維度2＝col），
   該 parameter 的值即該維度最大值。`to_dict` 僅在非空時輸出 `"dimensions"` 鍵（空則省略，舊檔 byte 不變）、
   `from_dict` 做型別正規化並最多取前 2 個。validator 檢查個數 0～2、名稱需存在於 `parameters`、不重複、最大值 ≥ 1。
