@@ -57,6 +57,7 @@ from core.version import APP_AUTHOR, APP_NAME, APP_VERSION
 from gui.app_project_io import _write_config_file
 from gui.qt.condition_editor import ScalarConditionEditor
 from gui.qt.dimension_editor import DimensionEditor
+from gui.qt.elided_label import ElidedLabel
 from gui.qt.input_timing_editor import InputTimingEditor, InputWaveEditor
 from gui.qt.pin_button import PinButton, set_native_topmost
 from gui.qt.preview_panel import PreviewPanel
@@ -225,9 +226,9 @@ class QtMainWindow(QMainWindow):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(12, 10, 12, 10)
 
-        heading = QLabel("Node Editor")
-        heading.setObjectName("panelHeading")
-        layout.addWidget(heading)
+        self.editor_heading = ElidedLabel("Node Editor")
+        self.editor_heading.setObjectName("panelHeading")
+        layout.addWidget(self.editor_heading)
 
         self.node_tabs = QTabWidget()
         self.node_tabs.setObjectName("nodeEditorTabs")
@@ -602,6 +603,7 @@ class QtMainWindow(QMainWindow):
         if not node:
             self.node_tabs.setEnabled(False)
             self.editor_group.setEnabled(False)
+            self.editor_heading.setFullText("Node Editor")
             with QSignalBlocker(self.name_edit):
                 self.name_edit.clear()
             self._render_node_dimension_controls([])
@@ -616,8 +618,10 @@ class QtMainWindow(QMainWindow):
         self.node_tabs.setEnabled(True)
         head = node[0]
         self.editor_group.setEnabled(True)
+        node_name = head.group_base or head.name
+        self.editor_heading.setFullText(f"Node Editor: {node_name}")
         with QSignalBlocker(self.name_edit):
-            self.name_edit.setText(head.group_base or head.name)
+            self.name_edit.setText(node_name)
         with QSignalBlocker(self.type_selector):
             type_index = self.type_selector.findData(head.seq_type)
             self.type_selector.setCurrentIndex(type_index)

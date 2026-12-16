@@ -2507,6 +2507,76 @@ def test_dependency_rows_alternate_background_within_each_group(window, tmp_path
     assert stripe(1, 0) == base
 
 
+def _open_heading_project(window, tmp_path, name, config, selected):
+    path = tmp_path / name
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window.node_list.setCurrentRow(selected)
+    window.show()
+    _settle_layout()
+    return window.editor_heading
+
+
+def test_node_editor_heading_is_plain_without_selection(window):
+    heading = window.editor_heading
+    assert heading is not None
+    assert heading.text() == "Node Editor"
+
+
+def test_node_editor_heading_shows_selected_node_name(window, tmp_path):
+    rails = [PowerRail("SIG_A", seq_type="input"), PowerRail("SIG_B", seq_type="input")]
+    heading = _open_heading_project(
+        window, tmp_path, "heading-name.json", PowerSeqConfig(rails=rails), 1,
+    )
+    assert heading.text() == "Node Editor: SIG_B"
+    assert heading.toolTip() == "Node Editor: SIG_B"
+
+
+def test_node_editor_heading_uses_vector_base_name_without_shape(window, tmp_path):
+    sizes = {"R": 4}
+    rails = dim_group("VIN", "input", ["R"], sizes)
+    config = PowerSeqConfig(
+        rails=rails, parameters=[Parameter("R", 4)], dimensions=["R"],
+    )
+    heading = _open_heading_project(window, tmp_path, "heading-vector.json", config, 0)
+    assert heading.text() == "Node Editor: VIN"
+
+
+def test_node_editor_heading_follows_rename_and_ignores_rejected_rename(window, tmp_path):
+    rails = [PowerRail("SIG_A", seq_type="input"), PowerRail("SIG_B", seq_type="input")]
+    heading = _open_heading_project(
+        window, tmp_path, "heading-rename.json", PowerSeqConfig(rails=rails), 1,
+    )
+    window.name_edit.setText("SIG_NEW")
+    window.name_edit.editingFinished.emit()
+    assert heading.fullText() == "Node Editor: SIG_NEW"
+
+    window.name_edit.setText("SIG_A")
+    window.name_edit.editingFinished.emit()
+    assert heading.fullText() == "Node Editor: SIG_NEW"
+
+    window.undo()
+    assert heading.fullText() == "Node Editor: SIG_B"
+
+
+def test_node_editor_heading_elides_long_name_and_keeps_full_tooltip(window, tmp_path):
+    long_name = "VERY_LONG_SIGNAL_NAME_" * 4
+    rails = [PowerRail(long_name, seq_type="input")]
+    heading = _open_heading_project(
+        window, tmp_path, "heading-elide.json", PowerSeqConfig(rails=rails), 0,
+    )
+    full = f"Node Editor: {long_name}"
+    heading.setFixedWidth(140)
+    _settle_layout()
+    assert heading.text().endswith("…")
+    assert heading.text() != full
+    assert heading.toolTip() == full
+
+    heading.setFixedWidth(2000)
+    _settle_layout()
+    assert heading.text() == full
+
+
 def test_dependency_blocks_touch_without_gap(window, tmp_path):
     # 同一群組內相鄰依賴區塊之間不留間隔（交替底色直接相接）；群組內其他列與第一個區塊之間的間距保留。
     section = _open_mixed_take_owner(window, tmp_path, "block-gap.json")

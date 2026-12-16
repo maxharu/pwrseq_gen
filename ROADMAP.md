@@ -694,6 +694,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - **Timing 框與 Node Properties 同寬（已完成）**：Properties 頁的 Debounce／Power Cell 框原本因 `InputTimingEditor`
   內容區左右各 4px 內距，比上方 Node Properties 窄 8px、邊界對不齊。現改為左右不內縮（上下 4px 保留），兩者邊界一致。
   `tests/test_qt_shell.py::test_timing_boxes_share_node_properties_edges`（紅→綠）。
+- **Node Editor 標題顯示節點名稱（已完成）**：標題由固定的 `Node Editor` 改為 `Node Editor: <名稱>`，名稱與 Node Properties 的 `Name` 欄位一致
+  （向量節點顯示 base 名，不加形狀後綴）。無選取節點時維持 `Node Editor`。標題於切換節點、改名提交、Undo／Redo 與重新整理時更新，
+  輸入過程中不逐字變動，被拒絕的改名不影響標題。標題由 `ElidedLabel`（[src/gui/qt/elided_label.py](src/gui/qt/elided_label.py)）顯示：
+  超出寬度時尾端省略（…），tooltip 保留完整文字。`tests/test_qt_shell.py::test_node_editor_heading_*`（紅→綠）。
 - **Input Conditions 無外框（已完成）**：input 的 Conditions 原本在 `Hi`／`Lo` 分頁外多包一層 `Signal Timing` 框，
   框內又有「Timing simulation only」說明，比 output 多一層。現移除外框與說明文字，分頁直接在頂層並改名 `Hi Cond`／`Lo Cond`
   （與 output 一致），分頁內 Mode 列保留；純量、legacy 向量、dimensioned slice 三條路徑一致。
