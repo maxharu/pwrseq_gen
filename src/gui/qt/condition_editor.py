@@ -189,10 +189,6 @@ class ScalarConditionEditor(QWidget):
         *,
         parameters: Sequence[Parameter] = (),
     ) -> None:
-        if self.sections:
-            current = self.findChild(QTabWidget)
-            if current is not None:
-                self._current_kind = current.tabText(current.currentIndex()).lower()
         self._clear()
         self.sections = {}
         self._slice_owner = None
@@ -492,6 +488,7 @@ class ScalarConditionEditor(QWidget):
             )
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
+        self._restore_kind_tab(tabs)
         self._slice_condition_layout.addWidget(tabs)
 
     def _on_slice_condition_edit(
@@ -550,12 +547,21 @@ class ScalarConditionEditor(QWidget):
             )
             self.sections[kind] = section
             tabs.addTab(section, _KIND_LABELS[kind])
-        target_index = next(
+        self._restore_kind_tab(tabs)
+        self._details_layout.addWidget(tabs)
+
+    def _restore_kind_tab(self, tabs: QTabWidget) -> None:
+        # 還原使用者選的 Hi/Lo/Force 分頁；該組沒有此類（如 internal 只有 Hi）時暫顯首個分頁，
+        # 但記憶不變，之後換到有該類的節點／群組即恢復。須在設定完 index 後才連線，避免退回被當成使用者選擇。
+        index = next(
             (i for i in range(tabs.count()) if tabs.tabText(i).lower() == self._current_kind),
             0,
         )
-        tabs.setCurrentIndex(target_index)
-        self._details_layout.addWidget(tabs)
+        tabs.setCurrentIndex(index)
+        tabs.currentChanged.connect(lambda i: self._remember_kind(tabs.tabText(i)))
+
+    def _remember_kind(self, tab_text: str) -> None:
+        self._current_kind = tab_text.lower()
 
     def _show_message(self, text: str) -> None:
         parent = self._details_host if self._details_host is not None else self

@@ -1905,7 +1905,7 @@ def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp
 
 @pytest.mark.parametrize("kind", ["scalar", "dimensioned"])
 def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, kind):
-    # input 的 Conditions 比照 output：無 Signal Timing 外框、無說明文字，Hi/Lo 分頁標籤為 Hi Cond／Lo Cond，
+    # input 的 Conditions 比照 output：無 Signal Timing 外框、無說明文字，Hi/Lo 分頁標籤為 Hi／Lo（與 output 一致），
     # 分頁內保留 Mode 列。兩條路徑（純量、dimensioned slice）一致。
     if kind == "scalar":
         config = PowerSeqConfig(rails=[PowerRail("A", seq_type="input"), PowerRail("B", seq_type="input")])
@@ -1922,8 +1922,138 @@ def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, ki
     wave = window.input_wave_editor
     assert not isinstance(wave._wave_group, QGroupBox)
     assert not any("Timing simulation only" in label.text() for label in wave.content.findChildren(QLabel))
-    assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi Cond", "Lo Cond"]
+    assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi", "Lo"]
     assert wave.wave_tabs.widget(0).mode_selector.objectName() == "inputHiMode"
+
+
+_SLICE_SIZES = {"R": 4, "C": 3}
+
+
+def _output_kind_tab(editor):
+    # 各分頁內容的上上層即 QTabWidget（section → QStackedWidget → QTabWidget）。
+    tabs = editor.sections["hi"].parentWidget().parentWidget()
+    assert isinstance(tabs, QTabWidget)
+    return tabs
+
+
+def _pick(root, name, data):
+    combo = root.findChild(QComboBox, name)
+    assert combo is not None, name
+    combo.setCurrentIndex(combo.findData(data))
+    _settle_layout()
+
+
+def test_output_slice_keeps_condition_tab_when_editing_group(window, tmp_path):
+    rails = dim_group("OUT", "output", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-out.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    editor = window.condition_editor
+    _pick(editor, "sliceAssignment-1", -1)  # 新增群組 A（id 1）
+    tabs = _output_kind_tab(editor)
+    tabs.setCurrentIndex(tabs.indexOf(editor.sections["lo"]))
+
+    _pick(editor, "sliceGroupSelector", 1)  # 切換 Edit group
+    tabs = _output_kind_tab(editor)
+    assert tabs.tabText(tabs.currentIndex()) == "Lo"
+
+    _pick(editor, "sliceAssignment-2", 1)  # 重新指派 row
+    tabs = _output_kind_tab(editor)
+    assert tabs.tabText(tabs.currentIndex()) == "Lo"
+
+    _pick(editor, "sliceAxisSelector", "col")  # 變更 Slice 軸
+    tabs = _output_kind_tab(editor)
+    assert tabs.tabText(tabs.currentIndex()) == "Lo"
+
+
+def test_output_vector_nodes_share_remembered_condition_tab(window, tmp_path):
+    rails = [
+        *dim_group("OUTA", "output", ["R"], _SLICE_SIZES),
+        *dim_group("OUTB", "output", ["R"], _SLICE_SIZES),
+        *dim_group("INTV", "internal", ["R"], _SLICE_SIZES),
+    ]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-nodes.json")
+    window.node_tabs.setCurrentIndex(1)
+    editor = window.condition_editor
+
+    def current_text():
+        tabs = _output_kind_tab(editor)
+        return tabs.tabText(tabs.currentIndex())
+
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    tabs = _output_kind_tab(editor)
+    tabs.setCurrentIndex(tabs.indexOf(editor.sections["force"]))
+
+    window.node_list.setCurrentRow(1)  # 另一個 output 向量：沿用 Force
+    _settle_layout()
+    assert current_text() == "Force"
+
+    window.node_list.setCurrentRow(2)  # internal 只有 Hi：退回第一個分頁
+    _settle_layout()
+    assert _output_kind_tab(editor).count() == 1
+    assert current_text() == "Hi"
+
+    window.node_list.setCurrentRow(0)  # 但記憶保留：回到有 Force 的節點即恢復
+    _settle_layout()
+    assert current_text() == "Force"
+
+
+def test_input_slice_keeps_side_tab_when_editing_group(window, tmp_path):
+    rails = dim_group("VIN", "input", ["R", "C"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-in.json")
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    wave = window.input_wave_editor
+    _pick(wave, "waveSliceAssignment-1", -1)  # 新增群組 A（id 1）
+    wave.wave_tabs.setCurrentIndex(1)
+
+    _pick(wave, "waveSliceGroupSelector", 1)
+    assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+    _pick(wave, "waveSliceAssignment-2", 1)
+    assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+    _pick(wave, "waveSliceAxisSelector", "col")
+    assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+
+def test_input_nodes_share_remembered_side_tab(window, tmp_path):
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input"),
+        *dim_group("VIN", "input", ["R"], _SLICE_SIZES),
+    ]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-in-nodes.json")
+    window.node_tabs.setCurrentIndex(1)
+    wave = window.input_wave_editor
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    wave.wave_tabs.setCurrentIndex(1)
+
+    for row in (1, 2):  # 純量 → 純量 → 向量，皆沿用 Lo
+        window.node_list.setCurrentRow(row)
+        _settle_layout()
+        assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
+
+
+def test_output_and_input_remember_condition_tabs_independently(window, tmp_path):
+    rails = [
+        *dim_group("OUT", "output", ["R"], _SLICE_SIZES),
+        *dim_group("VIN", "input", ["R"], _SLICE_SIZES),
+    ]
+    _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "tab-keep-indep.json")
+    window.node_tabs.setCurrentIndex(1)
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+    tabs = _output_kind_tab(window.condition_editor)
+    tabs.setCurrentIndex(tabs.indexOf(window.condition_editor.sections["force"]))
+
+    window.node_list.setCurrentRow(1)
+    _settle_layout()
+    assert window.input_wave_editor.wave_tabs.currentIndex() == 0  # input 不受 output 的 Force 影響
 
 
 def _settle_layout():

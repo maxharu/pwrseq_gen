@@ -265,6 +265,8 @@ class InputWaveEditor(QWidget):
         self.side_editors: dict[str, InputWaveSideWidget] = {}
         self._wave_group: QWidget | None = None
         self.wave_tabs: QTabWidget | None = None
+        # 使用者選的 Hi/Lo 分頁：切換節點、Edit group、重新指派、變更軸時沿用（與 output 各自記憶）。
+        self._current_side = "hi"
         # slice 狀態（維度向量用；鏡射 ScalarConditionEditor 的 slice 機制）。
         self._slice_owner: PowerRail | None = None
         self._slice_rails: dict[int, PowerRail] = {}
@@ -325,14 +327,17 @@ class InputWaveEditor(QWidget):
         self.side_editors = {}
         self.wave_tabs = QTabWidget(self._wave_group)
         options = self._wave_options()
-        for side in ("hi", "lo"):
+        sides = ("hi", "lo")
+        for side in sides:
             editor = InputWaveSideWidget(
                 rail, side, options, self._all_rails, on_edit, parent=self.wave_tabs,
                 parameters=self._parameters,
             )
             self.side_editors[side] = editor
-            self.wave_tabs.addTab(editor, f"{side.title()} Cond")
+            self.wave_tabs.addTab(editor, side.title())
             editor.mode_selector.currentIndexChanged.connect(lambda _index: self._sync_fill())
+        self.wave_tabs.setCurrentIndex(sides.index(self._current_side))
+        self.wave_tabs.currentChanged.connect(lambda index: setattr(self, "_current_side", sides[index]))
         self.wave_tabs.currentChanged.connect(lambda _index: self._sync_fill())
         layout.addWidget(self.wave_tabs, stretch=1)
         self._sync_fill()

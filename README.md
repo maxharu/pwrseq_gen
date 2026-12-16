@@ -54,7 +54,8 @@
 - **左欄高度**：Timing Signals 清單依訊號數動態調整，最多顯示 3 列，超過以捲軸查看；Dimensions 與 Timing Signals 的錯誤訊息平常隱藏，有錯誤才顯示，把空間讓給 Nodes。
 - **Input Signal Timing 版面**：只有目前分頁的 Mode 為 Signal cond. 時撐滿高度；Low／High／Custom 貼頂、不留白（Hi／Lo 共用高度，依目前選到的分頁判斷；維度 slice 的每個群組同理）。
 - **Input Conditions 無外框**：input 的 Conditions 比照 output，不再包 `Signal Timing` 外框、也不再顯示「僅供時序模擬」說明；
-  頂層直接是 `Hi Cond`／`Lo Cond` 分頁，分頁內保留 Mode 列（純量與維度 slice 一致）。
+  頂層直接是 `Hi`／`Lo` 分頁（名稱與 output 一致），分頁內保留 Mode 列（純量與維度 slice 一致）。
+- **Condition 分頁保持選擇**：output 的 `Hi`／`Lo`／`Force` 與 input 的 `Hi`／`Lo` 分頁會記住目前選擇，切換 Edit group、重新指派 row、變更 Slice 軸、切換節點時都不會跳回 `Hi`；目標沒有該分頁（如 internal 只有 `Hi`）時暫顯第一個分頁，記憶仍保留，換到有該分頁的節點即恢復。output 與 input 各自記憶。
   分頁與條件卡片左緣和 output 對齊；分頁內 Mode 列與 wave 輸入框對齊卡片左緣、上方留 8px。
 - **程式碼產生**：
   - Verilog（`verilog_generator.py`）
