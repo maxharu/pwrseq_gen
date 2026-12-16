@@ -21,6 +21,7 @@
   **準位**取用；Sim 每步組合求值並納入 WaveDrom／Schemdraw 波形（含依賴箭頭）；Draw.io 畫成 gate-only block 但以 output
   樣式呈現；**C 產生器每拍以 `if (...) oemgpio_DO_High/Low` 直接驅動腳位（向量走 GPIO 表 + `for`）；Excel 匯入尚未支援，遇 no-cell output 會拋 `NotImplementedError`**。用途：PERST_N／CPU_PRSNT
   這類「序列狀態的組合輸出腳位」原本只能用 internal 表達（不出埠），現在可直接產生成埠。
+- **識別子撞名檢查**：`validate()` 除了名稱重複與 `FOO[2]`／`FOO_2` 撞名，也擋「後端實際會產生的識別子」撞名：有 cell 的 output 會衍生 `<名>_hi`／`_lo`／`_force`、有 Debounce 的 input 會衍生 `<名>_deb`（例如 output `VCCD_HV_EN` 搭配 internal `vccd_hv_en_hi` 會讓 Verilog 重複宣告同一條 wire）；wire／C 成員一律轉小寫，所以只差大小寫（`VCCD_HV_EN` 與 `vccd_hv_en`）也會撞；input 取名 `Rst`／`Clk_Core`／pulse 名會撞固定埠，output／internal 取名 `time`／`time_isr` 會撞 C 的固定成員。只在名稱實際會被產生時才報錯（no-cell output、沒開 Debounce 的 input 不衍生這些名稱）；向量以 base 名計算。
 - **全域維度（dimensions）**：parameter 面板直接以「**維度個數 [0/1/2]**」下拉宣告維度——選了 N 就長出 N 列
   「**名稱＋最大值**」欄位，填進去即同時建立該 parameter 並標記為維度1(row)/維度2(col)；本應用的 parameter
   就是維度本身（dims-only，不需另外新增 parameter）。該 parameter 的值即該維度最大值，供「維度＋slice」條件模型

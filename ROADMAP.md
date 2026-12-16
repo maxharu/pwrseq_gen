@@ -189,6 +189,18 @@ Draw.io 的閘拓樸是最後補上的（待辦第 2 項）。在那之前，`dr
 
 ---
 
+## 已完成（識別子撞名檢查）
+
+問題：output `VCCD_HV_EN`（有 cell）會產生 `vccd_hv_en_hi/lo/force`，若同時宣告 internal `vccd_hv_en_hi`，`validate()` 不報錯，但 Verilog 重複宣告同一條 wire。原因有二：既有 `check_identifier_collisions` 只比 `safe_name(名)`（區分大小寫、不含衍生名）；後端實際用的是全小寫的 `internal_sig`，且會衍生 `_hi/_lo/_force/_deb`。
+
+已決定（grilling）：
+- 範圍：衍生後綴（`_hi`／`_lo`／`_force`／`_deb`）、大小寫撞名、固定名稱（`iRst`／`iClk_Core`／pulse 埠，C 的 `time`／`time_isr`）。不做 instance 名（`u_<名>`、`u_deb_<名>`）。
+- 只在名稱實際會被產生時才報錯：no-cell output 與沒開 Debounce 的 input 不衍生；input 沒有 wire／C 成員，只有埠 `i<名>`（區分大小寫），所以 input `EN` 與 internal `en` 不算撞。向量以 base 名（head）計算。
+- 新增 `validator.check_generated_identifier_collisions`，由 `validate()` 呼叫，仍是匯出閘；不在新增／改名時即時阻擋。經 `safe_name` 後同名的組合維持由既有檢查負責，不重複回報。訊息以 `'name'` 開頭（可點擊跳轉），並寫出兩邊節點與產生原因。
+- 既有專案相容：掃過 repo 內所有專案 JSON 與 golden，被追蹤的檔案零命中；唯一命中是被 gitignore 的使用者專案 `output/x15pseq.json`（正是回報案例：`VCCD_HV_EN`、`CPUPWRGOOD`、`RESET_N` 各撞一個 `_hi`）。
+
+測試：`tests/test_generated_identifier_collisions.py`。
+
 ## 待辦
 
 延續同一條排序原則：先建立安全網，再動結構，GUI 放最後。

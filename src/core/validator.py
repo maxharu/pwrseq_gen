@@ -7,8 +7,8 @@ Power Sequence 配置驗證
 import re
 
 from core.cond_ir import AnyGroup, Group, Not, TakeRef, resolve_condition
-from core.config_models import PowerSeqConfig, eval_width, rail_index
-from core.naming import safe_name
+from core.config_models import PowerSeqConfig, eval_width, pulse_verilog_name, rail_index
+from core.naming import internal_sig, safe_name
 from core.take_expr import ALL, SAME, SPECIFIC, take_from_dict
 from core.vector_lower import branch_source, elem_label, take_out_of_range, unflatten
 
@@ -43,6 +43,67 @@ def check_identifier_collisions(config: PowerSeqConfig) -> list[tuple[str, str, 
         elif first != r.name:  # 同名重複由 check_duplicate_names 負責
             collisions.append((r.name, first, ident))
     return collisions
+
+
+# C 的 `_pwrseq_xxx` struct 固定成員（見 c_generator）；與同名的 output／internal 成員會撞。
+_C_FIXED_MEMBERS = ("time", "time_isr")
+
+
+def check_generated_identifier_collisions(config: PowerSeqConfig) -> list[str]:
+    """後端實際會產生的識別子撞名，回傳可直接顯示的錯誤訊息。
+
+    check_identifier_collisions 只比節點名經 safe_name 的結果，看不到後端衍生的名稱，
+    也看不到 internal_sig 轉小寫後的撞名。這裡列出每個節點「實際會產生」的識別子：
+    - output／internal：wire／C 成員 `internal_sig(名)`；
+    - 有 cell 的 output：`<名>_hi`／`_lo`／`_force` 條件線；
+    - 有 Debounce 的 input：`<名>_deb`；
+    - input／output 的埠 `i<名>`／`o<名>`（Verilog 區分大小寫，不轉小寫）；
+    - 固定名稱：`iRst`、`iClk_Core`、pulse 埠，以及 C 的 `time`／`time_isr` 成員。
+    向量只在 head（bit 0）以 base 名計算一次。經 safe_name 後同名的組合由
+    check_identifier_collisions 負責，這裡不重複回報。
+    """
+    owners: dict[str, list[tuple[str | None, str]]] = {}
+
+    def add(ident: str, name: str | None, desc: str) -> None:
+        owners.setdefault(ident, []).append((name, desc))
+
+    add("iRst", None, "fixed port")
+    add("iClk_Core", None, "fixed port")
+    for pulse in getattr(config, "pulses", None) or []:
+        port = pulse_verilog_name(pulse)
+        if port.isidentifier():
+            add(port, None, "fixed pulse port")
+    for member in _C_FIXED_MEMBERS:
+        add(member, None, "fixed C struct member")
+
+    for r in config.rails:
+        if r.group_base is not None and r.bit_index != 0:
+            continue
+        name = r.group_base if r.group_base is not None else r.name
+        sig = internal_sig(name)
+        if r.seq_type == "input":
+            add("i" + safe_name(name), name, "input port")
+            if getattr(r, "deb_enable", False):
+                add(f"{sig}_deb", name, "debounce wire _deb of an input")
+            continue
+        if r.seq_type == "output":
+            add("o" + safe_name(name), name, "output port")
+        add(sig, name, "signal")
+        if r.has_pseqcell:
+            for kind in ("hi", "lo", "force"):
+                add(f"{sig}_{kind}", name, f"condition signal _{kind} of an output with a power cell")
+
+    errors: list[str] = []
+    for ident, group in owners.items():
+        for i, (name, desc) in enumerate(group):
+            if name is None:
+                continue
+            for other, other_desc in group[:i]:
+                if other is not None and safe_name(other) == safe_name(name):
+                    continue  # 由 check_identifier_collisions／check_duplicate_names 負責
+                peer = f"'{other}' ({other_desc})" if other is not None else f"the {other_desc}"
+                errors.append(f"'{name}' ({desc}) and {peer} both generate identifier '{ident}'")
+    return errors
 
 
 def check_invalid_width(config: PowerSeqConfig) -> list[tuple[str, str]]:
@@ -573,6 +634,8 @@ def validate(config: PowerSeqConfig) -> tuple[bool, list[str]]:
         errors.append(
             f"'{name}' and '{other}' map to the same identifier '{ident}'"
         )
+    # Identifiers the backends derive (_hi/_lo/_force/_deb, ports, fixed names; lower-cased)
+    errors.extend(check_generated_identifier_collisions(config))
 
     # Vector width must be a positive integer
     for base, wexpr in check_invalid_width(config):
