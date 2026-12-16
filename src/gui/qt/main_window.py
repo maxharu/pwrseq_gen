@@ -284,18 +284,19 @@ class QtMainWindow(QMainWindow):
         self.node_tabs.addTab(properties_page, "Properties")
 
         # Conditions 分頁：output/internal 用 ScalarConditionEditor（Hi/Lo/Force）；
-        # input 用 InputWaveEditor（Signal Timing 模擬激勵），兩者依節點型別切換顯示。
-        conditions_page = QWidget()
-        conditions_layout = QVBoxLayout(conditions_page)
-        conditions_layout.setContentsMargins(0, 0, 0, 0)
+        # input 用 InputWaveEditor（Signal Timing 模擬激勵）。兩個編輯器只是隱藏的頁面擁有者，
+        # 依節點型別與 slice 群組數，把它們的 pages 動態放成 Properties 之後的 Conditions 分頁
+        # （無群組一個、有群組每群組一個，else 最後）。
         self.condition_editor = ScalarConditionEditor(
             self._apply_condition_edit,
+            panel,
             on_slice_edit=self._apply_slice_edit,
         )
-        conditions_layout.addWidget(self.condition_editor, stretch=1)
-        self.input_wave_editor = InputWaveEditor(self._apply_input_timing_edit)
-        conditions_layout.addWidget(self.input_wave_editor, stretch=1)
-        self.node_tabs.addTab(conditions_page, "Conditions")
+        self.input_wave_editor = InputWaveEditor(self._apply_input_timing_edit, panel)
+        # 目前停留的分頁位置："properties"、"else"（最後一頁）或群組序號（0 起算）；換節點時據此還原。
+        self._conditions_slot: str | int = "properties"
+        self._conditions_editor: ScalarConditionEditor | InputWaveEditor = self.condition_editor
+        self.node_tabs.currentChanged.connect(self._on_node_tab_changed)
         layout.addWidget(self.node_tabs)
         return panel
 
@@ -611,10 +612,7 @@ class QtMainWindow(QMainWindow):
             with QSignalBlocker(self.name_edit):
                 self.name_edit.clear()
             self._render_node_dimension_controls([])
-            self.condition_editor.set_node(None, self.config.rails)
-            self.input_wave_editor.set_node(None, self.config.rails)
-            self.condition_editor.setVisible(True)
-            self.input_wave_editor.setVisible(False)
+            self._show_condition_editors(None)
             self.slice_editor.set_node(None)
             self.input_timing_editor.set_node(None, self.config.rails, self.config.pulses)
             self.timing_group.setVisible(False)
@@ -642,11 +640,15 @@ class QtMainWindow(QMainWindow):
         # internal 是純組合 wire，無 debounce／Power Cell，整個 Timing 區塊隱藏。
         self.timing_group.setVisible(head.seq_type != "internal")
 
-    def _show_condition_editors(self, node: list[PowerRail]) -> None:
+    def _show_condition_editors(self, node: list[PowerRail] | None) -> None:
         # Conditions 分頁：input 顯示 Signal Timing（InputWaveEditor），其餘顯示 Hi/Lo/Force。
-        head = node[0]
-        is_input = head.seq_type == "input"
-        if is_input:
+        head = node[0] if node else None
+        is_input = head is not None and head.seq_type == "input"
+        tabs = self.node_tabs
+        with QSignalBlocker(tabs):
+            while tabs.count() > 1:
+                tabs.removeTab(1)
+        if head is None or is_input:
             self.condition_editor.set_node(None, self.config.rails)
         else:
             self.condition_editor.set_node(
@@ -659,8 +661,30 @@ class QtMainWindow(QMainWindow):
             self.config.rails,
             self.config.parameters,
         )
-        self.condition_editor.setVisible(not is_input)
-        self.input_wave_editor.setVisible(is_input)
+        editor = self.input_wave_editor if is_input else self.condition_editor
+        self._conditions_editor = editor
+        with QSignalBlocker(tabs):
+            for title, page in editor.pages:
+                tabs.addTab(page, title)
+            tabs.setCurrentIndex(self._conditions_tab_index(len(editor.pages)))
+        self._on_node_tab_changed(tabs.currentIndex())
+
+    def _conditions_tab_index(self, page_count: int) -> int:
+        """依上次停留位置決定新節點要停的分頁：同序號群組，沒有就停最後一頁（else）。"""
+        slot = self._conditions_slot
+        if slot == "properties":
+            return 0
+        if isinstance(slot, int) and slot < page_count - 1:
+            return 1 + slot
+        return page_count
+
+    def _on_node_tab_changed(self, index: int) -> None:
+        if index <= 0:
+            self._conditions_slot = "properties"
+            return
+        last = self.node_tabs.count() - 1
+        self._conditions_slot = "else" if index == last else index - 1
+        self._conditions_editor.select_page(index - 1)
 
     def _render_node_dimension_controls(self, node: list[PowerRail]) -> None:
         while self.dimension_rows_layout.count():

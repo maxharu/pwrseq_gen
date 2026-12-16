@@ -41,6 +41,7 @@ from core.config_models import (
     Parameter,
     PowerRail,
     PowerSeqConfig,
+    SliceGroup,
     build_timing_scenario,
 )
 from core.constants import DEP_HIGH
@@ -121,7 +122,7 @@ def test_semantic_colors_follow_node_type_and_theme(window):
     assert window.node_list.item(0).foreground().color().name() == "#1e3a8a"
     assert window.node_list.item(1).foreground().color().name() == "#581c87"
     assert window.node_list.item(2).foreground().color().name() == "#7c2d12"
-    tabs = window.condition_editor.findChild(QTabWidget, "conditionSegments")
+    tabs = window.node_tabs.findChild(QTabWidget, "conditionSegments")
     assert tabs is not None
     assert tabs.tabBar().tabTextColor(0).name() == "#1a7f37"
     assert tabs.tabBar().tabTextColor(1).name() == "#cf222e"
@@ -146,19 +147,25 @@ def _assert_condition_tab_colors(tabs, theme):
         assert tabs.tabBar().tabTextColor(index).name() == _CONDITION_TAB_COLORS[theme][label], (theme, label)
 
 
-def _assert_all_condition_tab_colors(root, name, theme):
-    tabs = root.findChildren(QTabWidget, name)
-    assert len(tabs) >= 2  # 每個群組各一組 Hi/Lo/Force 分頁
-    for item in tabs:
-        _assert_condition_tab_colors(item, theme)
+def _conditions_pages(window):
+    """最上層 Conditions 分頁（Properties 之後的所有分頁）的頁面。"""
+    tabs = window.node_tabs
+    return [tabs.widget(i) for i in range(1, tabs.count())]
 
 
-def _select_group_tab(root, name, label):
-    """切到外層群組分頁（標題以標籤開頭，如 "A (row 0)"、"else (row 1-2)"）。"""
-    outer = root.findChild(QTabWidget, name)
-    assert outer is not None, name
-    index = next(i for i in range(outer.count()) if outer.tabText(i).split(" ")[0] == label)
-    outer.setCurrentIndex(index)
+def _assert_all_condition_tab_colors(window, name, theme):
+    pages = _conditions_pages(window)
+    assert len(pages) >= 2  # 每個群組各一個 Conditions 分頁
+    for page in pages:
+        assert page.objectName() == name
+        _assert_condition_tab_colors(page, theme)
+
+
+def _select_group_tab(window, label):
+    """切到該群組的 Conditions 分頁（標題如 "Conditions A (row 0)"、"Conditions else (row 1-2)"）。"""
+    tabs = window.node_tabs
+    index = next(i for i in range(1, tabs.count()) if tabs.tabText(i).split(" ")[1] == label)
+    tabs.setCurrentIndex(index)
     _settle_layout()
 
 
@@ -170,14 +177,13 @@ def test_output_condition_tabs_keep_colors_on_group_switch(window, tmp_path, the
     window.node_list.setCurrentRow(0)
     window.node_tabs.setCurrentIndex(1)
     _settle_layout()
-    editor = window.condition_editor
     try:
         _pick(window.slice_editor, "sliceAssignment-1", -1)  # 新增群組 A
-        _assert_all_condition_tab_colors(editor, "sliceConditionSegments", theme)
-        _select_group_tab(editor, "sliceGroupTabs", "A")  # 切換群組分頁
-        _assert_all_condition_tab_colors(editor, "sliceConditionSegments", theme)
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", theme)
+        _select_group_tab(window, "A")  # 切換群組分頁
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", theme)
         _pick(window.slice_editor, "sliceAssignment-2", 1)  # 重新指派 row
-        _assert_all_condition_tab_colors(editor, "sliceConditionSegments", theme)
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", theme)
     finally:
         window.theme_selector.setCurrentText("System")
 
@@ -195,7 +201,7 @@ def test_input_condition_tabs_colored_and_keep_colors_on_group_switch(window, tm
         _assert_condition_tab_colors(wave.wave_tabs, theme)
         _pick(window.slice_editor, "sliceAssignment-1", -1)  # 新增群組 A
         _assert_condition_tab_colors(wave.wave_tabs, theme)
-        _select_group_tab(wave, "waveSliceGroupTabs", "A")  # 切換群組分頁
+        _select_group_tab(window, "A")  # 切換群組分頁
         _assert_condition_tab_colors(wave.wave_tabs, theme)
     finally:
         window.theme_selector.setCurrentText("System")
@@ -211,7 +217,7 @@ def test_condition_tab_colors_follow_theme_switch_for_output_and_input(window, t
         _settle_layout()
         _pick(window.slice_editor, "sliceAssignment-1", -1)
         window.theme_selector.setCurrentText("Dark")
-        _assert_all_condition_tab_colors(window.condition_editor, "sliceConditionSegments", "Dark")
+        _assert_all_condition_tab_colors(window, "sliceConditionSegments", "Dark")
 
         window.node_list.setCurrentRow(1)  # input：新增群組後切換主題
         _settle_layout()
@@ -983,8 +989,7 @@ def test_condition_sections_follow_node_type(window):
     assert list(window.condition_editor.sections) == ["hi"]
     window.node_list.setCurrentRow(3)
     # input 的條件在 Conditions 分頁改由 InputWaveEditor（Signal Timing）呈現。
-    assert window.condition_editor.isHidden()
-    assert not window.input_wave_editor.isHidden()
+    assert window.node_tabs.widget(1) is window.input_wave_editor.pages[0][1]
     assert set(window.input_wave_editor.side_editors) == {"hi", "lo"}
 
 
@@ -1081,7 +1086,7 @@ def test_dimensioned_output_slice_conditions_take_and_undo(window, tmp_path):
     assignment = window.slice_editor.findChild(QComboBox, "sliceAssignment-0")
     assert assignment is not None
     assignment.setCurrentIndex(assignment.findData(-1))
-    _select_group_tab(window.condition_editor, "sliceGroupTabs", "A")
+    _select_group_tab(window, "A")
 
     section = window.condition_editor.sections["hi"]
     picker = section.group_cards[0]["picker"]
@@ -1175,7 +1180,7 @@ def test_two_dimensional_input_slice_col_group_and_lowering(window, tmp_path):
     assert assign0 is not None
     assign0.setCurrentIndex(assign0.findData(-1))  # Add...
     # 編輯群組 A 的 Hi（custom 波形）。
-    _select_group_tab(wave, "waveSliceGroupTabs", "A")
+    _select_group_tab(window, "A")
     hi = wave.side_editors["hi"]
     hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("custom"))
     hi.wave_edit.setText("111")
@@ -1924,9 +1929,9 @@ def test_input_condition_area_stretches_like_output(window, tmp_path):
     window.node_tabs.setCurrentIndex(1)
 
     wave = window.input_wave_editor
-    layout = wave.content_layout
+    layout = wave.wave_tabs.parentWidget().layout()
     assert layout.itemAt(layout.count() - 1).spacerItem() is None
-    assert layout.stretch(layout.indexOf(wave._wave_group)) == 1
+    assert layout.stretch(layout.indexOf(wave.wave_tabs)) == 1
     hi_side = wave.side_editors["hi"]
     side_layout = hi_side.layout()
     assert side_layout.stretch(side_layout.indexOf(hi_side.condition_section)) == 1
@@ -1995,7 +2000,7 @@ def test_input_signal_timing_compacts_unless_signal_cond_per_tab(window, tmp_pat
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    box = wave._wave_group
+    box = wave.wave_tabs
     wave.wave_tabs.setCurrentIndex(0)
     QApplication.processEvents()
     hi_compact = box.height()
@@ -2017,7 +2022,7 @@ def test_input_signal_timing_follows_mode_change(window, tmp_path):
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    box = wave._wave_group
+    box = wave.wave_tabs
     hi = wave.side_editors["hi"]
     compact = box.height()
     hi.mode_selector.setCurrentIndex(hi.mode_selector.findData("depends"))
@@ -2040,8 +2045,9 @@ def test_compact_scalar_signal_timing_sits_at_top(window, tmp_path):
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
-    assert top <= wave.content_layout.contentsMargins().top()
+    page = wave.wave_tabs.parentWidget()
+    top = wave.wave_tabs.mapTo(page, QPoint(0, 0)).y()
+    assert top <= page.layout().contentsMargins().top()
 
 
 def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
@@ -2055,8 +2061,9 @@ def test_compact_dimensioned_signal_timing_sits_at_top(window, tmp_path):
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    top = wave._wave_group.mapTo(wave.content, QPoint(0, 0)).y()
-    assert top <= wave.content_layout.contentsMargins().top()
+    page = wave.wave_tabs.parentWidget()
+    top = wave.wave_tabs.mapTo(page, QPoint(0, 0)).y()
+    assert top <= page.layout().contentsMargins().top()
 
 
 def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp_path):
@@ -2070,7 +2077,7 @@ def test_dimensioned_input_signal_timing_compacts_unless_signal_cond(window, tmp
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    box = wave._wave_group
+    box = wave.wave_tabs
     wave.wave_tabs.setCurrentIndex(0)
     QApplication.processEvents()
     hi_compact = box.height()
@@ -2096,8 +2103,9 @@ def test_input_conditions_have_no_outer_frame_and_cond_tabs(window, tmp_path, ki
     QApplication.processEvents()
 
     wave = window.input_wave_editor
-    assert not isinstance(wave._wave_group, QGroupBox)
-    assert not any("Timing simulation only" in label.text() for label in wave.content.findChildren(QLabel))
+    page = wave.wave_tabs.parentWidget()
+    assert not isinstance(page, QGroupBox)
+    assert not any("Timing simulation only" in label.text() for label in page.findChildren(QLabel))
     assert [wave.wave_tabs.tabText(i) for i in range(wave.wave_tabs.count())] == ["Hi", "Lo"]
     assert wave.wave_tabs.widget(0).mode_selector.objectName() == "inputHiMode"
 
@@ -2130,7 +2138,7 @@ def test_output_slice_keeps_condition_tab_when_editing_group(window, tmp_path):
     tabs = _output_kind_tab(editor)
     tabs.setCurrentIndex(tabs.indexOf(editor.sections["lo"]))
 
-    _select_group_tab(editor, "sliceGroupTabs", "A")  # 切換群組分頁
+    _select_group_tab(window, "A")  # 切換群組分頁
     tabs = _output_kind_tab(editor)
     assert tabs.tabText(tabs.currentIndex()) == "Lo"
 
@@ -2143,58 +2151,89 @@ def test_output_slice_keeps_condition_tab_when_editing_group(window, tmp_path):
     assert tabs.tabText(tabs.currentIndex()) == "Lo"
 
 
-def _group_tab_titles(root, name):
-    outer = root.findChild(QTabWidget, name)
-    return None if outer is None else [outer.tabText(i) for i in range(outer.count())]
+def _conditions_tab_titles(window):
+    """Properties 之後所有 Conditions 分頁的標題。"""
+    tabs = window.node_tabs
+    return [tabs.tabText(i) for i in range(1, tabs.count())]
 
 
-def test_output_conditions_show_one_outer_tab_per_group_else_last(window, tmp_path):
+def test_output_conditions_get_one_top_level_tab_per_group_else_last(window, tmp_path):
     rails = dim_group("OUT", "output", ["R"], _SLICE_SIZES)  # R=4
     _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "group-tabs-out.json")
     window.node_list.setCurrentRow(0)
-    window.node_tabs.setCurrentIndex(1)
     _settle_layout()
-    editor, block = window.condition_editor, window.slice_editor
+    block = window.slice_editor
 
-    # 沒有群組：與純量節點相同，只有 Hi/Lo/Force 分頁。
-    assert _group_tab_titles(editor, "sliceGroupTabs") is None
-    assert editor.findChild(QTabWidget, "conditionSegments") is not None
+    # 沒有群組：與純量節點相同，只有一個 Conditions 分頁（Hi/Lo/Force）。
+    assert [window.node_tabs.tabText(i) for i in range(window.node_tabs.count())] == ["Properties", "Conditions"]
+    assert window.node_tabs.widget(1).objectName() == "conditionSegments"
 
     _pick(block, "sliceAssignment-0", -1)
     for row in (1, 2):
         _pick(block, f"sliceAssignment-{row}", 1)
-    assert _group_tab_titles(editor, "sliceGroupTabs") == ["A (row 0-2)", "else (row 3)"]
-    outer = editor.findChild(QTabWidget, "sliceGroupTabs")
-    assert outer.tabText(outer.currentIndex()).startswith("else")  # 預設停在 else
+    assert _conditions_tab_titles(window) == ["Conditions A (row 0-2)", "Conditions else (row 3)"]
 
     _pick(block, "sliceAssignment-1", 0)
-    assert _group_tab_titles(editor, "sliceGroupTabs") == ["A (row 0,2)", "else (row 1,3)"]
+    assert _conditions_tab_titles(window) == ["Conditions A (row 0,2)", "Conditions else (row 1,3)"]
 
-    # 群組失去全部索引即消失（連同它的條件），回到無外層分頁。
+    # 群組失去全部索引即消失（連同它的條件），回到單一 Conditions 分頁。
     _pick(block, "sliceAssignment-0", 0)
     _pick(block, "sliceAssignment-2", 0)
     assert window.config.rails[0].cond.slices == []
-    assert _group_tab_titles(editor, "sliceGroupTabs") is None
-    assert editor.findChild(QTabWidget, "conditionSegments") is not None
+    assert _conditions_tab_titles(window) == ["Conditions"]
+    assert window.node_tabs.widget(1).objectName() == "conditionSegments"
 
 
 def test_input_conditions_group_tabs_use_col_axis_and_keep_active_group(window, tmp_path):
     rails = dim_group("VIN", "input", ["R", "C"], _SLICE_SIZES)
     _open_input_signal_timing(window, tmp_path, dim_config(rails, _SLICE_SIZES), "group-tabs-in.json")
     window.node_list.setCurrentRow(0)
-    window.node_tabs.setCurrentIndex(1)
     _settle_layout()
-    wave, block = window.input_wave_editor, window.slice_editor
-    assert _group_tab_titles(wave, "waveSliceGroupTabs") is None
+    block = window.slice_editor
+    assert _conditions_tab_titles(window) == ["Conditions"]
 
     _pick(block, "sliceAxisSelector", "col")
     _pick(block, "sliceAssignment-0", -1)
-    assert _group_tab_titles(wave, "waveSliceGroupTabs") == ["A (col 0)", "else (col 1-2)"]
+    assert _conditions_tab_titles(window) == ["Conditions A (col 0)", "Conditions else (col 1-2)"]
 
-    _select_group_tab(wave, "waveSliceGroupTabs", "A")
+    _select_group_tab(window, "A")
     _pick(block, "sliceAssignment-1", 1)  # 重新指派後仍停在 A
-    outer = wave.findChild(QTabWidget, "waveSliceGroupTabs")
-    assert outer.tabText(outer.currentIndex()) == "A (col 0-1)"
+    assert window.node_tabs.tabText(window.node_tabs.currentIndex()) == "Conditions A (col 0-1)"
+
+
+def test_conditions_tab_selection_follows_slot_rules(window, tmp_path):
+    two_groups = dim_group("TWO", "output", ["R"], _SLICE_SIZES)
+    two_groups[0].cond.slices = [SliceGroup(rows=[0]), SliceGroup(rows=[1])]
+    plain = dim_group("PLAIN", "output", ["R"], _SLICE_SIZES)
+    one_group = dim_group("ONE", "output", ["R"], _SLICE_SIZES)
+    one_group[0].cond.slices = [SliceGroup(rows=[0])]
+    config = dim_config([*two_groups, *plain, *one_group], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, config, "slot-rules.json")
+    tabs = window.node_tabs
+
+    def current():
+        return tabs.tabText(tabs.currentIndex())
+
+    window.node_list.setCurrentRow(0)
+    assert _conditions_tab_titles(window) == [
+        "Conditions A (row 0)", "Conditions B (row 1)", "Conditions else (row 2-3)",
+    ]
+    assert current() == "Properties"  # 預設停在 Properties，換節點也不動
+    window.node_list.setCurrentRow(2)
+    assert current() == "Properties"
+
+    window.node_list.setCurrentRow(0)
+    tabs.setCurrentIndex(2)  # 第二個群組 B
+    window.node_list.setCurrentRow(1)  # 無群組：只有一個 Conditions
+    assert current() == "Conditions"
+    window.node_list.setCurrentRow(2)  # 只有 A + else：沒有序號 1 的群組 → 停 else
+    assert current() == "Conditions else (row 1-3)"
+    window.node_list.setCurrentRow(0)
+    assert current() == "Conditions else (row 2-3)"  # else 記為 else，不是序號
+
+    _select_group_tab(window, "A")
+    window.node_list.setCurrentRow(2)
+    assert current() == "Conditions A (row 0)"  # 同序號群組
 
 
 @pytest.mark.parametrize("seq_type", ["output", "internal", "input"])
@@ -2256,7 +2295,7 @@ def test_input_slice_keeps_side_tab_when_editing_group(window, tmp_path):
     _pick(window.slice_editor, "sliceAssignment-1", -1)  # 新增群組 A（id 1）
     wave.wave_tabs.setCurrentIndex(1)
 
-    _select_group_tab(wave, "waveSliceGroupTabs", "A")
+    _select_group_tab(window, "A")
     assert wave.wave_tabs.tabText(wave.wave_tabs.currentIndex()) == "Lo"
 
     _pick(window.slice_editor, "sliceAssignment-2", 1)
@@ -2354,7 +2393,7 @@ def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
         rails = [PowerRail("A", seq_type="input")] + vin + vout
         config = PowerSeqConfig(rails=rails, parameters=[Parameter("NUM", 2)], dimensions=["NUM"])
     _open_input_signal_timing(window, tmp_path, config, f"input-align-{kind}.json")
-    page = window.node_tabs.widget(1)
+    page = window.node_tabs  # 切換節點會重建 Conditions 頁，以不變的上層當座標基準
     window.node_tabs.setCurrentIndex(1)
 
     def pos(widget, ref):
@@ -2363,7 +2402,7 @@ def test_input_conditions_align_with_output_edges(window, tmp_path, kind):
     window.node_list.setCurrentRow(2)  # output
     _settle_layout()
     out_tabs = next(
-        t for t in window.condition_editor.findChildren(QTabWidget)
+        t for t in window.node_tabs.findChildren(QTabWidget)
         if t.isVisible() and t.objectName() in ("conditionSegments", "sliceConditionSegments")
     )
     out_card = _visible_in(out_tabs.currentWidget(), QGroupBox, "conditionGroup-0")
@@ -2451,10 +2490,12 @@ def test_slice_block_on_properties_hugs_row_selectors(window, tmp_path, kind, si
     assert _page_pos(sel0, block).x() - (_page_pos(row0, block).x() + row0.width()) <= 8
 
 
-def _first_tabs_top(root, page):
-    # 條件頁最上方可見分頁（有群組時為外層群組分頁）的頂端，page 座標。
-    tabs = next(t for t in root.findChildren(QTabWidget) if t.isVisible())
-    return tabs.mapTo(page, tabs.rect().topLeft()).y()
+def _conditions_tabs_top(window):
+    # 目前 Conditions 分頁內 Hi／Lo(／Force) 分頁的頂端，以 node_tabs 為座標基準。
+    tabs = window.node_tabs.currentWidget()
+    if not isinstance(tabs, QTabWidget):
+        tabs = tabs.findChild(QTabWidget)
+    return tabs.mapTo(window.node_tabs, tabs.rect().topLeft()).y()
 
 
 @pytest.mark.parametrize(
@@ -2488,8 +2529,7 @@ def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind, grou
             rail.depends_on_hi_use_groups = [["self"]]
         config = PowerSeqConfig(rails=[rails_a] + vin + vout, parameters=params, dimensions=dims)
     _open_input_signal_timing(window, tmp_path, config, f"vertical-edge-{kind}-{grouped}.json")
-    page = window.node_tabs.widget(1)
-    if grouped:  # 各加一個群組：最上方變成外層群組分頁
+    if grouped:  # 各加一個群組：Conditions 變成每群組一個分頁
         for row in (2, 1):
             window.node_list.setCurrentRow(row)
             _pick(window.slice_editor, "sliceAssignment-1", -1)
@@ -2497,11 +2537,11 @@ def test_output_and_input_conditions_share_top_edge(window, tmp_path, kind, grou
 
     window.node_list.setCurrentRow(2)  # output
     _settle_layout()
-    out_top = _first_tabs_top(window.condition_editor, page)
+    out_top = _conditions_tabs_top(window)
 
     window.node_list.setCurrentRow(1)  # input（以 input 為準）
     _settle_layout()
-    in_top = _first_tabs_top(window.input_wave_editor, page)
+    in_top = _conditions_tabs_top(window)
 
     assert out_top == in_top
 
@@ -2741,10 +2781,10 @@ def test_scalar_owner_take_dropdown_offers_fixed_index_and_all_for_1d(window, tm
     window.node_list.setCurrentRow(0)
     window.node_tabs.setCurrentIndex(1)
 
-    selector = window.condition_editor.findChild(QComboBox, "conditionTake-0-0")
+    selector = window.node_tabs.findChild(QComboBox, "conditionTake-0-0")
     assert selector is not None
     assert [selector.itemData(i) for i in range(selector.count())] == [ABS_ROW, ALL_ROW_AND, ALL_ROW_OR]
-    take_index = window.condition_editor.findChild(QSpinBox, "takeN-0-0")
+    take_index = window.node_tabs.findChild(QSpinBox, "takeN-0-0")
     assert take_index is not None
     take_index.setValue(2)
     assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ROW, 2, 0)]]
@@ -2766,17 +2806,17 @@ def test_scalar_owner_take_dropdown_offers_fixed_row_all_col_for_2d(window, tmp_
     window.node_list.setCurrentRow(0)
     window.node_tabs.setCurrentIndex(1)
 
-    selector = window.condition_editor.findChild(QComboBox, "conditionTake-0-0")
+    selector = window.node_tabs.findChild(QComboBox, "conditionTake-0-0")
     assert [selector.itemData(i) for i in range(selector.count())] == [ABS_2D, ABS_ALLCOL_OR, ABS_ALLCOL_AND]
     selector.setCurrentIndex(selector.findData(ABS_ALLCOL_AND))
-    row_index = window.condition_editor.findChild(QSpinBox, "takeN-0-0")
-    col_lower = window.condition_editor.findChild(QSpinBox, "takeM-0-0")
-    assert window.condition_editor.findChild(QLabel, "takeNLabel-0-0").text() == "Row index"
-    assert window.condition_editor.findChild(QLabel, "takeMLabel-0-0").text() == "Col lower"
+    row_index = window.node_tabs.findChild(QSpinBox, "takeN-0-0")
+    col_lower = window.node_tabs.findChild(QSpinBox, "takeM-0-0")
+    assert window.node_tabs.findChild(QLabel, "takeNLabel-0-0").text() == "Row index"
+    assert window.node_tabs.findChild(QLabel, "takeMLabel-0-0").text() == "Col lower"
     row_index.setValue(2)
     col_lower.setValue(1)
     assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ALLCOL_AND, 2, 1)]]
-    upper = window.condition_editor.findChild(QSpinBox, "takeUpper-0-0")
+    upper = window.node_tabs.findChild(QSpinBox, "takeUpper-0-0")
     upper.setValue(2)
     assert window.config.rails[0].depends_on_hi_take_groups == [[form_to_take(ABS_ALLCOL_AND, 2, 1, 2)]]
 

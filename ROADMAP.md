@@ -763,14 +763,16 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （1D 隱藏 Slice axis，Edit group 位置不變）。rowX 列原本是 `QHBoxLayout`，標籤與下拉都可伸縮、多餘寬度被標籤吃掉，
   造成標籤與下拉間大片留白；改為 `QGridLayout`（標籤欄自然寬、下拉欄伸縮），各列下拉左緣對齊、緊接標籤。
   `tests/test_qt_shell.py::test_slice_controls_put_edit_group_first_and_hug_row_selectors`（1D／2D × output／input 四支，紅→綠）。
-- **Slice 指派移到 Properties、Conditions 一組一分頁（已完成）**：原本 Conditions 頁頂端的「Edit group／Slice axis／rowX 指派」控制區
+- **Slice 指派移到 Properties、每個群組一個 Conditions 分頁（已完成）**：原本 Conditions 頁頂端的「Edit group／Slice axis／rowX 指派」控制區
   移到 Properties 頁新的 `Slice` 區塊（[src/gui/qt/slice_assignment.py](src/gui/qt/slice_assignment.py)，output／internal／input 共用）；
-  Conditions 改為每個 slice 群組一個外層分頁（`sliceGroupTabs`／`waveSliceGroupTabs`，else 最後、預設停 else），
-  標題以壓縮索引顯示（`A (row 0-2,5)`、`else (col 1-2)`），分頁內維持原本的 Hi／Lo／Force（input 為 Hi／Lo）。「Edit group」下拉移除。
-  沒有群組時 Conditions 與純量節點相同（無外層分頁）；2D 的 Slice axis 在 Properties，1D 隱藏。切軸清空群組、群組失去全部索引即消失，皆可 Undo。
-  Hi／Lo／Force 分頁選擇跨群組同步。純模型邏輯（索引→群組重新指派、區間壓縮、標題）在 [src/core/slice_assign.py](src/core/slice_assign.py)。
+  節點編輯器最上層改為 `Properties` 加上動態的 Conditions 分頁：無群組時單一 `Conditions`，有群組時每群組一個
+  （`Conditions A (row 0-2,5)`、`Conditions else (col 1-2)`，else 最後），分頁內維持原本的 Hi／Lo／Force（input 為 Hi／Lo）。「Edit group」下拉移除。
+  `ScalarConditionEditor`／`InputWaveEditor` 改為隱藏的頁面擁有者（`pages`、`select_page`），由 `main_window._show_condition_editors` 依群組數增減 `node_tabs`。
+  換節點時的停留規則（`_conditions_slot`）：在 Properties 就留在 Properties；在群組分頁則停同序號群組、沒有就停 else；else 記為 else 而非序號。
+  2D 的 Slice axis 在 Properties，1D 隱藏。切軸清空群組、群組失去全部索引即消失，皆可 Undo。Hi／Lo／Force 分頁選擇跨群組同步。
+  純模型邏輯（索引→群組重新指派、區間壓縮、標題）在 [src/core/slice_assign.py](src/core/slice_assign.py)。
   **模型、JSON、後端、validator 不變，golden 零變動。** `tests/test_slice_assign.py`、`tests/test_qt_shell.py`
-  （外層分頁標題／群組消失／input col 軸、Properties 區塊顯示、Slice 區塊版面、含群組的頂端對齊；原 Edit group 相關測試改寫）。
+  （分頁標題／群組消失／input col 軸、停留規則、Properties 區塊顯示、Slice 區塊版面、含群組的頂端對齊；原 Edit group 相關測試改寫）。
   取代上方「Condition 分頁保持選擇」「Conditions 切片控制區留白」中的 Edit group 控制區描述。
 - **Schemdraw 拖曳平移（已完成）**：放大後圖片超出預覽可視範圍時，左鍵按住拖曳即可水平／垂直平移（內容 1:1 跟隨滑鼠、
   放開即停），游標在可平移時為手形、拖曳中為抓握手形；圖片完整顯示（Fit）或中鍵拖曳時無作用。重新渲染不主動重設捲動位置。

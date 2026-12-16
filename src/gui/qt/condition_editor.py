@@ -151,11 +151,15 @@ _INTRA_OPS = (("AND", "and"), ("OR", "or"), ("XOR", "xor"))
 _KIND_LABELS = {"hi": "Hi", "lo": "Lo", "force": "Force"}
 
 
+CONDITIONS_TITLE = "Conditions"
+
+
 class ScalarConditionEditor(QWidget):
     """Qt editor for scalar and dimensioned output/internal conditions.
 
-    有 slice 群組的向量：外層一個分頁一個群組（else 最後），內層才是 Hi／Lo／Force。
-    群組指派在 Properties 的 Slice 區塊，這裡只編各群組的條件。
+    本身只是頁面的擁有者（隱藏的容器）：`set_node` 之後由 `pages` 提供 (分頁標題, 頁面) 清單，
+    主視窗把它們放成節點編輯器最上層的 Conditions 分頁。沒有 slice 群組時只有一頁；
+    有群組時每個群組一頁（else 最後），頁面內才是 Hi／Lo／Force。群組指派在 Properties 的 Slice 區塊。
     """
 
     def __init__(
@@ -168,22 +172,20 @@ class ScalarConditionEditor(QWidget):
         super().__init__(parent)
         self._on_edit = on_edit
         self._on_slice_edit = on_slice_edit
-        self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
+        self.pages: list[tuple[str, QWidget]] = []
+        # 目前使用中頁（群組）的 Hi／Lo／Force 區段。
         self.sections: dict[str, ConditionSectionWidget] = {}
         self._current_kind = "hi"
-        self._message: QLabel | None = None
-        self._details_host: QWidget | None = None
-        self._details_layout: QVBoxLayout | None = None
         self._slice_owner: PowerRail | None = None
         self._slice_rails: dict[int, PowerRail] = {}
         self._slice_rows: dict[int, list[int]] = {}
         self._slice_axis = "row"
-        self._slice_active_group = 0
+        self._group_ids: list[int] = []
         self._group_sections: dict[int, dict[str, ConditionSectionWidget]] = {}
         self._kind_tabs: list[QTabWidget] = []
         self._all_condition_rails: Sequence[PowerRail] = ()
         self._parameters: Sequence[Parameter] = ()
+        self.setVisible(False)
 
     def set_node(
         self,
@@ -192,23 +194,12 @@ class ScalarConditionEditor(QWidget):
         *,
         parameters: Sequence[Parameter] = (),
     ) -> None:
-        previous_owner = self._slice_owner
         self._clear()
-        self.sections = {}
-        self._slice_owner = None
-        self._slice_rails = {}
-        self._slice_rows = {}
-        self._group_sections = {}
-        self._kind_tabs = []
         self._all_condition_rails = rails
         self._parameters = parameters
-        self._details_host = QWidget(self)
-        self._details_layout = QVBoxLayout(self._details_host)
-        self._details_layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.addWidget(self._details_host)
 
         if rail is None:
-            self._show_message("Select a scalar node to edit conditions.")
+            self.pages = [(CONDITIONS_TITLE, self._message_page("Select a scalar node to edit conditions."))]
             return
         if (
             rail.group_base is not None
@@ -216,12 +207,17 @@ class ScalarConditionEditor(QWidget):
             and rail.seq_type in ("output", "internal")
             and rail.cond.slices
         ):
-            self._show_slice_groups(rail, previous_owner is rail)
+            self._show_slice_groups(rail)
             return
 
-        self._show_rail_conditions(rail, rails)
+        self._show_rail_conditions(rail)
 
-    def _show_slice_groups(self, rail: PowerRail, keep_active_group: bool) -> None:
+    def select_page(self, index: int) -> None:
+        """主視窗切到第 index 個 Conditions 分頁：`sections` 跟著指向該群組。"""
+        if 0 <= index < len(self._group_ids):
+            self.sections = self._group_sections[self._group_ids[index]]
+
+    def _show_slice_groups(self, rail: PowerRail) -> None:
         stored = rail.cond.slices or []
         self._slice_owner = rail
         self._slice_axis = "col" if getattr(stored[0], "axis", "row") == "col" else "row"
@@ -238,39 +234,21 @@ class ScalarConditionEditor(QWidget):
             covered.update(slice_group.rows)
         size = slice_axis_size(rail.dim_params, self._slice_axis, self._parameters)
         self._slice_rows[0] = [index for index in range(size) if index not in covered]
-        if not (keep_active_group and self._slice_active_group in self._slice_rails):
-            self._slice_active_group = 0
 
-        # 切片模式不使用 _details_host（空的 0 高度 widget）；隱藏它，避免 layout spacing 把內容往下推。
-        self._details_host.setVisible(False)
-        outer = QTabWidget(self)
-        outer.setObjectName("sliceGroupTabs")
-        group_ids = [*range(1, len(stored) + 1), 0]
-        for group_id in group_ids:
-            page = QWidget(outer)
-            page_layout = QVBoxLayout(page)
-            page_layout.setContentsMargins(0, 0, 0, 0)
+        self._group_ids = [*range(1, len(stored) + 1), 0]
+        for group_id in self._group_ids:
             tabs, sections = self._condition_tabs(
-                page,
                 self._slice_rails[group_id],
                 "sliceConditionSegments",
                 self._on_slice_condition_edit,
             )
-            page_layout.addWidget(tabs)
             self._group_sections[group_id] = sections
-            outer.addTab(page, self._slice_group_title(group_id))
-        outer.setCurrentIndex(group_ids.index(self._slice_active_group))
-        self.sections = self._group_sections[self._slice_active_group]
-        outer.currentChanged.connect(lambda index: self._select_slice_group(group_ids[index]))
-        self._layout.addWidget(outer, stretch=1)
+            self.pages.append((f"{CONDITIONS_TITLE} {self._slice_group_title(group_id)}", tabs))
+        self.sections = self._group_sections[0]
 
     def _slice_group_title(self, group_id: int) -> str:
         label = "else" if group_id == 0 else slice_group_label(group_id - 1)
         return slice_group_title(label, self._slice_axis, self._slice_rows[group_id])
-
-    def _select_slice_group(self, group_id: int) -> None:
-        self._slice_active_group = group_id
-        self.sections = self._group_sections[group_id]
 
     def _new_slice_rail(self, group_id: int) -> PowerRail:
         owner = self._slice_owner
@@ -320,7 +298,6 @@ class ScalarConditionEditor(QWidget):
 
     def _condition_tabs(
         self,
-        parent: QWidget,
         rail: PowerRail,
         object_name: str,
         on_edit: ConditionEdit,
@@ -332,7 +309,7 @@ class ScalarConditionEditor(QWidget):
         )
         options = dependency_options(self._all_condition_rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
-        tabs = QTabWidget(parent)
+        tabs = QTabWidget(self)
         tabs.setObjectName(object_name)
         sections: dict[str, ConditionSectionWidget] = {}
         for kind in kinds:
@@ -342,7 +319,7 @@ class ScalarConditionEditor(QWidget):
                 options,
                 self._all_condition_rails,
                 on_edit,
-                parent=parent,
+                parent=tabs,
                 parameters=self._parameters,
             )
             sections[kind] = section
@@ -351,25 +328,12 @@ class ScalarConditionEditor(QWidget):
         color_condition_tabs(tabs)
         return tabs, sections
 
-    def _show_rail_conditions(self, rail: PowerRail, rails: Sequence[PowerRail]) -> None:
-        if self._details_layout is None:
-            return
-        while self._details_layout.count():
-            item = self._details_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        self.sections = {}
-        self._message = None
-
+    def _show_rail_conditions(self, rail: PowerRail) -> None:
         if rail.seq_type == "input":
-            self._show_message("Configure input signal timing in the Properties tab.")
+            self.pages = [(CONDITIONS_TITLE, self._message_page("Configure input signal timing in the Properties tab."))]
             return
-
-        tabs, self.sections = self._condition_tabs(
-            self._details_host, rail, "conditionSegments", self._on_edit
-        )
-        self._details_layout.addWidget(tabs)
+        tabs, self.sections = self._condition_tabs(rail, "conditionSegments", self._on_edit)
+        self.pages = [(CONDITIONS_TITLE, tabs)]
 
     def _restore_kind_tab(self, tabs: QTabWidget) -> None:
         # 還原使用者選的 Hi/Lo/Force 分頁；該組沒有此類（如 internal 只有 Hi）時暫顯首個分頁，
@@ -395,21 +359,24 @@ class ScalarConditionEditor(QWidget):
                 with QSignalBlocker(other):
                     other.setCurrentIndex(index)
 
-    def _show_message(self, text: str) -> None:
-        parent = self._details_host if self._details_host is not None else self
-        self._message = QLabel(text, parent)
-        self._message.setWordWrap(True)
-        if self._details_layout is not None:
-            self._details_layout.addWidget(self._message)
+    def _message_page(self, text: str) -> QLabel:
+        label = QLabel(text, self)
+        label.setWordWrap(True)
+        label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        label.setContentsMargins(8, 8, 8, 8)
+        return label
 
     def _clear(self) -> None:
-        while self._layout.count():
-            item = self._layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
-        self._details_host = None
-        self._details_layout = None
+        for _title, page in self.pages:
+            page.deleteLater()
+        self.pages = []
+        self.sections = {}
+        self._slice_owner = None
+        self._slice_rails = {}
+        self._slice_rows = {}
+        self._group_ids = []
+        self._group_sections = {}
+        self._kind_tabs = []
 
 
 class ConditionSectionWidget(QWidget):

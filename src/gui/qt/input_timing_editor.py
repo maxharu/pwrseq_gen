@@ -244,28 +244,24 @@ class InputTimingEditor(QWidget):
 
 
 class InputWaveEditor(QWidget):
-    """Conditions 分頁中 input 的 Signal Timing（Hi/Lo 模擬激勵）。
+    """input 的 Signal Timing（Hi/Lo 模擬激勵）。
 
-    純量 input（或沒有 slice 群組的向量）：直接編輯該 rail 的 Hi/Lo。有 slice 群組的向量：
-    外層一個分頁一個群組（else 最後），內層才是 Hi/Lo；扁平 hi_*/lo_* 即 else 組。群組指派在
-    Properties 的 Slice 區塊。切片存在 head（bit0）的 wave_slices，屬 timing-only 模擬激勵、不進 Verilog。
+    本身只是頁面的擁有者（隱藏的容器）：`set_node` 之後由 `pages` 提供 (分頁標題, 頁面) 清單，
+    主視窗把它們放成節點編輯器最上層的 Conditions 分頁。純量 input（或沒有 slice 群組的向量）只有一頁，
+    直接編輯該 rail 的 Hi/Lo；有 slice 群組的向量每個群組一頁（else 最後），扁平 hi_*/lo_* 即 else 組。
+    群組指派在 Properties 的 Slice 區塊。切片存在 head（bit0）的 wave_slices，
+    屬 timing-only 模擬激勵、不進 Verilog。
     """
 
     def __init__(self, on_edit: InputTimingEdit, parent: QWidget | None = None):
         super().__init__(parent)
         self._on_edit = on_edit
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.content = QWidget(self)
-        self.content_layout = QVBoxLayout(self.content)
-        self.content_layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.content, stretch=1)
+        self.pages: list[tuple[str, QWidget]] = []
         self._node_rails: list[PowerRail] = []
         self._all_rails: Sequence[PowerRail] = ()
         self._parameters: Sequence[Parameter] = ()
-        # 目前顯示中（有群組時為使用中群組）的 Hi/Lo 分頁與編輯器。
+        # 目前使用中頁（群組）的 Hi/Lo 分頁與編輯器。
         self.side_editors: dict[str, InputWaveSideWidget] = {}
-        self._wave_group: QWidget | None = None
         self.wave_tabs: QTabWidget | None = None
         self._side_tabs: list[QTabWidget] = []
         # 使用者選的 Hi/Lo 分頁：切換節點、群組時沿用（與 output 各自記憶）。
@@ -275,9 +271,9 @@ class InputWaveEditor(QWidget):
         self._slice_rails: dict[int, PowerRail] = {}
         self._slice_rows: dict[int, list[int]] = {}
         self._slice_axis = "row"
-        self._slice_active_group = 0
+        self._group_ids: list[int] = []
         self._group_side: dict[int, tuple[QTabWidget, dict[str, InputWaveSideWidget]]] = {}
-        self._slice_outer: QTabWidget | None = None
+        self.setVisible(False)
 
     def set_node(
         self,
@@ -285,47 +281,39 @@ class InputWaveEditor(QWidget):
         rails: Sequence[PowerRail],
         parameters: Sequence[Parameter] = (),
     ) -> None:
-        previous_owner = self._slice_owner
         self._clear()
         self._node_rails = list(node or [])
         self._all_rails = rails
         self._parameters = parameters
-        self.side_editors = {}
-        self._wave_group = None
-        self.wave_tabs = None
-        self._side_tabs = []
-        self._slice_owner = None
-        self._slice_rails = {}
-        self._slice_rows = {}
-        self._group_side = {}
-        self._slice_outer = None
         if not self._node_rails:
             return
         rail = self._node_rails[0]
-        # 無框容器：Conditions 比照 output 直接呈現 Hi/Lo 分頁，不再包一層 Signal Timing 外框。
-        wave_group = QWidget(self.content)
-        self._wave_group = wave_group
-        wave_layout = QVBoxLayout(wave_group)
-        wave_layout.setContentsMargins(0, 0, 0, 0)
-        self.content_layout.addWidget(wave_group, stretch=1)
         if rail.group_base is not None and rail.dim_params and rail.wave_slices:
-            self._show_slice_groups(rail, wave_layout, previous_owner is rail)
+            self._show_slice_groups(rail)
         else:
-            self._show_scalar_wave(rail, wave_layout)
+            self._show_scalar_wave(rail)
+
+    def select_page(self, index: int) -> None:
+        """主視窗切到第 index 個 Conditions 分頁：`wave_tabs`／`side_editors` 跟著指向該群組。"""
+        if 0 <= index < len(self._group_ids):
+            self.wave_tabs, self.side_editors = self._group_side[self._group_ids[index]]
 
     def _wave_options(self) -> list[tuple[str, str]]:
         options = dependency_options(self._all_rails)
         options.extend(((DEP_HIGH, "High"), (DEP_LOW, "Low")))
         return options
 
-    def _build_side_tabs(
+    def _build_page(
         self,
+        title: str,
         rail: PowerRail,
-        parent: QWidget,
         on_edit: InputTimingEdit,
     ) -> tuple[QTabWidget, dict[str, InputWaveSideWidget]]:
-        """建 Hi/Lo 兩個 InputWaveSideWidget 分頁（純量與 slice 群組共用）。"""
-        tabs = QTabWidget(parent)
+        """一頁 Conditions：無框容器內直接放 Hi/Lo 分頁（純量與 slice 群組共用）。"""
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        tabs = QTabWidget(page)
         tabs.setObjectName("inputConditionSegments")
         editors: dict[str, InputWaveSideWidget] = {}
         options = self._wave_options()
@@ -341,7 +329,9 @@ class InputWaveEditor(QWidget):
         tabs.setCurrentIndex(sides.index(self._current_side))
         color_condition_tabs(tabs)
         tabs.currentChanged.connect(lambda index: self._select_side(tabs, sides[index]))
+        layout.addWidget(tabs, stretch=1)
         self._side_tabs.append(tabs)
+        self.pages.append((title, page))
         return tabs, editors
 
     def _select_side(self, source: QTabWidget, side: str) -> None:
@@ -357,7 +347,7 @@ class InputWaveEditor(QWidget):
         """Signal Timing 只在目前分頁的 Mode 為 Signal cond. 時撐滿高度，其餘 Mode 貼頂不留白。"""
         for tabs in self._side_tabs:
             side = tabs.currentWidget()
-            fill = self._fills(side)
+            fill = isinstance(side, InputWaveSideWidget) and side.mode_selector.currentData() == "depends"
             policy = QSizePolicy.Policy.Expanding if fill else QSizePolicy.Policy.Maximum
             tabs.setSizePolicy(QSizePolicy.Policy.Preferred, policy)
             # QTabWidget 的 sizeHint 取所有分頁的最大值，隱藏中的 Lo 條件區會撐大 Hi；貼頂時上限改為目前分頁。
@@ -365,29 +355,17 @@ class InputWaveEditor(QWidget):
                 tabs.setMaximumHeight(_UNLIMITED_HEIGHT)
             else:
                 tabs.setMaximumHeight(tabs.tabBar().sizeHint().height() + side.sizeHint().height())
-        active = self.wave_tabs
-        fill = active is not None and self._fills(active.currentWidget())
-        policy = QSizePolicy.Policy.Expanding if fill else QSizePolicy.Policy.Maximum
-        for widget in (self._wave_group, self._slice_outer):
-            if widget is not None:
-                widget.setSizePolicy(QSizePolicy.Policy.Preferred, policy)
-        if self._wave_group is not None:
             # 貼頂時必須頂對齊；否則 box layout 會把不肯長大的 widget 置中，上下都留白。
             alignment = Qt.AlignmentFlag(0) if fill else Qt.AlignmentFlag.AlignTop
-            self.content_layout.setAlignment(self._wave_group, alignment)
+            tabs.parentWidget().layout().setAlignment(tabs, alignment)
 
-    @staticmethod
-    def _fills(side: QWidget | None) -> bool:
-        return isinstance(side, InputWaveSideWidget) and side.mode_selector.currentData() == "depends"
-
-    def _show_scalar_wave(self, rail: PowerRail, layout: QVBoxLayout) -> None:
-        self.wave_tabs, self.side_editors = self._build_side_tabs(rail, self._wave_group, self._on_edit)
-        layout.addWidget(self.wave_tabs, stretch=1)
+    def _show_scalar_wave(self, rail: PowerRail) -> None:
+        self.wave_tabs, self.side_editors = self._build_page("Conditions", rail, self._on_edit)
         self._sync_fill()
 
     # --- 維度向量 slice 群組（payload 是 InputWaveSpec）---
 
-    def _show_slice_groups(self, rail: PowerRail, layout: QVBoxLayout, keep_active_group: bool) -> None:
+    def _show_slice_groups(self, rail: PowerRail) -> None:
         stored = rail.wave_slices or []
         self._slice_owner = rail
         self._slice_axis = "col" if getattr(stored[0], "axis", "row") == "col" else "row"
@@ -404,37 +382,20 @@ class InputWaveEditor(QWidget):
             covered.update(slice_group.rows)
         size = slice_axis_size(rail.dim_params, self._slice_axis, self._parameters)
         self._slice_rows[0] = [index for index in range(size) if index not in covered]
-        if not (keep_active_group and self._slice_active_group in self._slice_rails):
-            self._slice_active_group = 0
 
-        outer = QTabWidget(self._wave_group)
-        outer.setObjectName("waveSliceGroupTabs")
-        self._slice_outer = outer
-        group_ids = [*range(1, len(stored) + 1), 0]
-        for group_id in group_ids:
-            page = QWidget(outer)
-            page_layout = QVBoxLayout(page)
-            page_layout.setContentsMargins(0, 0, 0, 0)
-            tabs, editors = self._build_side_tabs(
-                self._slice_rails[group_id], page, self._slice_wave_edit
+        self._group_ids = [*range(1, len(stored) + 1), 0]
+        for group_id in self._group_ids:
+            self._group_side[group_id] = self._build_page(
+                f"Conditions {self._slice_group_title(group_id)}",
+                self._slice_rails[group_id],
+                self._slice_wave_edit,
             )
-            page_layout.addWidget(tabs, stretch=1)
-            self._group_side[group_id] = (tabs, editors)
-            outer.addTab(page, self._slice_group_title(group_id))
-        outer.setCurrentIndex(group_ids.index(self._slice_active_group))
-        self.wave_tabs, self.side_editors = self._group_side[self._slice_active_group]
-        outer.currentChanged.connect(lambda index: self._select_slice_group(group_ids[index]))
-        layout.addWidget(outer, stretch=1)
+        self.wave_tabs, self.side_editors = self._group_side[0]
         self._sync_fill()
 
     def _slice_group_title(self, group_id: int) -> str:
         label = "else" if group_id == 0 else slice_group_label(group_id - 1)
         return slice_group_title(label, self._slice_axis, self._slice_rows[group_id])
-
-    def _select_slice_group(self, group_id: int) -> None:
-        self._slice_active_group = group_id
-        self.wave_tabs, self.side_editors = self._group_side[group_id]
-        self._sync_fill()
 
     def _new_slice_rail(self, group_id: int) -> PowerRail:
         owner = self._slice_owner
@@ -474,11 +435,18 @@ class InputWaveEditor(QWidget):
         self._on_edit(owner, apply)
 
     def _clear(self) -> None:
-        while self.content_layout.count():
-            item = self.content_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        for _title, page in self.pages:
+            page.deleteLater()
+        self.pages = []
+        self._node_rails = []
+        self.side_editors = {}
+        self.wave_tabs = None
+        self._side_tabs = []
+        self._slice_owner = None
+        self._slice_rails = {}
+        self._slice_rows = {}
+        self._group_ids = []
+        self._group_side = {}
 
 
 class InputWaveSideWidget(QWidget):

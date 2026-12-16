@@ -41,15 +41,16 @@
 - **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 在 **Properties** 頁的
   `Slice` 區塊指派索引（每個 row／col 一個下拉；2D 另有「Slice axis」row/col，1D 隱藏），群組選項＝現有群組＋else＋「Add...」；
   切軸會清空目前分組、新軸從全 else 重來，空群組自動移除（連同其條件，可 Undo 還原）、else 恆最後唯一。
-  **Conditions** 頁則一個群組一個外層分頁（else 最後，標題如 `A (row 0-2,5)`／`else (col 1-2)`），分頁內才是 Hi／Lo／Force；
-  沒有任何群組時與純量節點相同、沒有外層分頁。output／internal／input 一致。
+  節點編輯器最上層則一個群組一個 **Conditions** 分頁（`Properties`、`Conditions A (row 0-2,5)`、`Conditions else (col 1-2)`，else 最後），
+  分頁內才是 Hi／Lo／Force；沒有任何群組時只有單一 `Conditions`，與純量節點相同。換節點時分頁停留位置：在 Properties 就留在 Properties，
+  在某群組分頁則停同序號群組、沒有就停 else。output／internal／input 一致。
   底層 `ConditionConfig.slices`（`SliceGroup{rows, axis, cond}`，扁平 `depends_on_*` 即 else，非空才序列化、
   只有 col 才輸出 `axis` 鍵 → row／舊檔 byte 不變）；Verilog 展成 generate-for 內 `if/else if/else`（row 述詞
   `gv_row==k`、col 述詞 `gv_col==k` 落在內層 col 迴圈），C 展成 runtime 的 `if/else if/else` 鏈（1 維述詞 `r == k`；2 維為 `r == k`／`c == k`；代表 N 下不可達的群組不輸出），模擬器與 Draw.io 已材質化；不可達索引
   （row 比 `NUM_ROW`、col 比 `NUM_COL`）出警告不阻擋匯出，col 軸用在非 2D 訊號則由 `validate()` 擋下。
   col／兩者軸尚未實作，詳見 `PseqGeneratorNewFunction.txt` §4.4 與 `ROADMAP.md`。
 - **Input 條件 slice（timing-only）**：**維度** input 的 Signal Timing 也可用同一套 slice 設定
-  （Properties 的 `Slice` 區塊指派、Conditions 一組一個外層分頁），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
+  （Properties 的 `Slice` 區塊指派、每組一個 Conditions 分頁），每組一整份 Hi/Lo，扁平 `hi_*/lo_*` 即 else。切片存 head（bit0）的
   `PowerRail.wave_slices`（`InputWaveSlice{rows, axis, wave: InputWaveSpec}`，**非空才序列化**、只有 col 才輸出
   `axis` 鍵 → 舊檔／無切片 byte 不變）。因 input Signal Timing 僅供時序模擬、不進 Verilog，slice **不影響 golden**：
   `build_timing_scenario` 依每個元素的 row/col 座標命中組、否則落 else；無切片則所有元素共用同一組 Hi/Lo。Excel 不支援 input slice（只存 JSON/GUI）。
