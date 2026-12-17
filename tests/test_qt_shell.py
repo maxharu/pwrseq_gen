@@ -2252,6 +2252,42 @@ def test_properties_slice_block_only_for_dimensioned_nodes(window, tmp_path, seq
     assert window.slice_editor.isVisibleTo(page)
 
 
+def _properties_top(window, widget):
+    # Properties 頁內容（捲動區的 widget）座標下，widget 的頂端 y。
+    content = window.node_tabs.widget(0).widget()
+    return widget.mapTo(content, QPoint(0, 0)).y()
+
+
+@pytest.mark.parametrize("seq_type", ["output", "input"])
+def test_slice_block_sits_below_timing_on_properties(window, tmp_path, seq_type):
+    # Node Properties → Debounce／Power Cell → Slice：Slice 是隨維度變化的部分，放最下面。
+    vector = dim_group("V", seq_type, ["R"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(vector, _SLICE_SIZES), f"slice-below-timing-{seq_type}.json")
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    editor_top = _properties_top(window, window.editor_group)
+    timing_top = _properties_top(window, window.timing_group)
+    slice_top = _properties_top(window, window.slice_editor)
+    assert window.timing_group.isVisible()
+    assert window.slice_editor.isVisible()
+    assert editor_top < timing_top < slice_top
+
+
+def test_internal_vector_slice_follows_node_properties_directly(window, tmp_path):
+    # internal 沒有 Debounce／Power Cell，Slice 緊接在 Node Properties 下方。
+    vector = dim_group("W", "internal", ["R"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(vector, _SLICE_SIZES), "slice-below-node-internal.json")
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    assert window.timing_group.isHidden()
+    assert window.slice_editor.isVisible()
+    editor_bottom = _properties_top(window, window.editor_group) + window.editor_group.height()
+    slice_top = _properties_top(window, window.slice_editor)
+    assert editor_bottom <= slice_top <= editor_bottom + 12
+
+
 def test_output_vector_nodes_share_remembered_condition_tab(window, tmp_path):
     rails = [
         *dim_group("OUTA", "output", ["R"], _SLICE_SIZES),

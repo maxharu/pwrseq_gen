@@ -763,6 +763,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （1D 隱藏 Slice axis，Edit group 位置不變）。rowX 列原本是 `QHBoxLayout`，標籤與下拉都可伸縮、多餘寬度被標籤吃掉，
   造成標籤與下拉間大片留白；改為 `QGridLayout`（標籤欄自然寬、下拉欄伸縮），各列下拉左緣對齊、緊接標籤。
   `tests/test_qt_shell.py::test_slice_controls_put_edit_group_first_and_hug_row_selectors`（1D／2D × output／input 四支，紅→綠）。
+- **Slice 區塊移到 Properties 最下方（已完成）**：Properties 順序改為 `Node Properties` → `Debounce／Power Cell` → `Slice`。Slice 只隨維度出現，
+  Timing 區塊依節點型別（input Debounce、output Power Cell、internal 隱藏）變高度，原本 Slice 夾在中間會讓 Timing 位置跟著跳。
+  現在 Node Properties 與 Timing 位置穩定；Slice 位置仍會隨 Timing 高度變動（接受，不為它預留最大高度）。internal 有維度時 Slice 緊接 Node Properties。
+  `tests/test_qt_shell.py::test_slice_block_sits_below_timing_on_properties`（output／input，紅→綠）、`test_internal_vector_slice_follows_node_properties_directly`。
 - **Slice 指派移到 Properties、每個群組一個 Conditions 分頁（已完成）**：原本 Conditions 頁頂端的「Edit group／Slice axis／rowX 指派」控制區
   移到 Properties 頁新的 `Slice` 區塊（[src/gui/qt/slice_assignment.py](src/gui/qt/slice_assignment.py)，output／internal／input 共用）；
   節點編輯器最上層改為 `Properties` 加上動態的 Conditions 分頁：無群組時單一 `Conditions`，有群組時每群組一個

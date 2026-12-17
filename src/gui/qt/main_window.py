@@ -265,9 +265,6 @@ class QtMainWindow(QMainWindow):
         form.addRow(self.dimension_rows)
         self.dimension_selectors: list[QComboBox] = []
         properties_layout.addWidget(self.editor_group)
-        # Slice：維度向量的索引→群組指派（output／internal／input 共用；各群組條件在 Conditions 分頁）。
-        self.slice_editor = SliceAssignmentEditor(self._apply_slice_assignment_edit)
-        properties_layout.addWidget(self.slice_editor)
 
         # 無框容器：讓內部的 Debounce／Signal Timing／Power Cell 框直接當作 Node Properties
         # 下方的同層區塊，避免框中框；此容器只作為整段 timing 的顯示／隱藏把手。
@@ -278,6 +275,10 @@ class QtMainWindow(QMainWindow):
         self.input_timing_editor = InputTimingEditor(self._apply_input_timing_edit)
         timing_layout.addWidget(self.input_timing_editor)
         properties_layout.addWidget(self.timing_group)
+        # Slice：維度向量的索引→群組指派（output／internal／input 共用；各群組條件在 Conditions 分頁）。
+        # 放在 Timing 之下：Timing 依節點型別變高度，Slice 只隨維度出現，放最後讓 Node Properties 與 Timing 位置穩定。
+        self.slice_editor = SliceAssignmentEditor(self._apply_slice_assignment_edit)
+        properties_layout.addWidget(self.slice_editor)
         properties_layout.addStretch(1)
 
         properties_page.setWidget(properties_content)

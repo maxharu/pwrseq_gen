@@ -39,7 +39,7 @@
   1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；
   設定保存於 project JSON，屬 timing-only。Excel 尚不能保存 input take，含此設定時 Excel 匯出會明確拒絕。
 - **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 在 **Properties** 頁的
-  `Slice` 區塊指派索引（每個 row／col 一個下拉；2D 另有「Slice axis」row/col，1D 隱藏），群組選項＝現有群組＋else＋「Add...」；
+  `Slice` 區塊指派索引（位於 Properties 頁最下方、Debounce／Power Cell 之下；每個 row／col 一個下拉；2D 另有「Slice axis」row/col，1D 隱藏），群組選項＝現有群組＋else＋「Add...」；
   切軸會清空目前分組、新軸從全 else 重來，空群組自動移除（連同其條件，可 Undo 還原）、else 恆最後唯一。
   節點編輯器最上層則一個群組一個 **Conditions** 分頁（`Properties`、`Conditions A (row 0-2,5)`、`Conditions else (col 1-2)`，else 最後），
   分頁內才是 Hi／Lo／Force；沒有任何群組時只有單一 `Conditions`，與純量節點相同。換節點時分頁停留位置：在 Properties 就留在 Properties，
