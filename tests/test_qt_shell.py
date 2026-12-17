@@ -463,7 +463,7 @@ def test_one_dimensional_group_header_shares_a_line_with_its_elements(window):
     dialog.close()
 
 
-def test_two_dimensional_group_repeats_header_on_each_row_and_stays_in_sync(window):
+def test_two_dimensional_row_header_only_toggles_its_own_row(window):
     sizes = {"R": 2, "C": 2}
     rails = dim_group("VOUT", "output", ["R", "C"], sizes)
     dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters, selected=[])
@@ -472,8 +472,38 @@ def test_two_dimensional_group_repeats_header_on_each_row_and_stays_in_sync(wind
     assert len(headers) == 2
     headers[1].click()
 
-    assert all(check.isChecked() for check in dialog._checks)
-    assert all(header.checkState() == Qt.CheckState.Checked for header in headers)
+    assert [check.isChecked() for check in dialog._checks] == [False, False, True, True]
+    assert [header.checkState() for header in headers] == [
+        Qt.CheckState.Unchecked,
+        Qt.CheckState.Checked,
+    ]
+    dialog.close()
+
+
+def test_two_dimensional_row_header_shows_partial_for_its_row_only(window):
+    sizes = {"R": 2, "C": 2}
+    rails = dim_group("VOUT", "output", ["R", "C"], sizes)
+    dialog = _dialog_with_rails(
+        window, rails, dim_config(rails, sizes).parameters, selected=["VOUT[0]"]
+    )
+
+    headers = dialog.findChildren(QCheckBox, "schemdrawGroup-VOUT")
+    assert [header.checkState() for header in headers] == [
+        Qt.CheckState.PartiallyChecked,
+        Qt.CheckState.Unchecked,
+    ]
+    dialog.close()
+
+
+def test_two_dimensional_row_header_disabled_when_its_row_has_no_match(window):
+    sizes = {"R": 2, "C": 2}
+    rails = dim_group("VOUT", "output", ["R", "C"], sizes)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters, selected=[])
+    dialog.search.setText("VOUT[2]")
+
+    headers = dialog.findChildren(QCheckBox, "schemdrawGroup-VOUT")
+    assert not headers[0].isEnabled()
+    assert headers[1].isEnabled()
     dialog.close()
 
 
