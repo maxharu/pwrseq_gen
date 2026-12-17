@@ -1822,6 +1822,50 @@ def test_output_vector_timing_cell_and_pulse_shared(window, tmp_path):
     assert [rail.cell_enable for rail in window.config.rails] == [False, False]
 
 
+def test_output_cell_cycle_fields_sit_beside_pulses_and_share_vector(window, tmp_path):
+    # Power Cell 的 CYCLE_HI／LO／FORCE 與對應 Pulse_xx 同列（右側）；向量全 bit 共用、可 undo；
+    # 只能是 0 以上整數；隨 Enable Cell 一起顯示／隱藏。
+    vector_rails = dim_vector("VOUT", "output", 2)
+    for rail in vector_rails:
+        rail.cell_enable = True
+    source_path = tmp_path / "output-cycle-fields.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(
+                rails=vector_rails, parameters=[Parameter("N", 2)], dimensions=["N"],
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(0)
+    editor = window.input_timing_editor
+
+    pairs = [
+        ("outputPulseHi", "outputCycleHi", "cycle_hi"),
+        ("outputPulseLo", "outputCycleLo", "cycle_lo"),
+        ("outputPulseForce", "outputCycleForce", "cycle_force"),
+    ]
+    for pulse_name, cycle_name, field in pairs:
+        pulse = editor.findChild(QComboBox, pulse_name)
+        cycle = editor.findChild(QSpinBox, cycle_name)
+        assert cycle is not None
+        assert cycle.parentWidget() is pulse.parentWidget()
+        row_layout = cycle.parentWidget().layout()
+        assert row_layout.indexOf(cycle) > row_layout.indexOf(pulse)
+        assert cycle.minimum() == 0
+        original = getattr(window.config.rails[0], field)
+        assert cycle.value() == original
+
+        cycle.setValue(5)
+        assert [getattr(rail, field) for rail in window.config.rails] == [5, 5]
+        window.undo()
+        assert [getattr(rail, field) for rail in window.config.rails] == [original, original]
+
+    editor.cell_enabled.setChecked(False)
+    assert editor.cell_parameters.isHidden()
+
+
 def test_internal_node_hides_timing_block(window):
     window.config.rails = [PowerRail("SIG", seq_type="internal")]
     window._refresh_nodes(0)

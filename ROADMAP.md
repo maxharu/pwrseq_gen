@@ -767,6 +767,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   Timing 區塊依節點型別（input Debounce、output Power Cell、internal 隱藏）變高度，原本 Slice 夾在中間會讓 Timing 位置跟著跳。
   現在 Node Properties 與 Timing 位置穩定；Slice 位置仍會隨 Timing 高度變動（接受，不為它預留最大高度）。internal 有維度時 Slice 緊接 Node Properties。
   `tests/test_qt_shell.py::test_slice_block_sits_below_timing_on_properties`（output／input，紅→綠）、`test_internal_vector_slice_follows_node_properties_directly`。
+- **Output Power Cell 的 CYCLE_HI／LO／FORCE 進 GUI（已完成）**：原本只能經 Excel 匯入或 JSON 設定（預設 8／4／2），GUI 只有 Pulse 下拉。
+  現在 Power Cell 每個 Pulse_xx 列右側加上同列的 `CYCLE_xx` 數字框（`outputCycleHi`／`outputCycleLo`／`outputCycleForce`），
+  只在 Enable Cell 勾選時顯示，向量全 bit 共用並可 undo，下限 0。Input Debounce 的 CYCLE 框維持原範圍不變。
+  `tests/test_qt_shell.py::test_output_cell_cycle_fields_sit_beside_pulses_and_share_vector`（紅→綠）。
 - **Node Properties 的 Row／Col 與欄位同寬（已完成）**：Row／Col 列原本是放進單一列的 `QHBoxLayout`，標籤與下拉框佔滿整列，
   下拉框左緣比 Name／Dimension 多出標籤寬度、寬度不一致。現改為直接 `form.addRow("Row", selector)`，標籤留在標籤欄，下拉框與其他欄位同左緣同寬。
   同批將 `Dimension count` 標籤改為 `Dimension`（Node Properties 與全域 Dimensions 區塊）。Row／Col 列以 `takeRow` 取出後 `deleteLater`，

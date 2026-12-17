@@ -175,9 +175,14 @@ class InputTimingEditor(QWidget):
         self.pulse_hi = self._pulse_combo("outputPulseHi", rail.pulse_hi, pulses)
         self.pulse_lo = self._pulse_combo("outputPulseLo", rail.pulse_lo, pulses)
         self.pulse_force = self._pulse_combo("outputPulseForce", rail.pulse_force, pulses)
-        pulse_form.addRow("Pulse_Hi", self.pulse_hi)
-        pulse_form.addRow("Pulse_Lo", self.pulse_lo)
-        pulse_form.addRow("Pulse_Force", self.pulse_force)
+        self.cycle_hi = self._spinbox("outputCycleHi", rail.cycle_hi, minimum=0)
+        self.cycle_lo = self._spinbox("outputCycleLo", rail.cycle_lo, minimum=0)
+        self.cycle_force = self._spinbox("outputCycleForce", rail.cycle_force, minimum=0)
+        pulse_form.addRow("Pulse_Hi", self._pulse_with_cycle(self.pulse_hi, "CYCLE_HI", self.cycle_hi))
+        pulse_form.addRow("Pulse_Lo", self._pulse_with_cycle(self.pulse_lo, "CYCLE_LO", self.cycle_lo))
+        pulse_form.addRow(
+            "Pulse_Force", self._pulse_with_cycle(self.pulse_force, "CYCLE_FORCE", self.cycle_force)
+        )
         form.addRow(self.cell_parameters)
         self.cell_parameters.setVisible(rail.cell_enable)
         self.content_layout.addWidget(cell)
@@ -193,6 +198,21 @@ class InputTimingEditor(QWidget):
         self.pulse_force.currentTextChanged.connect(
             lambda value: self._set_shared_field("pulse_force", value)
         )
+        self.cycle_hi.valueChanged.connect(lambda value: self._set_shared_field("cycle_hi", value))
+        self.cycle_lo.valueChanged.connect(lambda value: self._set_shared_field("cycle_lo", value))
+        self.cycle_force.valueChanged.connect(
+            lambda value: self._set_shared_field("cycle_force", value)
+        )
+
+    def _pulse_with_cycle(self, pulse: QComboBox, label: str, cycle: QSpinBox) -> QWidget:
+        """Pulse_xx 下拉與同列右側的 CYCLE_xx 數字框。"""
+        row = QWidget(self.cell_parameters)
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.addWidget(pulse, stretch=1)
+        row_layout.addWidget(QLabel(label, row))
+        row_layout.addWidget(cycle)
+        return row
 
     def _pulse_combo(self, object_name: str, current: str, pulses: Sequence[str]) -> QComboBox:
         combo = QComboBox(self.cell_parameters)
@@ -221,10 +241,10 @@ class InputTimingEditor(QWidget):
         self._on_edit(self._node_rails[0], apply)
 
     @staticmethod
-    def _spinbox(object_name: str, value: int) -> QSpinBox:
+    def _spinbox(object_name: str, value: int, minimum: int = -2_147_483_648) -> QSpinBox:
         spinbox = QSpinBox()
         spinbox.setObjectName(object_name)
-        spinbox.setRange(-2_147_483_648, 2_147_483_647)
+        spinbox.setRange(minimum, 2_147_483_647)
         spinbox.setValue(value)
         return spinbox
 

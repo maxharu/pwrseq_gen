@@ -7,7 +7,7 @@
 ## 功能
 
 - **節點編輯**：Input／Output／Internal 節點、Hi／Lo／Force 三段條件、群組內 AND／OR／XOR 運算、debounce 設定、
-  output 的 **Enable Cell** 開關（關閉＝純組合輸出埠）；
+  output 的 **Enable Cell** 開關（關閉＝純組合輸出埠；開啟後 Power Cell 顯示 Pulse_Hi／Lo／Force，各列右側為同列的 CYCLE_HI／LO／FORCE 數字框，0 以上整數）；
   **vector 節點**（維度 1～2 的一組元素，`base[i]`）與 **parameter**（具名整數常數，維度上限與寬度公式可引用）。
   條件相依下拉在選取的相依為 vector 時**收合成一筆 base**：依賴存 base 名（如 `VOUT`），要引用哪個元素由相依列上的**取法**決定（見下，§6）；依賴不接受元素名（如 `VOUT[0]`，驗證器會報錯，舊檔請用遷移腳本轉換）。
 - **Internal 組合訊號**：以型別 button 選 Internal 的節點是**純組合 wire**——只有 Hi 條件（無 Lo／Force、無 debounce、無 Power Cell），
