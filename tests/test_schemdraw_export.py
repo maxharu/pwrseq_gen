@@ -181,3 +181,47 @@ def test_same_rail_read_as_level_and_as_lo_condition_keeps_both_arrows():
     edges = _named_edges(generate_schemdraw_doc(cfg, scenario))
     assert ("oA", 10, "oB", 11) in edges  # ~A(self)：A 的準位下降
     assert ("iX", 9, "oB", 11) in edges  # A.lo 追到根源 X（既有行為）
+
+
+def test_every_transition_of_a_signal_gets_its_arrow():
+    """X 上升 2／下降 6／上升 8／下降 12，B 跟著 3／7／9／13：四次轉態都要有箭頭。
+
+    箭頭曾只畫每個訊號「第一次上升」與「第一次下降」，第二輪起的因果在圖上沒有箭頭。
+    """
+    from core.config_models import PowerRail, PowerSeqConfig
+    from core.timing_models import InputWaveSpec, TimingScenario
+
+    cfg = PowerSeqConfig(
+        pulses=["iPulse_1us"],
+        rails=[
+            PowerRail("X", seq_type="input"),
+            PowerRail(
+                "B",
+                seq_type="output",
+                depends_on_hi_groups=[["X"]],
+                depends_on_lo_groups=[["X"]],
+                depends_on_lo_inv_groups=[[True]],
+            ),
+        ],
+    )
+    scenario = TimingScenario(
+        steps=24,
+        inputs={
+            "X": InputWaveSpec(
+                hi_mode="custom",
+                hi_wave="011000010000000000000000",
+                lo_mode="custom",
+                lo_wave="000001000001000000000000",
+            )
+        },
+    )
+    doc = generate_schemdraw_doc(cfg, scenario)
+    signals = {s["name"]: s["wave"] for s in doc["signal"]}
+    assert signals == {"iX": "0.1...0.1...0...........", "oB": "0..1...0.1...0.........."}
+    assert _named_edges(doc) == {
+        ("iX", 2, "oB", 3),
+        ("iX", 6, "oB", 7),
+        ("iX", 8, "oB", 9),
+        ("iX", 12, "oB", 13),
+    }
+    assert schemdraw_edges_forward_in_time(doc) == []

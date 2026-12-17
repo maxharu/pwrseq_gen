@@ -17,6 +17,15 @@ def test_dep_trigger_step_uses_inv_not_kind():
     assert _dep_trigger_step(bits, inv=True) == 5  # falling
 
 
+def test_dep_trigger_step_picks_latest_transition_not_after_the_limit():
+    bits = [0, 1, 0, 1, 0]  # 上升 1、3；下降 2、4
+    assert _dep_trigger_step(bits, inv=False) == 3  # 不設上限：最近一次
+    assert _dep_trigger_step(bits, inv=False, by=2) == 1
+    assert _dep_trigger_step(bits, inv=False, by=3) == 3  # 同一步也算
+    assert _dep_trigger_step(bits, inv=True, by=3) == 2
+    assert _dep_trigger_step(bits, inv=False, by=0) is None  # 上限之前沒有轉態
+
+
 def test_active_low_en_n_edges_use_inv_polarity():
     """P12V_AUX_EN_N-style: Hi=!PG (inv), Lo=PG; init=1.
 
