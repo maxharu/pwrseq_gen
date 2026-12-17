@@ -34,7 +34,7 @@ class DimensionEditor(QGroupBox):
 
         layout = QVBoxLayout(self)
         count_row = QHBoxLayout()
-        count_row.addWidget(QLabel("Dimension count"))
+        count_row.addWidget(QLabel("Dimension"))
         self.count_selector = QComboBox(self)
         self.count_selector.setObjectName("dimensionCount")
         for count in range(3):

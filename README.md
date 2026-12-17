@@ -7,7 +7,7 @@
 ## 功能
 
 - **節點編輯**：Input／Output／Internal 節點、Hi／Lo／Force 三段條件、群組內 AND／OR／XOR 運算、debounce 設定、
-  output 的 **Enable Cell** 開關（關閉＝純組合輸出埠）；
+  output 的 **Enable Cell** 開關（關閉＝純組合輸出埠；開啟後 Power Cell 顯示 Pulse_Hi／Lo／Force，各列右側為同列的 CYCLE_HI／LO／FORCE 數字框（0 以上整數），最下列為 FORCE 下拉 0（Low）／1（High）；
   **vector 節點**（維度 1～2 的一組元素，`base[i]`）與 **parameter**（具名整數常數，維度上限與寬度公式可引用）。
   條件相依下拉在選取的相依為 vector 時**收合成一筆 base**：依賴存 base 名（如 `VOUT`），要引用哪個元素由相依列上的**取法**決定（見下，§6）；依賴不接受元素名（如 `VOUT[0]`，驗證器會報錯，舊檔請用遷移腳本轉換）。
 - **Internal 組合訊號**：以型別 button 選 Internal 的節點是**純組合 wire**——只有 Hi 條件（無 Lo／Force、無 debounce、無 Power Cell），
@@ -39,7 +39,7 @@
   1D/2D input 的 Timing `Signal cond.` 也可使用相同取法，引用向量的 Node 或 output Hi／Lo／Force Cond.；
   設定保存於 project JSON，屬 timing-only。Excel 尚不能保存 input take，含此設定時 Excel 匯出會明確拒絕。
 - **Slice 切片（row 軸＋col 單軸）**：維度輸出的條件可沿一個軸把索引分成多組，每組一份條件（§4）。GUI 在 **Properties** 頁的
-  `Slice` 區塊指派索引（每個 row／col 一個下拉；2D 另有「Slice axis」row/col，1D 隱藏），群組選項＝現有群組＋else＋「Add...」；
+  `Slice` 區塊指派索引（位於 Properties 頁最下方、Debounce／Power Cell 之下；每個 row／col 一個下拉；2D 另有「Slice axis」row/col，1D 隱藏），群組選項＝現有群組＋else＋「Add...」；
   切軸會清空目前分組、新軸從全 else 重來，空群組自動移除（連同其條件，可 Undo 還原）、else 恆最後唯一。
   節點編輯器最上層則一個群組一個 **Conditions** 分頁（`Properties`、`Conditions A (row 0-2,5)`、`Conditions else (col 1-2)`，else 最後），
   分頁內才是 Hi／Lo／Force；沒有任何群組時只有單一 `Conditions`，與純量節點相同。換節點時分頁停留位置：在 Properties 就留在 Properties，

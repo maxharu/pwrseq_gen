@@ -1618,8 +1618,38 @@ def test_dimension_name_fields_align_when_axis_labels_differ_in_width(window):
     editor.close()
 
 
+def test_node_dimension_rows_align_with_property_fields(window, tmp_path):
+    # Row／Col 列的 combo 須與 Name／Dimension 欄位同左緣、同寬（標籤留在標籤欄）。
+    rails = [
+        PowerRail(f"BUS[{i}]", seq_type="output", group_base="BUS", bit_index=i,
+                  width_expr="P1", dim_params=["P1", "P2"])
+        for i in range(2)
+    ]
+    config = PowerSeqConfig(
+        rails=rails,
+        parameters=[Parameter("P1", 2), Parameter("P2", 2)],
+        dimensions=["P1", "P2"],
+    )
+    path = tmp_path / "node-dims-align.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window._refresh_nodes(0)
+    window.resize(1100, 820)
+    window.show()
+    _settle_layout()
+
+    def field_geometry(name):
+        widget = window.editor_group.findChild(QWidget, name)
+        return widget.mapTo(window.editor_group, QPoint(0, 0)).x(), widget.width()
+
+    reference = field_geometry("nodeNameEdit")
+    assert field_geometry("nodeDimensionCount") == reference
+    assert field_geometry("nodeDimension-0") == reference
+    assert field_geometry("nodeDimension-1") == reference
+
+
 def test_dimension_rows_are_removed_when_count_changes_or_a_file_opens(window, tmp_path):
-    # 步驟：把 Dimension count 設為 2 → 開啟無維度檔 → 舊 Row/Col 列不得殘留；
+    # 步驟：把 Dimension 設為 2 → 開啟無維度檔 → 舊 Row/Col 列不得殘留；
     # 再由 2 維檔開成 1 維檔，也只剩一列。
     rows_host = window.dimension_editor.rows_host
     window.dimension_editor.count_selector.setCurrentIndex(2)
@@ -1790,6 +1820,130 @@ def test_output_vector_timing_cell_and_pulse_shared(window, tmp_path):
 
     editor.cell_enabled.setChecked(False)
     assert [rail.cell_enable for rail in window.config.rails] == [False, False]
+
+
+def test_output_cell_cycle_fields_sit_beside_pulses_and_share_vector(window, tmp_path):
+    # Power Cell 的 CYCLE_HI／LO／FORCE 與對應 Pulse_xx 同列（右側）；向量全 bit 共用、可 undo；
+    # 只能是 0 以上整數；隨 Enable Cell 一起顯示／隱藏。
+    vector_rails = dim_vector("VOUT", "output", 2)
+    for rail in vector_rails:
+        rail.cell_enable = True
+    source_path = tmp_path / "output-cycle-fields.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(
+                rails=vector_rails, parameters=[Parameter("N", 2)], dimensions=["N"],
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.node_list.setCurrentRow(0)
+    editor = window.input_timing_editor
+
+    pairs = [
+        ("outputPulseHi", "outputCycleHi", "cycle_hi"),
+        ("outputPulseLo", "outputCycleLo", "cycle_lo"),
+        ("outputPulseForce", "outputCycleForce", "cycle_force"),
+    ]
+    for pulse_name, cycle_name, field in pairs:
+        pulse = editor.findChild(QComboBox, pulse_name)
+        cycle = editor.findChild(QSpinBox, cycle_name)
+        assert cycle is not None
+        assert cycle.parentWidget() is pulse.parentWidget()
+        row_layout = cycle.parentWidget().layout()
+        assert row_layout.indexOf(cycle) > row_layout.indexOf(pulse)
+        assert cycle.minimum() == 0
+        original = getattr(window.config.rails[0], field)
+        assert cycle.value() == original
+
+        cycle.setValue(5)
+        assert [getattr(rail, field) for rail in window.config.rails] == [5, 5]
+        window.undo()
+        assert [getattr(rail, field) for rail in window.config.rails] == [original, original]
+
+    editor.cell_enabled.setChecked(False)
+    assert editor.cell_parameters.isHidden()
+
+
+def test_output_cell_pulse_rows_align_columns(window, tmp_path):
+    # Pulse_Hi／Lo／Force 三列須共用欄位：下拉框寬度與 x 一致、CYCLE 標籤 x 一致、數字框 x 與寬度一致。
+    rails = [PowerRail("OUT", seq_type="output", cell_enable=True, pulse_hi="Pulse_1us")]
+    source_path = tmp_path / "output-cell-align.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(rails=rails, pulses=["Pulse_1us", "Pulse_10us"]).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.resize(1100, 820)
+    window.show()
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    editor = window.input_timing_editor
+    parent = editor.cell_parameters
+
+    def geometry(widget):
+        return widget.mapTo(parent, QPoint(0, 0)).x(), widget.width()
+
+    pulses = [
+        editor.findChild(QComboBox, name)
+        for name in ("outputPulseHi", "outputPulseLo", "outputPulseForce")
+    ]
+    cycles = [
+        editor.findChild(QSpinBox, name)
+        for name in ("outputCycleHi", "outputCycleLo", "outputCycleForce")
+    ]
+    cycle_labels = [
+        next(label for label in parent.findChildren(QLabel) if label.text() == text)
+        for text in ("CYCLE_HI", "CYCLE_LO", "CYCLE_FORCE")
+    ]
+    assert len({geometry(pulse) for pulse in pulses}) == 1
+    assert len({geometry(label)[0] for label in cycle_labels}) == 1
+    assert len({geometry(cycle) for cycle in cycles}) == 1
+
+
+def test_output_cell_force_value_row_aligns_and_edits_all_bits(window, tmp_path):
+    # FORCE（force_val：0=Low、1=High）下拉位於 Power Cell grid 最下列，與 Pulse 下拉同欄對齊；
+    # 向量全 bit 共用、可 undo；Enable Cell 關閉時隱藏。
+    vector_rails = dim_vector("VOUT", "output", 2)
+    for rail in vector_rails:
+        rail.cell_enable = True
+        rail.force_val = 0
+    source_path = tmp_path / "output-force-value.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(
+                rails=vector_rails, parameters=[Parameter("N", 2)], dimensions=["N"],
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.resize(1100, 820)
+    window.show()
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    editor = window.input_timing_editor
+    parent = editor.cell_parameters
+    force_combo = editor.findChild(QComboBox, "outputForceValue")
+    assert force_combo is not None
+
+    def geometry(widget):
+        return widget.mapTo(parent, QPoint(0, 0)).x(), widget.width()
+
+    assert geometry(force_combo) == geometry(editor.pulse_hi)
+
+    force_combo.setCurrentIndex(1)
+    assert [rail.force_val for rail in window.config.rails] == [1, 1]
+    window.undo()
+    assert [rail.force_val for rail in window.config.rails] == [0, 0]
+
+    editor.cell_enabled.setChecked(False)
+    assert editor.cell_parameters.isHidden()
 
 
 def test_internal_node_hides_timing_block(window):
@@ -2250,6 +2404,42 @@ def test_properties_slice_block_only_for_dimensioned_nodes(window, tmp_path, seq
     window.node_list.setCurrentRow(1)
     _settle_layout()
     assert window.slice_editor.isVisibleTo(page)
+
+
+def _properties_top(window, widget):
+    # Properties 頁內容（捲動區的 widget）座標下，widget 的頂端 y。
+    content = window.node_tabs.widget(0).widget()
+    return widget.mapTo(content, QPoint(0, 0)).y()
+
+
+@pytest.mark.parametrize("seq_type", ["output", "input"])
+def test_slice_block_sits_below_timing_on_properties(window, tmp_path, seq_type):
+    # Node Properties → Debounce／Power Cell → Slice：Slice 是隨維度變化的部分，放最下面。
+    vector = dim_group("V", seq_type, ["R"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(vector, _SLICE_SIZES), f"slice-below-timing-{seq_type}.json")
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    editor_top = _properties_top(window, window.editor_group)
+    timing_top = _properties_top(window, window.timing_group)
+    slice_top = _properties_top(window, window.slice_editor)
+    assert window.timing_group.isVisible()
+    assert window.slice_editor.isVisible()
+    assert editor_top < timing_top < slice_top
+
+
+def test_internal_vector_slice_follows_node_properties_directly(window, tmp_path):
+    # internal 沒有 Debounce／Power Cell，Slice 緊接在 Node Properties 下方。
+    vector = dim_group("W", "internal", ["R"], _SLICE_SIZES)
+    _open_input_signal_timing(window, tmp_path, dim_config(vector, _SLICE_SIZES), "slice-below-node-internal.json")
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    assert window.timing_group.isHidden()
+    assert window.slice_editor.isVisible()
+    editor_bottom = _properties_top(window, window.editor_group) + window.editor_group.height()
+    slice_top = _properties_top(window, window.slice_editor)
+    assert editor_bottom <= slice_top <= editor_bottom + 12
 
 
 def test_output_vector_nodes_share_remembered_condition_tab(window, tmp_path):

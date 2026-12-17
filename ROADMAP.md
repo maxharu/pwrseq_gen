@@ -763,6 +763,24 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （1D 隱藏 Slice axis，Edit group 位置不變）。rowX 列原本是 `QHBoxLayout`，標籤與下拉都可伸縮、多餘寬度被標籤吃掉，
   造成標籤與下拉間大片留白；改為 `QGridLayout`（標籤欄自然寬、下拉欄伸縮），各列下拉左緣對齊、緊接標籤。
   `tests/test_qt_shell.py::test_slice_controls_put_edit_group_first_and_hug_row_selectors`（1D／2D × output／input 四支，紅→綠）。
+- **Slice 區塊移到 Properties 最下方（已完成）**：Properties 順序改為 `Node Properties` → `Debounce／Power Cell` → `Slice`。Slice 只隨維度出現，
+  Timing 區塊依節點型別（input Debounce、output Power Cell、internal 隱藏）變高度，原本 Slice 夾在中間會讓 Timing 位置跟著跳。
+  現在 Node Properties 與 Timing 位置穩定；Slice 位置仍會隨 Timing 高度變動（接受，不為它預留最大高度）。internal 有維度時 Slice 緊接 Node Properties。
+  `tests/test_qt_shell.py::test_slice_block_sits_below_timing_on_properties`（output／input，紅→綠）、`test_internal_vector_slice_follows_node_properties_directly`。
+- **Power Cell 的 FORCE 參數進 GUI（已完成）**：PSEQCELL 的 `FORCE`（`force_val`，Force 時輸出 0=Low、1=High）原本只能經 Excel「FORCE Value」欄或 JSON 設定。
+  現在 Power Cell grid 最下列新增 `FORCE` 下拉（`outputForceValue`，選項 `0 (Low)`／`1 (High)`），與 Pulse 下拉同欄，只在 Enable Cell 勾選時顯示，向量全 bit 共用並可 undo。
+  `tests/test_qt_shell.py::test_output_cell_force_value_row_aligns_and_edits_all_bits`（紅→綠）。
+- **Power Cell 的 Pulse／CYCLE 三列對齊（已完成）**：原本三列各自是 `QHBoxLayout`，下拉框用 `stretch` 吃剩餘寬度，`CYCLE_FORCE` 標籤比 `CYCLE_HI`／`CYCLE_LO` 長，
+  造成 Force 的下拉框窄 36px。現改為同一張 `QGridLayout`（欄：Pulse 標籤、下拉框、CYCLE 標籤、數字框），欄寬由三列共用，下拉框寬度與 CYCLE 標籤 x 一致。
+  Input Debounce 不動（已是 `QFormLayout` 對齊）。`tests/test_qt_shell.py::test_output_cell_pulse_rows_align_columns`（紅→綠）。
+- **Output Power Cell 的 CYCLE_HI／LO／FORCE 進 GUI（已完成）**：原本只能經 Excel 匯入或 JSON 設定（預設 8／4／2），GUI 只有 Pulse 下拉。
+  現在 Power Cell 每個 Pulse_xx 列右側加上同列的 `CYCLE_xx` 數字框（`outputCycleHi`／`outputCycleLo`／`outputCycleForce`），
+  只在 Enable Cell 勾選時顯示，向量全 bit 共用並可 undo，下限 0。Input Debounce 的 CYCLE 框維持原範圍不變。
+  `tests/test_qt_shell.py::test_output_cell_cycle_fields_sit_beside_pulses_and_share_vector`（紅→綠）。
+- **Node Properties 的 Row／Col 與欄位同寬（已完成）**：Row／Col 列原本是放進單一列的 `QHBoxLayout`，標籤與下拉框佔滿整列，
+  下拉框左緣比 Name／Dimension 多出標籤寬度、寬度不一致。現改為直接 `form.addRow("Row", selector)`，標籤留在標籤欄，下拉框與其他欄位同左緣同寬。
+  同批將 `Dimension count` 標籤改為 `Dimension`（Node Properties 與全域 Dimensions 區塊）。Row／Col 列以 `takeRow` 取出後 `deleteLater`，
+  避免在 selector 自己的 signal 內被立即刪除。`tests/test_qt_shell.py::test_node_dimension_rows_align_with_property_fields`（紅→綠）。
 - **Slice 指派移到 Properties、每個群組一個 Conditions 分頁（已完成）**：原本 Conditions 頁頂端的「Edit group／Slice axis／rowX 指派」控制區
   移到 Properties 頁新的 `Slice` 區塊（[src/gui/qt/slice_assignment.py](src/gui/qt/slice_assignment.py)，output／internal／input 共用）；
   節點編輯器最上層改為 `Properties` 加上動態的 Conditions 分頁：無群組時單一 `Conditions`，有群組時每群組一個

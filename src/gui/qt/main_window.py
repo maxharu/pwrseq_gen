@@ -258,16 +258,12 @@ class QtMainWindow(QMainWindow):
         self.dimension_count_selector.currentIndexChanged.connect(
             self._apply_node_dimension_count
         )
-        form.addRow("Dimension count", self.dimension_count_selector)
-        self.dimension_rows = QWidget(self.editor_group)
-        self.dimension_rows_layout = QVBoxLayout(self.dimension_rows)
-        self.dimension_rows_layout.setContentsMargins(0, 0, 0, 0)
-        form.addRow(self.dimension_rows)
+        form.addRow("Dimension", self.dimension_count_selector)
+        # Row／Col 列直接進同一張表單，與 Name／Dimension 共用欄位寬度。
+        self._node_form = form
+        self._node_fixed_row_count = form.rowCount()
         self.dimension_selectors: list[QComboBox] = []
         properties_layout.addWidget(self.editor_group)
-        # Slice：維度向量的索引→群組指派（output／internal／input 共用；各群組條件在 Conditions 分頁）。
-        self.slice_editor = SliceAssignmentEditor(self._apply_slice_assignment_edit)
-        properties_layout.addWidget(self.slice_editor)
 
         # 無框容器：讓內部的 Debounce／Signal Timing／Power Cell 框直接當作 Node Properties
         # 下方的同層區塊，避免框中框；此容器只作為整段 timing 的顯示／隱藏把手。
@@ -278,6 +274,10 @@ class QtMainWindow(QMainWindow):
         self.input_timing_editor = InputTimingEditor(self._apply_input_timing_edit)
         timing_layout.addWidget(self.input_timing_editor)
         properties_layout.addWidget(self.timing_group)
+        # Slice：維度向量的索引→群組指派（output／internal／input 共用；各群組條件在 Conditions 分頁）。
+        # 放在 Timing 之下：Timing 依節點型別變高度，Slice 只隨維度出現，放最後讓 Node Properties 與 Timing 位置穩定。
+        self.slice_editor = SliceAssignmentEditor(self._apply_slice_assignment_edit)
+        properties_layout.addWidget(self.slice_editor)
         properties_layout.addStretch(1)
 
         properties_page.setWidget(properties_content)
@@ -686,12 +686,18 @@ class QtMainWindow(QMainWindow):
         self._conditions_slot = "else" if index == last else index - 1
         self._conditions_editor.select_page(index - 1)
 
+    def _clear_node_dimension_rows(self) -> None:
+        # takeRow 只取出列、不刪 widget；selector 自己的 signal 會再觸發重繪，故延後釋放。
+        while self._node_form.rowCount() > self._node_fixed_row_count:
+            taken = self._node_form.takeRow(self._node_form.rowCount() - 1)
+            for item in (taken.labelItem, taken.fieldItem):
+                widget = item.widget() if item is not None else None
+                if widget is not None:
+                    widget.hide()
+                    widget.deleteLater()
+
     def _render_node_dimension_controls(self, node: list[PowerRail]) -> None:
-        while self.dimension_rows_layout.count():
-            item = self.dimension_rows_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+        self._clear_node_dimension_rows()
         self.dimension_selectors = []
         if not node:
             with QSignalBlocker(self.dimension_count_selector):
@@ -708,11 +714,7 @@ class QtMainWindow(QMainWindow):
             )
 
         for axis_index in range(count):
-            row = QWidget(self.dimension_rows)
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.addWidget(QLabel("Row" if axis_index == 0 else "Col", row))
-            selector = QComboBox(row)
+            selector = QComboBox(self.editor_group)
             selector.setObjectName(f"nodeDimension-{axis_index}")
             selected = current_dims[axis_index] if axis_index < len(current_dims) else None
             if not dimensions and selected is None:
@@ -730,8 +732,7 @@ class QtMainWindow(QMainWindow):
             with QSignalBlocker(selector):
                 selector.setCurrentIndex(max(0, selected_index))
             selector.currentIndexChanged.connect(self._apply_node_dimension_selection)
-            row_layout.addWidget(selector, stretch=1)
-            self.dimension_rows_layout.addWidget(row)
+            self._node_form.addRow("Row" if axis_index == 0 else "Col", selector)
             self.dimension_selectors.append(selector)
 
     def _apply_node_dimension_count(self, index: int) -> None:
