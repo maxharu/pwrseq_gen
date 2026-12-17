@@ -795,6 +795,11 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - **Schemdraw 拖曳平移（已完成）**：放大後圖片超出預覽可視範圍時，左鍵按住拖曳即可水平／垂直平移（內容 1:1 跟隨滑鼠、
   放開即停），游標在可平移時為手形、拖曳中為抓握手形；圖片完整顯示（Fit）或中鍵拖曳時無作用。重新渲染不主動重設捲動位置。
   僅影響預覽視窗，不影響匯出與 config。`tests/test_qt_shell.py`（左鍵平移、中鍵／Fit 不作用、游標、重新渲染保留捲動位置，紅→綠）。
+- **Schemdraw 箭頭去重不再吃掉「同名不同讀法」（已完成）**：依賴項去重原本只比名稱、第一個贏，同一條件裡同一個 rail
+  若被讀兩次（例如 `A`〔use=lo，A 的 Lo 條件〕AND `~A`〔use=self，A 的準位〕），第二項被當成重複丟掉，圖上少一條
+  `A→B` 的箭頭（實例：`x15pseq.json` 的 `oVCCVNN_EN[0]` Lo 只畫到 `iVAUX_RDY`，缺 `oAUX_PWRGOOD[0]@48`）。
+  現在去重鍵為 `(name, cond_kind)`：讀法不同保留兩條，讀法相同仍只留第一個。只動 `timing_export._condition_items`，
+  `tests/golden/` 零變動。`tests/test_schemdraw_export.py::test_same_rail_read_as_level_and_as_lo_condition_keeps_both_arrows`（紅→綠）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
   歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
   新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。
