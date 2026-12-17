@@ -822,8 +822,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   對話框關閉（Apply 之後照舊保持開啟，Cancel 或關閉即結束）後全部解除；`開新專案` 與關閉主視窗會先關閉對話框（等同 Cancel）。
   `tests/test_qt_shell.py`（非模態、singleton、鎖定與解除、Delete 鍵防護、開新專案／關閉主視窗自動關閉，紅→綠；拿掉 Delete 防護時失敗）。
 - **Schemdraw Nodes… 向量分組（已完成）**：原本每個元素（`base[i]`）各佔一列，看不出哪些屬於同一訊號。現在向量訊號各成一個群組：
-  標題列是訊號名，首列 checkbox 為 tristate（全選打勾、部分半選、全未選空白），點擊時未全選就全選、已全選就全取消。
-  1 維元素排同一行（`row0`…）；2 維每個 row 一行，行首 row 文字不加 checkbox，後面接 `col*`。純量維持 `[type] name` 一列一個。
+  群組 checkbox 與訊號名和元素同一行：1 維 `[] VOUT  [] row0  [] row1…`；2 維每個 row 一行，行首各有一個群組 checkbox 與訊號名，後接 `row*` 文字與 `col*` checkbox。
+  群組 checkbox 為 tristate（全選打勾、部分半選、全未選空白），點擊時未全選就全選、已全選就全取消；同群組各行的 checkbox 狀態同步。
+  一行太長時水平捲動，不換行。純量維持 `[type] name` 一列一個。
   搜尋不再隱藏元素，符合者以底色標示；Shift 範圍（跨群組，沿用扁平順序）、群組首列、`All`／`None` 只作用於符合搜尋的元素。
   搜尋後沒有符合元素的群組，首列停用。`tests/test_qt_shell.py`（群組結構、2 維列排版、tristate 與全選／全取消、搜尋只標示、
   群組與 Shift 只作用於符合者、空群組停用；紅→綠；拿掉 Shift 的搜尋過濾時失敗）。

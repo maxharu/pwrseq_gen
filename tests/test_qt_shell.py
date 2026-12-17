@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QTabWidget,
@@ -449,6 +450,42 @@ def test_shift_range_crosses_groups_and_skips_elements_not_matching_search(windo
     dialog._shift_select_nodes(4)
 
     assert [check.isChecked() for check in dialog._checks] == [True, False, False, True, True]
+    dialog.close()
+
+
+def test_one_dimensional_group_header_shares_a_line_with_its_elements(window):
+    rails = dim_vector("VOUT", "output", n=3)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters)
+
+    header = dialog.findChild(QCheckBox, "schemdrawGroup-VOUT")
+    assert header.y() == dialog._checks[0].y()
+    assert len(dialog.findChildren(QCheckBox, "schemdrawGroup-VOUT")) == 1
+    dialog.close()
+
+
+def test_two_dimensional_group_repeats_header_on_each_row_and_stays_in_sync(window):
+    sizes = {"R": 2, "C": 2}
+    rails = dim_group("VOUT", "output", ["R", "C"], sizes)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters, selected=[])
+
+    headers = dialog.findChildren(QCheckBox, "schemdrawGroup-VOUT")
+    assert len(headers) == 2
+    headers[1].click()
+
+    assert all(check.isChecked() for check in dialog._checks)
+    assert all(header.checkState() == Qt.CheckState.Checked for header in headers)
+    dialog.close()
+
+
+def test_long_group_line_scrolls_horizontally_instead_of_wrapping(window):
+    rails = dim_vector("VOUT", "output", n=40)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 40}).parameters)
+    dialog.resize(420, 480)
+    QApplication.processEvents()
+
+    scroll = dialog.findChild(QScrollArea)
+    assert len({check.y() for check in dialog._checks}) == 1
+    assert scroll.horizontalScrollBar().maximum() > 0
     dialog.close()
 
 

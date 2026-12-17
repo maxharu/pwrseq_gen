@@ -185,8 +185,8 @@ class _NodeSelectionDialog(QDialog):
         self._parameters = parameters
         self._rails = list(rails)
         self._checks: list[LinkedBitCheckBox] = []
-        # 向量群組：(群組首列 checkbox, 該群組元素在 _checks 中的索引)。
-        self._headers: list[tuple[QCheckBox, list[int]]] = []
+        # 向量群組：(該群組每一行的群組 checkbox，該群組元素在 _checks 中的索引)。
+        self._headers: list[tuple[list[QCheckBox], list[int]]] = []
         self._anchor_index = 0
         self._edge_buttons: dict[str, QRadioButton] = {}
 
@@ -326,38 +326,40 @@ class _NodeSelectionDialog(QDialog):
         layout.addWidget(checkbox)
 
     def _add_group(self, node: list[PowerRail], selected_rails: frozenset[str]) -> None:
-        """向量群組：標題列（訊號名）全選／全取消，下面依維度排元素。1 維一行；2 維每個 row 一行。"""
+        """向量群組：群組 checkbox（訊號名）與元素同一行。1 維整組一行；2 維每個 row 一行，行首各有一個同步的群組 checkbox。"""
         base = node[0].group_base
-        box = QWidget(self.rows_host)
-        box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(0, 0, 0, 0)
-        header = QCheckBox(base, box)
-        header.setObjectName(f"schemdrawGroup-{base}")
-        header.setTristate(True)
         group = len(self._headers)
         first = len(self._checks)
-        self._headers.append((header, list(range(first, first + len(node)))))
-        header.clicked.connect(lambda _checked=False, group=group: self._group_clicked(group))
-        box_layout.addWidget(header)
+        headers: list[QCheckBox] = []
+        self._headers.append((headers, list(range(first, first + len(node)))))
+
+        def make_header() -> QCheckBox:
+            header = QCheckBox(base, self.rows_host)
+            header.setObjectName(f"schemdrawGroup-{base}")
+            header.setTristate(True)
+            header.clicked.connect(lambda _checked=False: self._group_clicked(group))
+            headers.append(header)
+            return header
 
         dims = list(node[0].dim_params or [])
         cols = self._column_count(node, dims)
         if cols is None:
             line = QHBoxLayout()
+            line.addWidget(make_header())
             for offset, rail in enumerate(node):
                 label = f"row{offset}" if len(dims) == 1 else f"[{offset}]"
                 self._add_element(rail, label, selected_rails, line)
             line.addStretch(1)
-            box_layout.addLayout(line)
+            self.rows_layout.addLayout(line)
         else:
             for row in range(len(node) // cols):
                 line = QHBoxLayout()
-                line.addWidget(QLabel(f"row{row}", box))
+                line.addWidget(make_header())
+                line.addWidget(QLabel(f"row{row}", self.rows_host))
                 for col in range(cols):
                     self._add_element(node[row * cols + col], f"col{col}", selected_rails, line)
                 line.addStretch(1)
-                box_layout.addLayout(line)
-        self.rows_layout.addWidget(box)
+                self.rows_layout.addLayout(line)
 
     def _column_count(self, node: list[PowerRail], dims: list[str]) -> int | None:
         """2 維且能以 parameter 求出列數、整除元素數時回傳每列的欄數；否則 None（退回一行排完）。"""
@@ -372,7 +374,7 @@ class _NodeSelectionDialog(QDialog):
         return len(node) // rows
 
     def _group_clicked(self, group: int) -> None:
-        _header, indices = self._headers[group]
+        _headers, indices = self._headers[group]
         targets = [index for index in indices if self._matches(index)]
         if not targets:
             return
@@ -386,9 +388,8 @@ class _NodeSelectionDialog(QDialog):
 
     def _sync_headers(self) -> None:
         """依符合搜尋的元素更新群組首列：全選打勾、部分半選、全未選空白；沒有符合者時停用。"""
-        for header, indices in self._headers:
+        for headers, indices in self._headers:
             targets = [index for index in indices if self._matches(index)]
-            header.setEnabled(bool(targets))
             states = [self._checks[index].isChecked() for index in (targets or indices)]
             if all(states):
                 state = Qt.CheckState.Checked
@@ -396,8 +397,10 @@ class _NodeSelectionDialog(QDialog):
                 state = Qt.CheckState.Unchecked
             else:
                 state = Qt.CheckState.PartiallyChecked
-            with QSignalBlocker(header):
-                header.setCheckState(state)
+            for header in headers:
+                header.setEnabled(bool(targets))
+                with QSignalBlocker(header):
+                    header.setCheckState(state)
 
     def _update_count(self) -> None:
         selected = sum(checkbox.isChecked() for checkbox in self._checks)
