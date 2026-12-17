@@ -160,15 +160,20 @@ class _PreviewTask(QRunnable):
 
 
 class _NodeSelectionDialog(QDialog):
+    """Apply 把目前勾選回報給 on_apply 並保持開啟；Cancel／關閉不回報，放棄上次 Apply 之後的變更。"""
+
     def __init__(
         self,
         rails: Sequence[PowerRail],
         options: TimingExportOptions,
         parent: QWidget,
+        *,
+        on_apply: Callable[[TimingExportOptions], None],
     ):
         super().__init__(parent)
         self.setWindowTitle("Schemdraw Preview — Select Nodes")
         self.setMinimumSize(420, 480)
+        self._on_apply = on_apply
         self._rails = list(rails)
         self._checks: list[LinkedBitCheckBox] = []
         self._anchor_index = 0
@@ -245,10 +250,16 @@ class _NodeSelectionDialog(QDialog):
             | QDialogButtonBox.StandardButton.Cancel,
             parent=self,
         )
-        buttons.accepted.connect(self.accept)
+        # Apply 不是 AcceptRole，QDialogButtonBox 不會發出 accepted；這裡直接連接 clicked。
+        buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self._apply)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self._update_count()
+
+    def _apply(self) -> None:
+        options = self.export_options()
+        if options is not None:
+            self._on_apply(options)
 
     def _node_toggled(self, index: int, checked: bool) -> None:
         if not 0 <= index < len(self._checks) or checked != self._checks[index].isChecked():
@@ -521,19 +532,18 @@ class PreviewPanel(QWidget):
             QMessageBox.warning(self, "No Nodes", "There are no Input or Output nodes to display.")
             return
         options = self._timing_options(config)
-        dialog = _NodeSelectionDialog(rails, options, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        selected = dialog.export_options()
-        if selected is None:
-            return
+        dialog = _NodeSelectionDialog(rails, options, self, on_apply=self._apply_node_options)
+        dialog.exec()
+
+    def _apply_node_options(self, selected: TimingExportOptions) -> None:
         self._selected_rails = selected.include_rails
         self._edge_kinds = selected.edge_kinds
         self.schedule_preview()
 
     def reset_node_selection(self) -> None:
-        """開啟另一個專案時呼叫：訊號選擇回到全部顯示，不沿用上一個專案的選擇。"""
+        """開啟另一個專案時呼叫：訊號選擇與箭頭種類回到預設，不沿用上一個專案的設定。"""
         self._selected_rails = None
+        self._edge_kinds = TIMING_EDGE_BOTH
 
     def _timing_options(self, config: PowerSeqConfig) -> TimingExportOptions:
         exportable = frozenset(

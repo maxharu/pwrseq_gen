@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialogButtonBox,
     QGroupBox,
     QLabel,
     QLineEdit,
@@ -61,8 +62,10 @@ from gui.qt.condition_editor import TAKE_GAP
 from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.main_window import QtMainWindow
+from gui.qt.preview_panel import _NodeSelectionDialog
 from gui.settings import GuiSettings, RecentFiles
 from tests.vector_fixtures import dim_config, dim_group, dim_vector
+from timing import TIMING_EDGE_BOTH, TIMING_EDGE_HI_ONLY, TimingExportOptions
 
 
 @pytest.fixture(scope="session")
@@ -301,6 +304,63 @@ def test_opening_another_project_resets_schemdraw_node_selection(window, tmp_pat
 
     options = window.preview._timing_options(window.preview._config)
     assert options.include_rails == frozenset({"IN", "OUT"})
+
+
+def test_opening_another_project_resets_schemdraw_arrow_kinds(window, tmp_path):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    first_path = tmp_path / "first-kinds.json"
+    first_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    second_path = tmp_path / "second-kinds.json"
+    second_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(first_path))
+    window.preview._edge_kinds = TIMING_EDGE_HI_ONLY
+
+    window.open_project(str(second_path))
+
+    assert window.preview._edge_kinds == TIMING_EDGE_BOTH
+
+
+def test_node_dialog_apply_reports_selection_and_stays_open(window):
+    rails = [PowerRail("IN", seq_type="input"), PowerRail("OUT", seq_type="output")]
+    applied: list[TimingExportOptions] = []
+    dialog = _NodeSelectionDialog(
+        rails,
+        TimingExportOptions(include_rails=frozenset({"IN", "OUT"})),
+        window,
+        on_apply=applied.append,
+    )
+    dialog.show()
+    dialog._checks[1].setChecked(False)  # 取消勾選 OUT
+    dialog._edge_buttons["hi"].setChecked(True)
+    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
+
+    assert len(applied) == 1
+    assert applied[0].include_rails == frozenset({"IN"})
+    assert applied[0].edge_kinds == TIMING_EDGE_HI_ONLY
+    assert dialog.isVisible()
+    dialog.close()
+
+
+def test_node_dialog_cancel_discards_changes_since_last_apply(window):
+    rails = [PowerRail("IN", seq_type="input"), PowerRail("OUT", seq_type="output")]
+    applied: list[TimingExportOptions] = []
+    dialog = _NodeSelectionDialog(
+        rails,
+        TimingExportOptions(include_rails=frozenset({"IN", "OUT"})),
+        window,
+        on_apply=applied.append,
+    )
+    dialog.show()
+    dialog._checks[1].setChecked(False)  # 未按 Apply 就取消
+    dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel).click()
+
+    assert applied == []
+    assert not dialog.isVisible()
 
 
 def _send_wheel(widget, modifiers, dy, pos=QPoint(10, 10)):

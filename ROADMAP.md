@@ -808,7 +808,11 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   單次轉態的設計、`tests/golden/` 與 `x15pseq.json`（385 條）零變動。
   `tests/test_schemdraw_export.py::test_every_transition_of_a_signal_gets_its_arrow`、
   `tests/test_timing_export_edges.py::test_dep_trigger_step_picks_latest_transition_not_after_the_limit`（紅→綠）。
-- **Schemdraw 預覽的訊號選擇在開啟專案時重設（已完成）**：`Nodes...` 的訊號選擇原本只存在記憶體中，切換專案時會沿用上一個專案的勾選。
+- **Schemdraw 預覽 Nodes… 的 Apply 生效（已完成）**：`Apply` 按鈕的角色是 `ApplyRole`，`QDialogButtonBox` 不會發出 `accepted`，
+  原本的 `_select_nodes` 只在 Accepted 時套用，所以按 Apply 沒有任何效果（對話框又沒有 OK，只能 Cancel 丟掉變更）。
+  現在 `Apply` 直接連接 `clicked`，把目前勾選（訊號與 Hi／Lo／Both 箭頭）回報給 `_apply_node_options` 並重新渲染，對話框保持開啟；
+  `Cancel`／關閉不回報，放棄上次 Apply 之後的變更。`tests/test_qt_shell.py`（Apply 回報並保持開啟、Cancel 放棄，紅→綠）。
+- **Schemdraw 預覽的訊號選擇在開啟專案時重設（已完成）**：箭頭種類（Hi／Lo／Both）也一併重設為 Both；`Nodes...` 的訊號選擇原本只存在記憶體中，切換專案時會沿用上一個專案的勾選。
   現在 `open_project` 載入新設定後呼叫 `PreviewPanel.reset_node_selection()`，回到全部顯示。只在開啟專案時重設，編輯與存檔不會清掉選擇。
   `tests/test_qt_shell.py::test_opening_another_project_resets_schemdraw_node_selection`（紅→綠）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸

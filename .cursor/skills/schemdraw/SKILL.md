@@ -92,7 +92,7 @@ Language selector: **Schemdraw** in `PreviewPanel`.
 | Control | Behavior |
 |---------|----------|
 | **Steps / hscale** | Simulation length and horizontal scale; saved in `timing_scenario`; shown only in Schemdraw mode |
-| **Nodes…** | `TimingNodeSelectDialog` → `_schemdraw_preview_opts` (`TimingExportOptions`); Apply does not close |
+| **Nodes…** | `_NodeSelectionDialog` (`preview_panel.py`) → `TimingExportOptions`. **Apply** reports the selection to `_apply_node_options` and re-renders; the dialog stays open. **Cancel** / close discards changes since the last Apply. Selection and arrow kinds reset when another project is opened (`reset_node_selection`). |
 | **Refresh** | Debounced render (600 ms); uses preview options |
 | **Zoom −/+ / Fit** | Scale displayed PNG; Fit = fit viewport width |
 | **Drag** | Canvas pan (`scan_mark` / `scan_dragto`) |
