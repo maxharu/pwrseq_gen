@@ -83,13 +83,10 @@ def _lane_dict(name: str, bits: list[int], steps: int) -> dict:
     return {"name": name, "wave": values_to_wave(bits)}
 
 
-def _first_transition_step(bits: list[int], rising: bool) -> int | None:
-    for t in range(1, len(bits)):
-        if rising and bits[t - 1] == 0 and bits[t] == 1:
-            return t
-        if not rising and bits[t - 1] == 1 and bits[t] == 0:
-            return t
-    return None
+def _transition_steps(bits: list[int], rising: bool) -> list[int]:
+    """Every step where the level goes 0->1 (rising) or 1->0 (falling)."""
+    before, after = (0, 1) if rising else (1, 0)
+    return [t for t in range(1, len(bits)) if bits[t - 1] == before and bits[t] == after]
 
 
 @dataclass(frozen=True)
@@ -209,12 +206,16 @@ def _dep_trigger_step(
     dep_bits: list[int] | None,
     *,
     inv: bool,
+    by: int | None = None,
 ) -> int | None:
-    """Step where dep makes the (possibly inverted) condition become true."""
+    """Latest step <= `by` (no bound if None) where dep makes the (possibly inverted) condition become true."""
     if not dep_bits:
         return None
     # inv=False → true on high → trigger on rising; inv=True → on falling
-    return _first_transition_step(dep_bits, rising=not inv)
+    steps = _transition_steps(dep_bits, rising=not inv)
+    if by is not None:
+        steps = [t for t in steps if t <= by]
+    return steps[-1] if steps else None
 
 
 def _build_export_lanes(
@@ -278,13 +279,14 @@ def _collect_condition_edge_pending(
             continue
         out_bits = result.output_values.get(sig, [])
 
-        specs: list[tuple[str, bool, int | None]] = []
+        # 每一次輸出轉態都配一組箭頭：Hi 對應每次上升、Lo 對應每次下降。
+        specs: list[tuple[str, list[int]]] = []
         if "hi" in kinds:
-            specs.append(("hi", True, _first_transition_step(out_bits, rising=True)))
+            specs.append(("hi", _transition_steps(out_bits, rising=True)))
         if "lo" in kinds:
-            specs.append(("lo", False, _first_transition_step(out_bits, rising=False)))
-        for kind, _out_rising, out_step in specs:
-            if out_step is None:
+            specs.append(("lo", _transition_steps(out_bits, rising=False)))
+        for kind, out_steps in specs:
+            if not out_steps:
                 continue
             for item in _condition_items(rail, kind, name_to_rail, params):
                 for leaf, path_inv in _leaf_deps_for_edge(item, name_to_rail, params=params):
@@ -295,14 +297,14 @@ def _collect_condition_edge_pending(
                     if not dep_lane:
                         continue
                     dep_bits = _dep_bits_series(leaf, name_to_rail, result)
-                    dep_step = _dep_trigger_step(
-                        dep_bits, inv=item.inv ^ path_inv,
-                    )
-                    if dep_step is None:
-                        continue
-                    if dep_step > out_step:
-                        continue
-                    pending.append((dep_step, out_step, dep_lane, out_lane, kind))
+                    for out_step in out_steps:
+                        # 來源取該依賴項在 out_step 之前（含同步）最近一次的對應轉態。
+                        dep_step = _dep_trigger_step(
+                            dep_bits, inv=item.inv ^ path_inv, by=out_step,
+                        )
+                        if dep_step is None:
+                            continue
+                        pending.append((dep_step, out_step, dep_lane, out_lane, kind))
 
     pending.sort(key=lambda item: (item[1], item[0]))
     return pending

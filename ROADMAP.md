@@ -800,6 +800,14 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `A→B` 的箭頭（實例：`x15pseq.json` 的 `oVCCVNN_EN[0]` Lo 只畫到 `iVAUX_RDY`，缺 `oAUX_PWRGOOD[0]@48`）。
   現在去重鍵為 `(name, cond_kind)`：讀法不同保留兩條，讀法相同仍只留第一個。只動 `timing_export._condition_items`，
   `tests/golden/` 零變動。`tests/test_schemdraw_export.py::test_same_rail_read_as_level_and_as_lo_condition_keeps_both_arrows`（紅→綠）。
+- **Schemdraw 每一次轉態都有箭頭（已完成）**：條件箭頭原本只對每個訊號「第一次上升（Hi）」與「第一次下降（Lo）」配對，
+  波形有多次 H→L／L→H 時（模擬與圖本來就會畫出），第二輪起的因果沒有箭頭。現在輸出的每一次上升／下降都配一組箭頭，
+  來源取該依賴項在該步之前（含同步）最近一次的對應方向轉態；找不到就不畫。Hi 對應上升、Lo 對應下降、Force 不畫，Nodes… 與箭頭種類篩選照舊。
+  取捨：`A AND B` 中一直維持高的 A，其箭頭會從它最近一次上升畫到每次輸出轉態，較長但邏輯上正確；若依賴項在輸出第一次轉態之前就轉態多次，
+  來源改為最近一次（原為第一次）。只改 `timing_export`（`_transition_steps`、`_dep_trigger_step(by=…)`、`_collect_condition_edge_pending`），
+  單次轉態的設計、`tests/golden/` 與 `x15pseq.json`（385 條）零變動。
+  `tests/test_schemdraw_export.py::test_every_transition_of_a_signal_gets_its_arrow`、
+  `tests/test_timing_export_edges.py::test_dep_trigger_step_picks_latest_transition_not_after_the_limit`（紅→綠）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
   歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
   新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。
