@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -171,18 +172,26 @@ class InputTimingEditor(QWidget):
         form.addRow(self.cell_enabled)
 
         self.cell_parameters = QWidget(cell)
-        pulse_form = QFormLayout(self.cell_parameters)
+        # 三列共用同一張 grid：欄寬一致，下拉框寬度與 CYCLE 標籤 x 才會對齊。
+        pulse_grid = QGridLayout(self.cell_parameters)
+        pulse_grid.setContentsMargins(0, 0, 0, 0)
+        pulse_grid.setColumnStretch(1, 1)
         self.pulse_hi = self._pulse_combo("outputPulseHi", rail.pulse_hi, pulses)
         self.pulse_lo = self._pulse_combo("outputPulseLo", rail.pulse_lo, pulses)
         self.pulse_force = self._pulse_combo("outputPulseForce", rail.pulse_force, pulses)
         self.cycle_hi = self._spinbox("outputCycleHi", rail.cycle_hi, minimum=0)
         self.cycle_lo = self._spinbox("outputCycleLo", rail.cycle_lo, minimum=0)
         self.cycle_force = self._spinbox("outputCycleForce", rail.cycle_force, minimum=0)
-        pulse_form.addRow("Pulse_Hi", self._pulse_with_cycle(self.pulse_hi, "CYCLE_HI", self.cycle_hi))
-        pulse_form.addRow("Pulse_Lo", self._pulse_with_cycle(self.pulse_lo, "CYCLE_LO", self.cycle_lo))
-        pulse_form.addRow(
-            "Pulse_Force", self._pulse_with_cycle(self.pulse_force, "CYCLE_FORCE", self.cycle_force)
+        rows = (
+            ("Pulse_Hi", self.pulse_hi, "CYCLE_HI", self.cycle_hi),
+            ("Pulse_Lo", self.pulse_lo, "CYCLE_LO", self.cycle_lo),
+            ("Pulse_Force", self.pulse_force, "CYCLE_FORCE", self.cycle_force),
         )
+        for row, (title, pulse, cycle_title, cycle) in enumerate(rows):
+            pulse_grid.addWidget(QLabel(title, self.cell_parameters), row, 0)
+            pulse_grid.addWidget(pulse, row, 1)
+            pulse_grid.addWidget(QLabel(cycle_title, self.cell_parameters), row, 2)
+            pulse_grid.addWidget(cycle, row, 3)
         form.addRow(self.cell_parameters)
         self.cell_parameters.setVisible(rail.cell_enable)
         self.content_layout.addWidget(cell)
@@ -203,16 +212,6 @@ class InputTimingEditor(QWidget):
         self.cycle_force.valueChanged.connect(
             lambda value: self._set_shared_field("cycle_force", value)
         )
-
-    def _pulse_with_cycle(self, pulse: QComboBox, label: str, cycle: QSpinBox) -> QWidget:
-        """Pulse_xx 下拉與同列右側的 CYCLE_xx 數字框。"""
-        row = QWidget(self.cell_parameters)
-        row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.addWidget(pulse, stretch=1)
-        row_layout.addWidget(QLabel(label, row))
-        row_layout.addWidget(cycle)
-        return row
 
     def _pulse_combo(self, object_name: str, current: str, pulses: Sequence[str]) -> QComboBox:
         combo = QComboBox(self.cell_parameters)

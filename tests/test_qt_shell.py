@@ -1866,6 +1866,45 @@ def test_output_cell_cycle_fields_sit_beside_pulses_and_share_vector(window, tmp
     assert editor.cell_parameters.isHidden()
 
 
+def test_output_cell_pulse_rows_align_columns(window, tmp_path):
+    # Pulse_Hi／Lo／Force 三列須共用欄位：下拉框寬度與 x 一致、CYCLE 標籤 x 一致、數字框 x 與寬度一致。
+    rails = [PowerRail("OUT", seq_type="output", cell_enable=True, pulse_hi="Pulse_1us")]
+    source_path = tmp_path / "output-cell-align.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(rails=rails, pulses=["Pulse_1us", "Pulse_10us"]).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.resize(1100, 820)
+    window.show()
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    editor = window.input_timing_editor
+    parent = editor.cell_parameters
+
+    def geometry(widget):
+        return widget.mapTo(parent, QPoint(0, 0)).x(), widget.width()
+
+    pulses = [
+        editor.findChild(QComboBox, name)
+        for name in ("outputPulseHi", "outputPulseLo", "outputPulseForce")
+    ]
+    cycles = [
+        editor.findChild(QSpinBox, name)
+        for name in ("outputCycleHi", "outputCycleLo", "outputCycleForce")
+    ]
+    cycle_labels = [
+        next(label for label in parent.findChildren(QLabel) if label.text() == text)
+        for text in ("CYCLE_HI", "CYCLE_LO", "CYCLE_FORCE")
+    ]
+    assert len({geometry(pulse) for pulse in pulses}) == 1
+    assert len({geometry(label)[0] for label in cycle_labels}) == 1
+    assert len({geometry(cycle) for cycle in cycles}) == 1
+
+
 def test_internal_node_hides_timing_block(window):
     window.config.rails = [PowerRail("SIG", seq_type="internal")]
     window._refresh_nodes(0)

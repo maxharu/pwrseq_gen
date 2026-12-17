@@ -767,6 +767,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   Timing 區塊依節點型別（input Debounce、output Power Cell、internal 隱藏）變高度，原本 Slice 夾在中間會讓 Timing 位置跟著跳。
   現在 Node Properties 與 Timing 位置穩定；Slice 位置仍會隨 Timing 高度變動（接受，不為它預留最大高度）。internal 有維度時 Slice 緊接 Node Properties。
   `tests/test_qt_shell.py::test_slice_block_sits_below_timing_on_properties`（output／input，紅→綠）、`test_internal_vector_slice_follows_node_properties_directly`。
+- **Power Cell 的 Pulse／CYCLE 三列對齊（已完成）**：原本三列各自是 `QHBoxLayout`，下拉框用 `stretch` 吃剩餘寬度，`CYCLE_FORCE` 標籤比 `CYCLE_HI`／`CYCLE_LO` 長，
+  造成 Force 的下拉框窄 36px。現改為同一張 `QGridLayout`（欄：Pulse 標籤、下拉框、CYCLE 標籤、數字框），欄寬由三列共用，下拉框寬度與 CYCLE 標籤 x 一致。
+  Input Debounce 不動（已是 `QFormLayout` 對齊）。`tests/test_qt_shell.py::test_output_cell_pulse_rows_align_columns`（紅→綠）。
 - **Output Power Cell 的 CYCLE_HI／LO／FORCE 進 GUI（已完成）**：原本只能經 Excel 匯入或 JSON 設定（預設 8／4／2），GUI 只有 Pulse 下拉。
   現在 Power Cell 每個 Pulse_xx 列右側加上同列的 `CYCLE_xx` 數字框（`outputCycleHi`／`outputCycleLo`／`outputCycleForce`），
   只在 Enable Cell 勾選時顯示，向量全 bit 共用並可 undo，下限 0。Input Debounce 的 CYCLE 框維持原範圍不變。
