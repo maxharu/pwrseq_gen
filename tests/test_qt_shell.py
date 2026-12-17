@@ -1618,8 +1618,38 @@ def test_dimension_name_fields_align_when_axis_labels_differ_in_width(window):
     editor.close()
 
 
+def test_node_dimension_rows_align_with_property_fields(window, tmp_path):
+    # Row／Col 列的 combo 須與 Name／Dimension 欄位同左緣、同寬（標籤留在標籤欄）。
+    rails = [
+        PowerRail(f"BUS[{i}]", seq_type="output", group_base="BUS", bit_index=i,
+                  width_expr="P1", dim_params=["P1", "P2"])
+        for i in range(2)
+    ]
+    config = PowerSeqConfig(
+        rails=rails,
+        parameters=[Parameter("P1", 2), Parameter("P2", 2)],
+        dimensions=["P1", "P2"],
+    )
+    path = tmp_path / "node-dims-align.json"
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(path))
+    window._refresh_nodes(0)
+    window.resize(1100, 820)
+    window.show()
+    _settle_layout()
+
+    def field_geometry(name):
+        widget = window.editor_group.findChild(QWidget, name)
+        return widget.mapTo(window.editor_group, QPoint(0, 0)).x(), widget.width()
+
+    reference = field_geometry("nodeNameEdit")
+    assert field_geometry("nodeDimensionCount") == reference
+    assert field_geometry("nodeDimension-0") == reference
+    assert field_geometry("nodeDimension-1") == reference
+
+
 def test_dimension_rows_are_removed_when_count_changes_or_a_file_opens(window, tmp_path):
-    # 步驟：把 Dimension count 設為 2 → 開啟無維度檔 → 舊 Row/Col 列不得殘留；
+    # 步驟：把 Dimension 設為 2 → 開啟無維度檔 → 舊 Row/Col 列不得殘留；
     # 再由 2 維檔開成 1 維檔，也只剩一列。
     rows_host = window.dimension_editor.rows_host
     window.dimension_editor.count_selector.setCurrentIndex(2)

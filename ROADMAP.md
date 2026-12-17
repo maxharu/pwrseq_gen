@@ -767,6 +767,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   Timing 區塊依節點型別（input Debounce、output Power Cell、internal 隱藏）變高度，原本 Slice 夾在中間會讓 Timing 位置跟著跳。
   現在 Node Properties 與 Timing 位置穩定；Slice 位置仍會隨 Timing 高度變動（接受，不為它預留最大高度）。internal 有維度時 Slice 緊接 Node Properties。
   `tests/test_qt_shell.py::test_slice_block_sits_below_timing_on_properties`（output／input，紅→綠）、`test_internal_vector_slice_follows_node_properties_directly`。
+- **Node Properties 的 Row／Col 與欄位同寬（已完成）**：Row／Col 列原本是放進單一列的 `QHBoxLayout`，標籤與下拉框佔滿整列，
+  下拉框左緣比 Name／Dimension 多出標籤寬度、寬度不一致。現改為直接 `form.addRow("Row", selector)`，標籤留在標籤欄，下拉框與其他欄位同左緣同寬。
+  同批將 `Dimension count` 標籤改為 `Dimension`（Node Properties 與全域 Dimensions 區塊）。Row／Col 列以 `takeRow` 取出後 `deleteLater`，
+  避免在 selector 自己的 signal 內被立即刪除。`tests/test_qt_shell.py::test_node_dimension_rows_align_with_property_fields`（紅→綠）。
 - **Slice 指派移到 Properties、每個群組一個 Conditions 分頁（已完成）**：原本 Conditions 頁頂端的「Edit group／Slice axis／rowX 指派」控制區
   移到 Properties 頁新的 `Slice` 區塊（[src/gui/qt/slice_assignment.py](src/gui/qt/slice_assignment.py)，output／internal／input 共用）；
   節點編輯器最上層改為 `Properties` 加上動態的 Conditions 分頁：無群組時單一 `Conditions`，有群組時每群組一個
