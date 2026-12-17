@@ -192,6 +192,14 @@ class InputTimingEditor(QWidget):
             pulse_grid.addWidget(pulse, row, 1)
             pulse_grid.addWidget(QLabel(cycle_title, self.cell_parameters), row, 2)
             pulse_grid.addWidget(cycle, row, 3)
+        # FORCE 參數（force_val）：Force 時輸出 0=Low、1=High；與 Pulse 下拉同欄。
+        self.force_value = QComboBox(self.cell_parameters)
+        self.force_value.setObjectName("outputForceValue")
+        self.force_value.addItem("0 (Low)", 0)
+        self.force_value.addItem("1 (High)", 1)
+        self.force_value.setCurrentIndex(1 if rail.force_val else 0)
+        pulse_grid.addWidget(QLabel("FORCE", self.cell_parameters), len(rows), 0)
+        pulse_grid.addWidget(self.force_value, len(rows), 1)
         form.addRow(self.cell_parameters)
         self.cell_parameters.setVisible(rail.cell_enable)
         self.content_layout.addWidget(cell)
@@ -211,6 +219,9 @@ class InputTimingEditor(QWidget):
         self.cycle_lo.valueChanged.connect(lambda value: self._set_shared_field("cycle_lo", value))
         self.cycle_force.valueChanged.connect(
             lambda value: self._set_shared_field("cycle_force", value)
+        )
+        self.force_value.currentIndexChanged.connect(
+            lambda _index: self._set_shared_field("force_val", self.force_value.currentData())
         )
 
     def _pulse_combo(self, object_name: str, current: str, pulses: Sequence[str]) -> QComboBox:

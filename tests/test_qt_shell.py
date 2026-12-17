@@ -1905,6 +1905,47 @@ def test_output_cell_pulse_rows_align_columns(window, tmp_path):
     assert len({geometry(cycle) for cycle in cycles}) == 1
 
 
+def test_output_cell_force_value_row_aligns_and_edits_all_bits(window, tmp_path):
+    # FORCE（force_val：0=Low、1=High）下拉位於 Power Cell grid 最下列，與 Pulse 下拉同欄對齊；
+    # 向量全 bit 共用、可 undo；Enable Cell 關閉時隱藏。
+    vector_rails = dim_vector("VOUT", "output", 2)
+    for rail in vector_rails:
+        rail.cell_enable = True
+        rail.force_val = 0
+    source_path = tmp_path / "output-force-value.json"
+    source_path.write_text(
+        json.dumps(
+            PowerSeqConfig(
+                rails=vector_rails, parameters=[Parameter("N", 2)], dimensions=["N"],
+            ).to_dict()
+        ),
+        encoding="utf-8",
+    )
+    window.open_project(str(source_path))
+    window.resize(1100, 820)
+    window.show()
+    window.node_list.setCurrentRow(0)
+    _settle_layout()
+
+    editor = window.input_timing_editor
+    parent = editor.cell_parameters
+    force_combo = editor.findChild(QComboBox, "outputForceValue")
+    assert force_combo is not None
+
+    def geometry(widget):
+        return widget.mapTo(parent, QPoint(0, 0)).x(), widget.width()
+
+    assert geometry(force_combo) == geometry(editor.pulse_hi)
+
+    force_combo.setCurrentIndex(1)
+    assert [rail.force_val for rail in window.config.rails] == [1, 1]
+    window.undo()
+    assert [rail.force_val for rail in window.config.rails] == [0, 0]
+
+    editor.cell_enabled.setChecked(False)
+    assert editor.cell_parameters.isHidden()
+
+
 def test_internal_node_hides_timing_block(window):
     window.config.rails = [PowerRail("SIG", seq_type="internal")]
     window._refresh_nodes(0)
