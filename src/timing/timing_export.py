@@ -133,18 +133,22 @@ class _EdgeItems(CondVisitor):
 def _condition_items(
     rail: PowerRail, kind: str, name_to_rail: dict[str, PowerRail], params=None
 ) -> list[_EdgeItem]:
-    """Deduplicated by name, first occurrence wins (its inv/use is the one used).
+    """Deduplicated by (name, cond_kind), first occurrence wins (its inv is the one used).
+
+    Same rail read two ways (level vs Hi/Lo condition) are different dependencies and
+    both keep an arrow; only an identical read of the same rail collapses.
 
     走 tree_for_rail（階段F 降階，單一來源）：維度向量元素的 take 會先材質化成
     具體 Level/Cond，箭頭才指得到具體元素 lane；無維度時與 resolve_condition 等價。
     """
     items = tree_for_rail(rail, kind, name_to_rail, params).accept(_EdgeItems())
-    seen: set[str] = set()
+    seen: set[tuple[str, str | None]] = set()
     unique: list[_EdgeItem] = []
     for item in items:
-        if item.name in seen:
+        key = (item.name, item.cond_kind)
+        if key in seen:
             continue
-        seen.add(item.name)
+        seen.add(key)
         unique.append(item)
     return unique
 

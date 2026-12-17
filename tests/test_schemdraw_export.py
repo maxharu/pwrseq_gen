@@ -123,3 +123,61 @@ def test_generate_schemdraw_edge_kinds():
     doc_both = generate_schemdraw_doc(cfg)
     assert len(doc_hi.get("edge", [])) <= len(doc_both.get("edge", []))
     assert len(doc_lo.get("edge", [])) <= len(doc_both.get("edge", []))
+
+
+def _named_edges(doc: dict) -> set[tuple[str, int, str, int]]:
+    """doc["edge"] -> {(來源 lane 名, 來源 step, 目標 lane 名, 目標 step)}。"""
+    names = [s["name"] for s in doc["signal"]]
+    found = set()
+    for edge in doc.get("edge", []):
+        src, src_step, dst, dst_step = map(
+            int, re.match(r"^\[(\d+):(\d+)\]-~>\[(\d+):(\d+)\]$", edge).groups()
+        )
+        found.add((names[src], src_step, names[dst], dst_step))
+    return found
+
+
+def test_same_rail_read_as_level_and_as_lo_condition_keeps_both_arrows():
+    """B 的 Lo = A.lo AND ~A(self)：同名 A 兩種讀法都要有箭頭。
+
+    去重只比名稱時，第二項（讀 A 的準位）被當成重複丟掉，圖上就少了 oA→oB 的箭頭。
+    """
+    from core.config_models import PowerRail, PowerSeqConfig
+    from core.timing_models import InputWaveSpec, TimingScenario
+
+    cfg = PowerSeqConfig(
+        pulses=["iPulse_1us"],
+        rails=[
+            PowerRail("X", seq_type="input"),
+            PowerRail(
+                "A",
+                seq_type="output",
+                depends_on_hi_groups=[["X"]],
+                depends_on_lo_groups=[["X"]],
+                depends_on_lo_inv_groups=[[True]],
+            ),
+            PowerRail(
+                "B",
+                seq_type="output",
+                depends_on_hi_groups=[["A"]],
+                depends_on_hi_use_groups=[["self"]],
+                depends_on_lo_groups=[["A", "A"]],
+                depends_on_lo_inv_groups=[[False, True]],
+                depends_on_lo_use_groups=[["lo", "self"]],
+            ),
+        ],
+    )
+    scenario = TimingScenario(
+        steps=24,
+        inputs={
+            "X": InputWaveSpec(
+                hi_mode="custom",
+                hi_wave="0110000000000000",
+                lo_mode="custom",
+                lo_wave="0000000010000000",
+            )
+        },
+    )
+    edges = _named_edges(generate_schemdraw_doc(cfg, scenario))
+    assert ("oA", 10, "oB", 11) in edges  # ~A(self)：A 的準位下降
+    assert ("iX", 9, "oB", 11) in edges  # A.lo 追到根源 X（既有行為）
