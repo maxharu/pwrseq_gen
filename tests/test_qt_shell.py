@@ -363,6 +363,105 @@ def test_node_dialog_cancel_discards_changes_since_last_apply(window):
     assert not dialog.isVisible()
 
 
+def _dialog_with_rails(window, rails, parameters, selected=None):
+    names = {rail.name for rail in rails} if selected is None else set(selected)
+    dialog = _NodeSelectionDialog(
+        rails,
+        TimingExportOptions(include_rails=frozenset(names)),
+        window,
+        on_apply=lambda _options: None,
+        parameters=parameters,
+    )
+    dialog.show()
+    return dialog
+
+
+def test_vector_signal_gets_one_group_header_above_its_elements(window):
+    rails = dim_vector("VOUT", "output", n=3) + [PowerRail("EN", seq_type="input")]
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters)
+
+    assert dialog.findChild(QCheckBox, "schemdrawGroup-VOUT").text() == "VOUT"
+    assert [check.text() for check in dialog._checks] == ["row0", "row1", "row2", "[input] EN"]
+    dialog.close()
+
+
+def test_two_dimensional_vector_puts_each_row_on_its_own_line(window):
+    sizes = {"R": 2, "C": 3}
+    rails = dim_group("VOUT", "output", ["R", "C"], sizes)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters)
+
+    assert [check.text() for check in dialog._checks] == ["col0", "col1", "col2"] * 2
+    row_labels = [label.text() for label in dialog.findChildren(QLabel) if label.text().startswith("row")]
+    assert row_labels == ["row0", "row1"]
+    dialog.close()
+
+
+def test_group_header_shows_partial_and_toggles_all_elements(window):
+    rails = dim_vector("VOUT", "output", n=3)
+    dialog = _dialog_with_rails(
+        window, rails, dim_config(rails, {"N": 3}).parameters, selected=["VOUT[0]"]
+    )
+    header = dialog.findChild(QCheckBox, "schemdrawGroup-VOUT")
+
+    assert header.checkState() == Qt.CheckState.PartiallyChecked
+    header.click()
+    assert all(check.isChecked() for check in dialog._checks)
+    assert header.checkState() == Qt.CheckState.Checked
+    assert dialog.export_options().include_rails == frozenset(rail.name for rail in rails)
+    header.click()
+    assert not any(check.isChecked() for check in dialog._checks)
+    assert header.checkState() == Qt.CheckState.Unchecked
+    dialog.close()
+
+
+def test_search_keeps_every_element_visible_and_highlights_matches(window):
+    rails = dim_vector("VOUT", "output", n=2) + [PowerRail("EN", seq_type="input")]
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters)
+    dialog.search.setText("EN")
+
+    assert not any(check.isHidden() for check in dialog._checks)
+    assert "background-color" in dialog._checks[2].styleSheet()
+    assert "background-color" not in dialog._checks[0].styleSheet()
+    dialog.close()
+
+
+def test_group_header_only_touches_elements_matching_search(window):
+    rails = dim_vector("A", "output", n=2) + dim_vector("B", "output", n=2)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters, selected=[])
+    dialog.search.setText("B")
+
+    dialog.findChild(QCheckBox, "schemdrawGroup-B").click()
+
+    assert [check.isChecked() for check in dialog._checks] == [False, False, True, True]
+    dialog.close()
+
+
+def test_shift_range_crosses_groups_and_skips_elements_not_matching_search(window):
+    rails = (
+        dim_vector("A", "output", n=2)
+        + [PowerRail("S", seq_type="input")]
+        + dim_vector("B", "output", n=2)
+    )
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters, selected=[])
+    dialog.search.setText("B")
+    dialog._checks[0].setChecked(True)  # 錨點：不符合搜尋的元素仍可直接勾選
+
+    dialog._shift_select_nodes(4)
+
+    assert [check.isChecked() for check in dialog._checks] == [True, False, False, True, True]
+    dialog.close()
+
+
+def test_group_header_is_disabled_when_search_matches_none_of_its_elements(window):
+    rails = dim_vector("A", "output", n=2) + [PowerRail("S", seq_type="input")]
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters)
+    dialog.search.setText("S")
+
+    assert not dialog.findChild(QCheckBox, "schemdrawGroup-A").isEnabled()
+    assert not dialog._checks[0].isHidden()
+    dialog.close()
+
+
 def _two_node_project(tmp_path, name):
     config = PowerSeqConfig(
         rails=[

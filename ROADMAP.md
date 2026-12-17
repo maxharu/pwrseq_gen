@@ -821,6 +821,12 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   Validation 清單、預覽的 `steps`／`hscale` 都停用，狀態列顯示提示；Delete 鍵在暫停期間不刪節點。`File`、`View` 與預覽圖維持可用。
   對話框關閉（Apply 之後照舊保持開啟，Cancel 或關閉即結束）後全部解除；`開新專案` 與關閉主視窗會先關閉對話框（等同 Cancel）。
   `tests/test_qt_shell.py`（非模態、singleton、鎖定與解除、Delete 鍵防護、開新專案／關閉主視窗自動關閉，紅→綠；拿掉 Delete 防護時失敗）。
+- **Schemdraw Nodes… 向量分組（已完成）**：原本每個元素（`base[i]`）各佔一列，看不出哪些屬於同一訊號。現在向量訊號各成一個群組：
+  標題列是訊號名，首列 checkbox 為 tristate（全選打勾、部分半選、全未選空白），點擊時未全選就全選、已全選就全取消。
+  1 維元素排同一行（`row0`…）；2 維每個 row 一行，行首 row 文字不加 checkbox，後面接 `col*`。純量維持 `[type] name` 一列一個。
+  搜尋不再隱藏元素，符合者以底色標示；Shift 範圍（跨群組，沿用扁平順序）、群組首列、`All`／`None` 只作用於符合搜尋的元素。
+  搜尋後沒有符合元素的群組，首列停用。`tests/test_qt_shell.py`（群組結構、2 維列排版、tristate 與全選／全取消、搜尋只標示、
+  群組與 Shift 只作用於符合者、空群組停用；紅→綠；拿掉 Shift 的搜尋過濾時失敗）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
   歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
   新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。
