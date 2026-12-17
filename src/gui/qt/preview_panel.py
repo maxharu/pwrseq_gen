@@ -531,6 +531,10 @@ class PreviewPanel(QWidget):
         self._edge_kinds = selected.edge_kinds
         self.schedule_preview()
 
+    def reset_node_selection(self) -> None:
+        """開啟另一個專案時呼叫：訊號選擇回到全部顯示，不沿用上一個專案的選擇。"""
+        self._selected_rails = None
+
     def _timing_options(self, config: PowerSeqConfig) -> TimingExportOptions:
         exportable = frozenset(
             rail.name

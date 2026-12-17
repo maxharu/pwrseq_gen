@@ -1054,6 +1054,7 @@ class QtMainWindow(QMainWindow):
                 raise ValueError("A JSON project must contain an object at the top level.")
             config = PowerSeqConfig.from_dict(raw)
         self._session.load(os.path.abspath(path), config)
+        self.preview.reset_node_selection()
         self._refresh_nodes(0)
         self._status_label.setText(f"Opened {os.path.basename(path)}")
 

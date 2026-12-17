@@ -808,6 +808,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   單次轉態的設計、`tests/golden/` 與 `x15pseq.json`（385 條）零變動。
   `tests/test_schemdraw_export.py::test_every_transition_of_a_signal_gets_its_arrow`、
   `tests/test_timing_export_edges.py::test_dep_trigger_step_picks_latest_transition_not_after_the_limit`（紅→綠）。
+- **Schemdraw 預覽的訊號選擇在開啟專案時重設（已完成）**：`Nodes...` 的訊號選擇原本只存在記憶體中，切換專案時會沿用上一個專案的勾選。
+  現在 `open_project` 載入新設定後呼叫 `PreviewPanel.reset_node_selection()`，回到全部顯示。只在開啟專案時重設，編輯與存檔不會清掉選擇。
+  `tests/test_qt_shell.py::test_opening_another_project_resets_schemdraw_node_selection`（紅→綠）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
   歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
   新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。

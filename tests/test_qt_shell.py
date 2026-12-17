@@ -283,6 +283,26 @@ def test_preview_renders_schemdraw_and_shows_timing_controls(window, tmp_path):
     assert window.preview._source_image.isNull() is False
 
 
+def test_opening_another_project_resets_schemdraw_node_selection(window, tmp_path):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    first_path = tmp_path / "first.json"
+    first_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    second_path = tmp_path / "second.json"
+    second_path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    window.open_project(str(first_path))
+    window.preview._selected_rails = frozenset({"IN"})  # 模擬在 Nodes... 只勾選 IN
+
+    window.open_project(str(second_path))
+
+    options = window.preview._timing_options(window.preview._config)
+    assert options.include_rails == frozenset({"IN", "OUT"})
+
+
 def _send_wheel(widget, modifiers, dy, pos=QPoint(10, 10)):
     event = QWheelEvent(
         QPointF(pos),
