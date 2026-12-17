@@ -815,6 +815,12 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - **Schemdraw 預覽的訊號選擇在開啟專案時重設（已完成）**：箭頭種類（Hi／Lo／Both）也一併重設為 Both；`Nodes...` 的訊號選擇原本只存在記憶體中，切換專案時會沿用上一個專案的勾選。
   現在 `open_project` 載入新設定後呼叫 `PreviewPanel.reset_node_selection()`，回到全部顯示。只在開啟專案時重設，編輯與存檔不會清掉選擇。
   `tests/test_qt_shell.py::test_opening_another_project_resets_schemdraw_node_selection`（紅→綠）。
+- **Schemdraw 預覽的 Nodes… 改為非模態（已完成）**：原本 `exec()` 是應用程式模態，對話框開著時整個主視窗（含預覽的縮放／平移）都不能操作。
+  現在用 `show()`，對話框開著時預覽仍可縮放、平移、Fit、Refresh、切換 Language／Font。再次按 `Nodes...` 只把已開的對話框拉到前面，不開第二個。
+  為避免訊號清單過時，對話框開著時暫停節點編輯：左欄節點清單與 Dimension／Pulse 編輯、中間節點編輯器、`Edit` 選單（Undo／Redo／Add Node／Delete）、
+  Validation 清單、預覽的 `steps`／`hscale` 都停用，狀態列顯示提示；Delete 鍵在暫停期間不刪節點。`File`、`View` 與預覽圖維持可用。
+  對話框關閉（Apply 之後照舊保持開啟，Cancel 或關閉即結束）後全部解除；`開新專案` 與關閉主視窗會先關閉對話框（等同 Cancel）。
+  `tests/test_qt_shell.py`（非模態、singleton、鎖定與解除、Delete 鍵防護、開新專案／關閉主視窗自動關閉，紅→綠；拿掉 Delete 防護時失敗）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
   歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
   新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。

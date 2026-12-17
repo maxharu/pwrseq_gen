@@ -67,6 +67,8 @@ from gui.qt.theme import apply_semantic_colors
 from gui.settings import GuiSettings, RecentFiles
 from pipeline import export as run_export
 
+_NODE_LOCK_HINT = "Node selection is open: node editing is paused"
+
 _FILE_ACTION_ERRORS = (
     OSError,
     ValueError,
@@ -117,6 +119,7 @@ class QtMainWindow(QMainWindow):
             recent=recent if recent is not None else RecentFiles(),
         )
         self._selected_node = -1
+        self._status_before_lock = ""
         self._topmost = False
         self.setMinimumSize(900, 560)
         self._build_ui()
@@ -144,8 +147,10 @@ class QtMainWindow(QMainWindow):
         splitter.setChildrenCollapsible(True)
         self.setCentralWidget(splitter)
 
-        splitter.addWidget(self._build_navigator())
-        splitter.addWidget(self._build_editor())
+        self._navigator_panel = self._build_navigator()
+        self._editor_panel = self._build_editor()
+        splitter.addWidget(self._navigator_panel)
+        splitter.addWidget(self._editor_panel)
         splitter.addWidget(self._build_preview())
         splitter.setSizes([260, 440, 360])
 
@@ -307,7 +312,21 @@ class QtMainWindow(QMainWindow):
             initial_font_size=self._gui_settings.get_preview_font_size(),
         )
         self.preview.setObjectName("previewPanel")
+        self.preview.nodeSelectionActiveChanged.connect(self._on_node_selection_active_changed)
         return self.preview
+
+    def _on_node_selection_active_changed(self, active: bool) -> None:
+        """Nodes 對話框開著時暫停節點編輯；預覽、File、View 維持可用。"""
+        self._navigator_panel.setEnabled(not active)
+        self._editor_panel.setEnabled(not active)
+        self.validation_list.setEnabled(not active)
+        for action in self._edit_menu.actions():
+            action.setEnabled(not active)
+        if active:
+            self._status_before_lock = self._status_label.text()
+            self._status_label.setText(_NODE_LOCK_HINT)
+        elif self._status_label.text() == _NODE_LOCK_HINT:
+            self._status_label.setText(self._status_before_lock)
 
     def _build_actions(self) -> None:
         file_menu = self.menuBar().addMenu("&File")
@@ -332,6 +351,7 @@ class QtMainWindow(QMainWindow):
         self._add_action(file_menu, "E&xit", QKeySequence.StandardKey.Quit, self.close)
 
         edit_menu = self.menuBar().addMenu("&Edit")
+        self._edit_menu = edit_menu
         self._add_action(edit_menu, "Undo", QKeySequence.StandardKey.Undo, self.undo)
         self._add_action(edit_menu, "Redo", QKeySequence.StandardKey.Redo, self.redo)
         self._add_action(
@@ -1054,6 +1074,7 @@ class QtMainWindow(QMainWindow):
                 raise ValueError("A JSON project must contain an object at the top level.")
             config = PowerSeqConfig.from_dict(raw)
         self._session.load(os.path.abspath(path), config)
+        self.preview.close_node_selection()
         self.preview.reset_node_selection()
         self._refresh_nodes(0)
         self._status_label.setText(f"Opened {os.path.basename(path)}")
@@ -1141,6 +1162,7 @@ class QtMainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self._confirm_discard_changes():
+            self.preview.close_node_selection()
             event.accept()
         else:
             event.ignore()
@@ -1149,6 +1171,7 @@ class QtMainWindow(QMainWindow):
         focused = QApplication.focusWidget()
         if (
             event.key() == Qt.Key.Key_Delete
+            and self._navigator_panel.isEnabled()
             and not isinstance(focused, (QLineEdit, QPlainTextEdit, QAbstractSpinBox))
         ):
             self.delete_selected_node()

@@ -363,6 +363,101 @@ def test_node_dialog_cancel_discards_changes_since_last_apply(window):
     assert not dialog.isVisible()
 
 
+def _two_node_project(tmp_path, name):
+    config = PowerSeqConfig(
+        rails=[
+            PowerRail("IN", seq_type="input"),
+            PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN"]]),
+        ]
+    )
+    path = tmp_path / name
+    path.write_text(json.dumps(config.to_dict()), encoding="utf-8")
+    return str(path)
+
+
+def _edit_menu_actions(window):
+    edit_menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "&Edit")
+    return edit_menu.actions()
+
+
+def test_node_dialog_is_non_modal_so_preview_stays_operable(window, tmp_path):
+    window.open_project(_two_node_project(tmp_path, "non-modal.json"))
+    window.preview._select_nodes()
+    dialog = window.preview._node_dialog
+
+    assert dialog.isVisible()
+    assert dialog.windowModality() == Qt.WindowModality.NonModal
+    dialog.close()
+
+
+def test_opening_node_dialog_again_raises_the_open_one(window, tmp_path):
+    window.open_project(_two_node_project(tmp_path, "singleton.json"))
+    window.preview._select_nodes()
+    first = window.preview._node_dialog
+    window.preview._select_nodes()
+
+    assert window.preview._node_dialog is first
+    assert len(window.preview.findChildren(_NodeSelectionDialog)) == 1
+    first.close()
+
+
+def test_node_dialog_locks_node_editing_until_it_closes(window, tmp_path):
+    window.open_project(_two_node_project(tmp_path, "locks.json"))
+    window.preview._select_nodes()
+    dialog = window.preview._node_dialog
+
+    assert not window.node_list.isEnabled()
+    assert not window.node_tabs.isEnabled()
+    assert not window.preview.steps_spin.isEnabled()
+    assert not window.preview.hscale_spin.isEnabled()
+    assert window.preview.isEnabled()
+    assert _edit_menu_actions(window)
+    assert all(not action.isEnabled() for action in _edit_menu_actions(window))
+    assert "paused" in window._status_label.text()
+
+    dialog.close()
+
+    assert window.node_list.isEnabled()
+    assert window.node_tabs.isEnabled()
+    assert window.preview.steps_spin.isEnabled()
+    assert window.preview.hscale_spin.isEnabled()
+    assert all(action.isEnabled() for action in _edit_menu_actions(window))
+    assert "paused" not in window._status_label.text()
+
+
+def test_delete_key_does_not_delete_nodes_while_node_dialog_open(window, tmp_path):
+    window.open_project(_two_node_project(tmp_path, "delete-key.json"))
+    window.preview._select_nodes()
+    dialog = window.preview._node_dialog
+    rail_count = len(window.config.rails)
+
+    QTest.keyClick(window, Qt.Key.Key_Delete)
+
+    assert len(window.config.rails) == rail_count
+    dialog.close()
+
+
+def test_opening_another_project_closes_node_dialog(window, tmp_path):
+    window.open_project(_two_node_project(tmp_path, "first-dialog.json"))
+    window.preview._select_nodes()
+    dialog = window.preview._node_dialog
+
+    window.open_project(_two_node_project(tmp_path, "second-dialog.json"))
+
+    assert not dialog.isVisible()
+    assert window.preview._node_dialog is None
+
+
+def test_closing_main_window_closes_node_dialog(window, tmp_path):
+    window.open_project(_two_node_project(tmp_path, "close-dialog.json"))
+    window.preview._select_nodes()
+    dialog = window.preview._node_dialog
+
+    window.close()
+
+    assert not dialog.isVisible()
+
+
 def _send_wheel(widget, modifiers, dy, pos=QPoint(10, 10)):
     event = QWheelEvent(
         QPointF(pos),

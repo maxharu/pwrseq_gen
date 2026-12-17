@@ -323,6 +323,8 @@ class PreviewPanel(QWidget):
     """Asynchronous Verilog, C, and Schemdraw preview panel."""
 
     renderCompleted = Signal(str, str)
+    # Nodes 對話框開啟／關閉時發出，主視窗據此暫停節點編輯。
+    nodeSelectionActiveChanged = Signal(bool)
 
     def __init__(
         self,
@@ -338,6 +340,7 @@ class PreviewPanel(QWidget):
         self._config: PowerSeqConfig | None = None
         self._project_path: str | None = None
         self._selected_rails: frozenset[str] | None = None
+        self._node_dialog: _NodeSelectionDialog | None = None
         self._edge_kinds = TIMING_EDGE_BOTH
         self._generation = 0
         self._workers: set[_PreviewTask] = set()
@@ -521,6 +524,10 @@ class PreviewPanel(QWidget):
         self._on_timing_globals_changed(steps, hscale)
 
     def _select_nodes(self) -> None:
+        if self._node_dialog is not None:
+            self._node_dialog.raise_()
+            self._node_dialog.activateWindow()
+            return
         config = self._config
         if config is None:
             return
@@ -533,7 +540,26 @@ class PreviewPanel(QWidget):
             return
         options = self._timing_options(config)
         dialog = _NodeSelectionDialog(rails, options, self, on_apply=self._apply_node_options)
-        dialog.exec()
+        dialog.finished.connect(self._on_node_dialog_finished)
+        self._node_dialog = dialog
+        self._set_node_selection_active(True)
+        dialog.show()
+
+    def _on_node_dialog_finished(self, _result: int) -> None:
+        dialog = self._node_dialog
+        self._node_dialog = None
+        self._set_node_selection_active(False)
+        if dialog is not None:
+            dialog.deleteLater()
+
+    def _set_node_selection_active(self, active: bool) -> None:
+        self.timing_options.setEnabled(not active)
+        self.nodeSelectionActiveChanged.emit(active)
+
+    def close_node_selection(self) -> None:
+        """關閉 Nodes 對話框（等同 Cancel，不回報未 Apply 的變更）。"""
+        if self._node_dialog is not None:
+            self._node_dialog.reject()
 
     def _apply_node_options(self, selected: TimingExportOptions) -> None:
         self._selected_rails = selected.include_rails
