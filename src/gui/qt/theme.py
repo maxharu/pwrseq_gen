@@ -45,6 +45,9 @@ def apply_semantic_colors(root: QWidget, theme: str) -> None:
     for tabs in root.findChildren(QTabWidget):
         if tabs.objectName() in CONDITION_TAB_NAMES:
             color_condition_tabs(tabs, dark)
+        elif tabs.objectName() == "nodeEditorTabs":
+            # 外層 Properties／Conditions 分頁沒有語意色，只套資料夾式樣式。
+            tabs.setStyleSheet(condition_tab_stylesheet(dark))
 
 
 def condition_tab_stylesheet(dark: bool) -> str:

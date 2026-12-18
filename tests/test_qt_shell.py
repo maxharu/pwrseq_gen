@@ -3811,3 +3811,16 @@ def test_input_condition_tabs_use_folder_style_per_theme(window):
     assert "QTabBar::tab:selected" in tabs.styleSheet()
     assert "#1a1a1a" in tabs.styleSheet()
     window.theme_selector.setCurrentText("System")
+
+
+def test_outer_node_tabs_use_folder_style_per_theme(window):
+    window._session.config = PowerSeqConfig(rails=[PowerRail("OUT", seq_type="output")])
+    window._refresh_nodes(0)
+    window.theme_selector.setCurrentText("Light")
+    assert "QTabBar::tab:selected" in window.node_tabs.styleSheet()
+    assert "#e8e8e8" in window.node_tabs.styleSheet()
+
+    window.theme_selector.setCurrentText("Dark")
+    assert "#1a1a1a" in window.node_tabs.styleSheet()
+    assert "#e8e8e8" not in window.node_tabs.styleSheet()
+    window.theme_selector.setCurrentText("System")
