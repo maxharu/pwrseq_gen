@@ -652,3 +652,52 @@ def test_hidden_source_draws_no_arrow_through_internal():
         _through_config("one"), _rise_at_2_scenario("A"), include_rails=frozenset({"O"}),
     )
     assert _named_edges(doc) == set()
+
+
+def _name_color_config() -> PowerSeqConfig:
+    """A、O（依賴 A）、Z（沒有任何箭頭）：三條 lane，每一條都應有名稱色。"""
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail(
+            "O", "output",
+            depends_on_hi_groups=[["A"]],
+            depends_on_hi_use_groups=[["self"]],
+            cycle_hi=1,
+            cycle_lo=1,
+        ),
+        PowerRail("Z", "output", cycle_hi=1, cycle_lo=1),
+    ]
+    return PowerSeqConfig(pulses=["Pulse_1us"], rails=rails)
+
+
+def test_every_input_and_output_lane_carries_a_name_color():
+    doc = generate_schemdraw_doc(_name_color_config(), _rise_at_2_scenario("A"))
+    colors = {lane["name"]: lane.get("namecolor") for lane in doc["signal"]}
+    assert colors == {"iA": _EDGE_PALETTE[0], "oO": _EDGE_PALETTE[1], "oZ": _EDGE_PALETTE[2]}
+
+
+def test_arrow_color_equals_its_source_lane_name_color():
+    doc = generate_schemdraw_doc(_name_color_config(), _rise_at_2_scenario("A"))
+    namecolor = {lane["name"]: lane.get("namecolor") for lane in doc["signal"]}
+    colors = _edge_colors(doc)
+    assert colors
+    for (src, _dst), color in colors.items():
+        assert color == namecolor[src]
+
+
+def test_name_labels_on_both_sides_use_the_lane_name_color():
+    doc = {
+        "signal": [
+            {"name": "iTEST", "wave": "01", "namecolor": "#1f77b4"},
+            {"name": "oOUT", "wave": "10", "namecolor": "#d62728"},
+        ],
+        "config": {"hscale": 1},
+    }
+    element = _TimingDiagramDualLabels.from_json(json.dumps(doc))
+    from schemdraw.segments import SegmentText
+
+    expected = {"iTEST": "#1f77b4", "oOUT": "#d62728"}
+    for name, color in expected.items():
+        labels = [seg for seg in element.segments if isinstance(seg, SegmentText) and seg.text == name]
+        assert len(labels) == 2, name
+        assert {seg.color for seg in labels} == {color}, name

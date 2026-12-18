@@ -95,19 +95,26 @@ class _TimingDiagramDualLabels:
         x_right = periods * 2 * element.yheight * element.hscale
         textpad = 0.2
         y0 = 0.0
+        namecolors: dict[str, str] = {}
         for signal in signals_flat:
             name = signal.get("name", "")
+            color = signal.get("namecolor") or element.namecolor
             if name:
+                namecolors[name] = color
                 element.segments.append(
                     SegmentText(
                         (x_right + textpad, y0),
                         name,
                         align=("left", "bottom"),
                         fontsize=element.fontsize,
-                        color=element.namecolor,
+                        color=color,
                     )
                 )
             y0 -= element.yheight + element.ygap
+        # Schemdraw 在建構時已用單一 namecolor 畫好左側名稱，這裡依 lane 的名稱色覆寫。
+        for seg in element.segments:
+            if isinstance(seg, SegmentText) and seg.xy[0] < 0 and seg.text in namecolors:
+                seg.color = namecolors[seg.text]
         return element
 
 
@@ -349,6 +356,11 @@ def generate_schemdraw_doc(
     signals, pending, source_colors = _schemdraw_lanes(
         config, result, include_rails, edge_kinds,
     )
+    # 每條 lane 的名稱色 = 它的來源色；箭頭同色，因此字色與它發出的箭頭對齊。
+    for lane in signals:
+        color = source_colors.get(str(lane["name"]))
+        if color:
+            lane["namecolor"] = color
     edges = build_schemdraw_extended_edges(signals, pending, source_colors)
 
     head_title = _head_title_from_filename(output_filename, config.module_name)
