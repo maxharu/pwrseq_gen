@@ -1,4 +1,4 @@
-# pwrseq_gen 技術債與改善計畫
+﻿# pwrseq_gen 技術債與改善計畫
 
 本檔記錄已盤點出的架構問題與處理順序。設計層級的功能提案另見 `doc/FUTURE.md`。
 
@@ -808,6 +808,36 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   單次轉態的設計、`tests/golden/` 與 `x15pseq.json`（385 條）零變動。
   `tests/test_schemdraw_export.py::test_every_transition_of_a_signal_gets_its_arrow`、
   `tests/test_timing_export_edges.py::test_dep_trigger_step_picks_latest_transition_not_after_the_limit`（紅→綠）。
+- **Schemdraw 預覽 Nodes… 的 Apply 生效（已完成）**：`Apply` 按鈕的角色是 `ApplyRole`，`QDialogButtonBox` 不會發出 `accepted`，
+  原本的 `_select_nodes` 只在 Accepted 時套用，所以按 Apply 沒有任何效果（對話框又沒有 OK，只能 Cancel 丟掉變更）。
+  現在 `Apply` 直接連接 `clicked`，把目前勾選（訊號與 Hi／Lo／Both 箭頭）回報給 `_apply_node_options` 並重新渲染，對話框保持開啟；
+  `Cancel`／關閉不回報，放棄上次 Apply 之後的變更。`tests/test_qt_shell.py`（Apply 回報並保持開啟、Cancel 放棄，紅→綠）。
+- **Schemdraw 預覽的訊號選擇在開啟專案時重設（已完成）**：箭頭種類（Hi／Lo／Both）也一併重設為 Both；`Nodes...` 的訊號選擇原本只存在記憶體中，切換專案時會沿用上一個專案的勾選。
+  現在 `open_project` 載入新設定後呼叫 `PreviewPanel.reset_node_selection()`，回到全部顯示。只在開啟專案時重設，編輯與存檔不會清掉選擇。
+  `tests/test_qt_shell.py::test_opening_another_project_resets_schemdraw_node_selection`（紅→綠）。
+- **Schemdraw 預覽的 Nodes… 改為非模態（已完成）**：原本 `exec()` 是應用程式模態，對話框開著時整個主視窗（含預覽的縮放／平移）都不能操作。
+  現在用 `show()`，對話框開著時預覽仍可縮放、平移、Fit、Refresh、切換 Language／Font。再次按 `Nodes...` 只把已開的對話框拉到前面，不開第二個。
+  為避免訊號清單過時，對話框開著時暫停節點編輯：左欄節點清單與 Dimension／Pulse 編輯、中間節點編輯器、`Edit` 選單（Undo／Redo／Add Node／Delete）、
+  Validation 清單、預覽的 `steps`／`hscale` 都停用，狀態列顯示提示；Delete 鍵在暫停期間不刪節點。`File`、`View` 與預覽圖維持可用。
+  對話框關閉（Apply 之後照舊保持開啟，Cancel 或關閉即結束）後全部解除；`開新專案` 與關閉主視窗會先關閉對話框（等同 Cancel）。
+  `tests/test_qt_shell.py`（非模態、singleton、鎖定與解除、Delete 鍵防護、開新專案／關閉主視窗自動關閉，紅→綠；拿掉 Delete 防護時失敗）。
+- **Schemdraw Nodes… 向量分組（已完成）**：原本每個元素（`base[i]`）各佔一列，看不出哪些屬於同一訊號。現在向量訊號各成一個群組：
+  群組 checkbox 與訊號名和元素同一行：1 維 `[] VOUT  [] row0  [] row1…`，checkbox 控制整組；2 維每個 row 一行，行首是訊號名與 checkbox，後接 `row*` 文字與該行的 `col*` checkbox，行首 checkbox 只控制該行。2 維不另加整個訊號的全選（用 `All`／逐行）。
+  清單改為一張格狀表（欄 0 checkbox、欄 1 名稱、欄 2 `row*`、欄 3 起元素），所有群組與純量共用欄位，同一欄會對齊；名稱欄寬度取最長名稱，完整顯示。
+  純量的 checkbox 與群組 checkbox 同欄，名稱接在名稱欄（不加 `[type]` 前綴，與向量一致）。點名稱等同點 checkbox，Shift+點名稱為範圍選取。
+  群組 checkbox 為 tristate（全選打勾、部分半選、全未選空白），點擊時未全選就全選、已全選就全取消。
+  一行太長時水平捲動，不換行。純量維持一列一個。
+  搜尋不再隱藏元素，符合者以底色標示；Shift 範圍（跨群組，沿用扁平順序）、群組首列、`All`／`None` 只作用於符合搜尋的元素。
+  搜尋後沒有符合元素的群組，首列停用。`tests/test_qt_shell.py`（群組結構、2 維列排版、tristate 與全選／全取消、搜尋只標示、
+  群組與 Shift 只作用於符合者、空群組停用；紅→綠；拿掉 Shift 的搜尋過濾時失敗）。
+- **Schemdraw 箭頭依來源訊號上色（已完成）**：原本所有箭頭都是預設藍色，同一輸出有多個依賴時（如 `A_Hi = B & C`）分不出 B→A 與 C→A。
+  現在每條箭頭依「來源 lane」取色：固定 16 色調色盤（`_EDGE_PALETTE`，白底可辨、避開淺黃與格線灰），依 `config.rails` 中
+  input／output 的順序取色、超過 16 個來源時循環。同一來源訊號在整張圖（所有目標、Hi／Lo）同色；顏色與 Nodes… 的 lane 篩選無關，
+  隱藏其他訊號不會讓顏色重排。邊字串為 `[來源:step]-~>[目標:step]{#rrggbb}`（Schemdraw 原生 `{color}` 語法），
+  `_SCHEMDRAW_EDGE_RE` 同步接受 `{…}`，往回指時間的檢查不受影響。一律開啟、不加開關、不區分 Hi／Lo、不加圖例；
+  只影響 Schemdraw（WaveDrom／Draw.io 不變）。黃金輸出：`demo_schemdraw.json`（65 條）與 `demo_vector_dim_schemdraw.json`（4 條）
+  僅多了顏色後綴，端點、順序與其他欄位零變動。`tests/test_schemdraw_export.py`（不同來源不同色、同來源跨輸出同色、
+  篩選不改色、16 色不重複且循環、顏色實際出現在 SVG、帶顏色的邊仍被往回檢查看見；紅→綠；還原正規式與改用 lane 順序取色時各自失敗）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
   歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
   新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。
@@ -816,6 +846,15 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （PSEQCELL 條件 wire 之後、`Task Define` 之前），頂格、與前面的 wire 之間隔一空行。同一軸只宣告一次（row／col 由
   sequenced 與 internal 維度共同決定）。`tests/test_internal_type.py::test_verilog_genvar_declared_last_in_internal_signal_section`
   （紅→綠）。黃金輸出不受影響（goldens 無 genvar 或不含此排列）。
+- **Schemdraw 向量依 slice 合併 lane（已完成）**：原本每個向量元素各一條 lane、各自畫箭頭，圖上看不出 slice 結構。現在同一 slice 群組（含 else；無 slice 的向量視為只有一個 else 群組）內，只有**波形與箭頭（來源／目標 lane 與 step）都相同**的元素才合併成一條 lane，否則分開。命名：1 維 `oOUT[0-1]`，2 維 `oOUT[0-1][0-3]`（兩維範圍都列出）；單一元素仍為 `oOUT[2]`。成員無法組成完整矩形的 2 維群組不合併。合併後 lane 取群組內第一個成員（rails 順序）的顏色；合併後箭頭依 `(來源 lane, 來源 step, 目標 lane, 目標 step)` 去重。純量不變；僅 Schemdraw，WaveDrom／Draw.io／Verilog／C 不動。
+  Nodes… 同步改為一列一個勾選單位（`schemdraw_selection_rows` 產生）：純量一列，向量每個 slice 群組一列（else 也是一列，列名如 `OUT  A (row 0-2)`、`OUT  else (row 3)`）；移除元素級與 2 維逐行 checkbox。勾選列即勾選其所有成員；搜尋符合任一成員即標示該列、不符合的列停用；Shift 範圍、All／None 只作用於符合的列。取代上方「Schemdraw Nodes… 向量分組」中的元素級與 2 維逐行描述。golden：`tests/golden/demo_vector_dim_schemdraw.json`（BUS／OUT 各 row 合併為 `[0-1]`，箭頭 4 條→1 條）。
+  `tests/test_schemdraw_export.py`（相同元素合併、波形或箭頭不同則分開、slice 邊界分開、2 維命名、合併 lane 取首成員色、無消費者的 input 元素合併、列結構）、`tests/test_sim_vector.py`（顯示名）、`tests/test_qt_shell.py`（列結構、搜尋標示、All／None、Shift 範圍、列停用）。紅→綠。
+- **Schemdraw 箭頭穿過 internal（已完成）**：internal 沒有 lane，依賴 internal 的箭頭原本找不到來源，`DDR_PWROK[0][0]` 之類的條件箭頭因此缺少 `iDDR_PCAMP_I[0]` 等來源。現在箭頭穿過 internal，指向真正造成該次轉態的 input／output：`SimResult.level_trace` 記錄每步組合求值的準位，internal 翻轉時（取輸出步之前最近一次）沿條件樹往上找，條件式中**在同一步轉態**的成員（input／output 準位、或其他 rail 的 Hi/Lo 條件往下展開）都算來源，internal 成員遞迴。採結構式、不做反事實重算（已與使用者確認）：冗餘成員若同步轉態也會畫，例如 `N = (S&A)|(S&A&P)` 且 A、P 同步上升時兩者都畫；來源極性不納入判斷。箭頭種類依輸出方向（上升 Hi／下降 Lo），Hi/Lo 篩選照舊，隱藏來源（未勾選於 Nodes…）不畫且不改道。WaveDrom／Draw.io／Verilog／C 不受影響（`through_internal` 預設 False）。`tests/test_schemdraw_export.py`：`test_arrow_through_internal_matches_the_direct_arrow`、`test_only_the_input_that_flips_an_internal_gets_the_arrow`、`test_every_input_in_the_condition_that_moves_at_the_flip_gets_the_arrow`、`test_hidden_source_draws_no_arrow_through_internal`（紅→綠）。`x15pseq.json`：lane 80、箭頭 266 → 268，`oDDR_PWROK[0][0]` step 18 新增 `iDDR_PCAMP_I[0][0]`（step 17）箭頭。
+- **Schemdraw 訊號名稱跟隨箭頭色（已完成）**：預覽與匯出的訊號名稱（左右兩側）原本全部黑色（左側是 Schemdraw 的單一 `namecolor`），看不出哪個名稱對應哪些箭頭。現在每條 input／output lane 的名稱色 = 它的來源色（與它發出的箭頭同一張表，`lane["namecolor"]`），沒有箭頭的 lane 也上色；左側名稱在 `from_json` 建構後依 lane 顏色覆寫。合併 lane 取首成員色。16 色循環，重複接受。`tests/test_schemdraw_export.py`：`test_every_input_and_output_lane_carries_a_name_color`、`test_arrow_color_equals_its_source_lane_name_color`、`test_name_labels_on_both_sides_use_the_lane_name_color`（紅→綠）。golden：`demo_schemdraw.json`、`demo_vector_dim_schemdraw.json` 各只新增 `namecolor` 欄位（共 32 行新增、0 行刪除），箭頭與 lane 順序不變。WaveDrom／Draw.io／Verilog／C 不受影響。
+- **Schemdraw Nodes… 改為逐 row 勾選（已完成）**：原本一個 slice 群組一列，只有一個 slice 的向量無法只看 row 0（例如 CPU0）。現在一個訊號一行：純量 `[] name`；向量（1D／2D）`[] name [] row0 [] row1 …`。名稱勾選框全選／全取消，只勾部分 row 時為部分勾選（點擊：未勾／部分 → 全勾，全勾 → 全取消）；row 勾選框管第一維的一個索引（1D 一個元素、2D 該 row 的所有 col，不提供個別 col）。各向量的 row 勾選框依欄對齊（所有 row0 同一欄、row1 同一欄…），清單過寬時水平捲動（名稱欄不固定）。slice 不再是勾選單位（仍決定 lane 合併與命名）；只顯示部分成員時 lane 以實際顯示的成員命名（如 `oOUT[0]`）。搜尋改比對圖上顯示的元素名（2D 為 `BUS[1][0]`，原本比對扁平 rail 名 `BUS[3]`）與類型；row 內任一元素符合即可用，不符合者停用；All／None 只動符合者（Shift 範圍已於下方「釘選表頭」移除）。底部計數以元素為單位。取代上方「Schemdraw Nodes… 改為每個 slice 群組一列」的版面描述。`tests/test_schemdraw_export.py`（`schemdraw_selection_rows` 純量／1D／2D／slice 不分筆）、`tests/test_qt_shell.py`（名稱與 row 勾選、三態、2D、欄對齊、水平捲動、搜尋、All／None、Shift、計數）。紅→綠。匯出邏輯與 golden 不變。
+- **Schemdraw 顏色依可見 lane 取色（已完成）**：原本顏色依 `config.rails` 中所有 input／output 的位置 `% 16` 取色，與篩選無關，但向量會佔連續多個位置：關掉 row1 後，row0 只剩同奇偶的位置，16 元素向量（8 × 2 row）的 row0 更全部落在同一色位，清單出現重複色。現在改為依最終可見 lane 的順序取色（`_EDGE_PALETTE[i % 16]`），隱藏 row 不會在色盤留下空檔；箭頭與名稱仍同色（同一張 `color_of_lane`）。取代上方「Schemdraw 訊號名稱跟隨箭頭色」與「Schemdraw 箭頭依來源上色」的取色規則。取捨（已確認）：勾選 row 會改變顏色，全部顯示時顏色也隨 lane 順序而變。`tests/test_schemdraw_export.py`：`test_arrow_color_follows_the_visible_lane_order`（取代舊的「不隨篩選改變」）、`test_hiding_a_lane_leaves_no_gap_in_the_name_palette`（紅→綠）。golden：`demo_vector_dim_schemdraw.json` 三條 lane 的 `namecolor` 變動（箭頭、lane 順序不變），已逐項審閱後更新；`demo_schemdraw.json` 不變。
+- **Schemdraw 合併修正：base 納入類別、箭頭依類別比較、Nodes… 欄寬（已完成）**：(1) 合併鍵原本沒有向量 base，兩個同 slice、同波形、箭頭相同的不同向量會被併成一條，另一條整條消失（測試 `A`、`B` 的 `iB` 遺失）；起始類別改為 `(base, slice, 波形)`。(2) 箭頭比較改為對方所屬的「類別」而非名稱，以 partition refinement 反覆細分至穩定（`_refined_merge_classes`），讓來源名稱不同但實際一樣的向量能合併；`x15pseq.json` lane 132 → 80、箭頭 375 → 229。取捨（已確認接受）：合併後的箭頭不再逐元素對應，例如 `IN[0..2]` 各自驅動 `OUT[1..3]` 的不同元素，會合併成 `iIN[0-2] → oOUT[1-3]`；取代上方 4f809f3 條目中「箭頭簽章含對方名字」的描述。(3) Nodes… 第 0 欄（checkbox）不伸縮、第 1 欄（名稱）吃剩餘寬度，checkbox 與名稱之間不再留白（原本 checkbox 欄被平分到約 149 px）。`tests/test_schemdraw_export.py`（`test_inputs_merge_when_the_outputs_they_drive_merge`、`test_vectors_of_different_bases_never_merge_into_one_lane`、`test_same_wave_one_to_one_arrows_merge_by_class`，取代舊的 `test_same_wave_but_different_arrow_sources_stay_separate_lanes`）、`tests/test_qt_shell.py`（`test_checkbox_sits_right_next_to_its_name`）。突變：箭頭改回名稱比較時，兩支合併測試失敗。
+- **Schemdraw Nodes… 釘選表頭、移除 Shift 範圍（已完成）**：清單上方加一列表頭 `[] All [] row0 [] row1 …`（釘在捲動區外，水平捲動同步、欄位與清單對齊）。All 框控制所有名稱框（含純量）；`rowN` 框控制所有「有該 row」的向量的 rowN（純量不受影響）；點 `All` 文字等同點其框。表頭遵守搜尋：只作用於符合的訊號／row，三態只依符合單位計算並在搜尋變更時重算，無符合單位時停用。既有 All／None 按鈕保留。Nodes… 完全移除 Shift 範圍選取（名稱標籤與名稱框、anchor、提示文字），名稱框改為一般三態 `QCheckBox`（不再用 `LinkedBitCheckBox`），Shift+點擊等同單擊。`tests/test_qt_shell.py`：表頭結構、釘選於捲動區外、All／rowN 控制、三態、搜尋過濾、無符合時停用、點 All 文字、欄對齊、水平捲動同步、Shift+點擊等同單擊（紅→綠；拿掉表頭欄寬同步時對齊與捲動測試失敗）。匯出邏輯與 golden 不變。
 - **Always on top 改為右上角圖示鈕（已完成）**：原本是 `Workspace` 工具列上的文字勾選項（偏左）。現改為選單列最右端
   （`QMenuBar` corner widget）的圖示切換鈕 `PinButton`（[src/gui/qt/pin_button.py](src/gui/qt/pin_button.py)），
   只有圖示、滑鼠停留顯示提示 "Always on top"。圖示用 📌 文字符號繪成兩張：未釘選＝橫放且淡化、已釘選＝正放完整，

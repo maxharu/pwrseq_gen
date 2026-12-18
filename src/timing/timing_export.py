@@ -257,14 +257,108 @@ def _build_export_lanes(
 ConditionEdgePending = tuple[int, int, dict, dict, str]
 
 
+def _level_at(name: str, name_to_rail: dict[str, PowerRail], result: SimResult, step: int) -> int:
+    if name_to_rail[name].seq_type == "input":
+        return result.raw_inputs[name][step]
+    return result.level_trace[internal_sig(name)][step]
+
+
+def _cond_trace(name: str, kind: str, result: SimResult) -> list[int] | None:
+    channel = {
+        "hi": result.output_hi_cond,
+        "lo": result.output_lo_cond,
+        "force": result.output_force_cond,
+    }[kind]
+    return channel.get(internal_sig(name))
+
+
+def _dep_sources(
+    leaf: str,
+    *,
+    inv: bool,
+    by: int,
+    name_to_rail: dict[str, PowerRail],
+    result: SimResult,
+    params,
+    chain: frozenset[str],
+    through_internal: bool,
+) -> list[tuple[str, int]]:
+    """依賴項 leaf 在 by 之前最近一次使條件成立的來源：(input／output 名, 轉態步)。
+
+    through_internal 且 leaf 是 internal 時穿過它：取它最近一次翻轉，再找出造成該次翻轉的 input／output。
+    否則沿用原規則：leaf 自己的波形在 by 之前的最近一次轉態（internal 無波形，故無箭頭）。
+    """
+    rail = name_to_rail.get(leaf)
+    if rail is None:
+        return []
+    if through_internal and rail.seq_type == "internal":
+        flip = _dep_trigger_step(result.level_trace.get(internal_sig(leaf)), inv=inv, by=by)
+        if flip is None:
+            return []
+        return _causal_sources(leaf, flip, name_to_rail=name_to_rail, result=result,
+                               params=params, chain=chain | {leaf})
+    step = _dep_trigger_step(_dep_bits_series(leaf, name_to_rail, result), inv=inv, by=by)
+    return [] if step is None else [(leaf, step)]
+
+
+def _causal_sources(
+    name: str,
+    step: int,
+    *,
+    name_to_rail: dict[str, PowerRail],
+    result: SimResult,
+    params,
+    chain: frozenset[str],
+) -> list[tuple[str, int]]:
+    """internal `name` 在 step 翻轉時的來源：條件式中、且在同一步轉態的成員都算。
+
+    結構式（不做反事實重算）：同一步轉態即視為來源，因此冗餘成員（如 (S&A)|(S&A&P) 的 P）也會畫。
+    internal 來源遞迴往上追；Cond 條件來源沿用 _leaf_deps_for_edge 找到的真正來源（轉態步取 by=step 之前最近一次）。
+    """
+    tree = tree_for_rail(name_to_rail[name], "hi", name_to_rail, params)
+    sources: list[tuple[str, int]] = []
+    seen: set[tuple[str, str | None]] = set()
+    for item in tree.accept(_EdgeItems()):
+        key = (item.name, item.cond_kind)
+        if key in seen or item.name in chain:
+            continue
+        seen.add(key)
+        if item.cond_kind is None:
+            if _level_at(item.name, name_to_rail, result, step) == _level_at(
+                item.name, name_to_rail, result, step - 1
+            ):
+                continue
+            if name_to_rail[item.name].seq_type == "internal":
+                sources.extend(_causal_sources(
+                    item.name, step, name_to_rail=name_to_rail, result=result,
+                    params=params, chain=chain | {item.name},
+                ))
+            else:
+                sources.append((item.name, step))
+            continue
+        trace = _cond_trace(item.name, item.cond_kind, result)
+        if trace is None or trace[step] == trace[step - 1]:
+            continue
+        for leaf, path_inv in _leaf_deps_for_edge(item, name_to_rail, chain, params):
+            sources.extend(_dep_sources(
+                leaf, inv=item.inv ^ path_inv, by=step, name_to_rail=name_to_rail,
+                result=result, params=params, chain=chain | {name}, through_internal=True,
+            ))
+    return sources
+
+
 def _collect_condition_edge_pending(
     config: PowerSeqConfig,
     result: SimResult,
     lanes_by_port: dict[str, dict],
     *,
     edge_kinds: frozenset[str] | None = None,
+    through_internal: bool = False,
 ) -> list[ConditionEdgePending]:
-    """Dep/out lane pairs with simulation step indices."""
+    """Dep/out lane pairs with simulation step indices.
+
+    through_internal=True（僅 Schemdraw）：依賴經 internal 時，箭頭指向造成該次轉態的 input／output。
+    """
     kinds = edge_kinds if edge_kinds is not None else TIMING_EDGE_BOTH
     pending: list[ConditionEdgePending] = []
     name_to_rail = rail_index(config.rails)
@@ -290,21 +384,18 @@ def _collect_condition_edge_pending(
                 continue
             for item in _condition_items(rail, kind, name_to_rail, params):
                 for leaf, path_inv in _leaf_deps_for_edge(item, name_to_rail, params=params):
-                    dep_rail = name_to_rail.get(leaf)
-                    if not dep_rail:
-                        continue
-                    dep_lane = lanes_by_port.get(_port_for_rail(dep_rail))
-                    if not dep_lane:
-                        continue
-                    dep_bits = _dep_bits_series(leaf, name_to_rail, result)
                     for out_step in out_steps:
                         # 來源取該依賴項在 out_step 之前（含同步）最近一次的對應轉態。
-                        dep_step = _dep_trigger_step(
-                            dep_bits, inv=item.inv ^ path_inv, by=out_step,
+                        sources = _dep_sources(
+                            leaf, inv=item.inv ^ path_inv, by=out_step,
+                            name_to_rail=name_to_rail, result=result, params=params,
+                            chain=frozenset(), through_internal=through_internal,
                         )
-                        if dep_step is None:
-                            continue
-                        pending.append((dep_step, out_step, dep_lane, out_lane, kind))
+                        for dep_name, dep_step in sources:
+                            dep_lane = lanes_by_port.get(_port_for_rail(name_to_rail[dep_name]))
+                            if not dep_lane:
+                                continue
+                            pending.append((dep_step, out_step, dep_lane, out_lane, kind))
 
     pending.sort(key=lambda item: (item[1], item[0]))
     return pending

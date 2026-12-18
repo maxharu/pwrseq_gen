@@ -3,7 +3,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from core.cond_ir import CONDITION_KINDS, CondVisitor, resolve_item
 from core.config_models import (
@@ -32,6 +32,8 @@ class SimResult:
     output_force_cond: dict[str, list[int]]
     output_values: dict[str, list[int]]
     output_states: dict[str, list[str]]
+    # 組合邏輯每步實際讀到的準位（output 為讀取時的 GPIO、internal／no-cell 為組合值），鍵為 internal_sig。
+    level_trace: dict[str, list[int]] = field(default_factory=dict)
 
 
 def _pulse_scale_units(pulse_name: str) -> int:
@@ -664,6 +666,9 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
     out_force: dict[str, list[int]] = {s: [] for s in fsms}
     out_val: dict[str, list[int]] = {s: [] for s in fsms}
     out_state: dict[str, list[str]] = {s: [] for s in fsms}
+    level_trace: dict[str, list[int]] = {
+        internal_sig(r.name): [] for r in [*outputs, *combinational]
+    }
     # no-cell output 無 FSM，其組合值序列也收進 output_values（供 lanes 顯示 oXXX）。
     for r in no_cell_outputs:
         out_val[internal_sig(r.name)] = []
@@ -734,6 +739,14 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
             if not changed:
                 break
 
+        # 組合邏輯讀到的準位：cur_val 於 commit 之前即為讀取值（force 的覆寫發生在 commit 內）。
+        for rail in outputs:
+            sig = internal_sig(rail.name)
+            level_trace[sig].append(cur_val[sig])
+        for rail in combinational:
+            sig = internal_sig(rail.name)
+            level_trace[sig].append(int_val.get(sig, 0))
+
         # no-cell output：收斂後的組合值即當拍輸出（無 cell／無延遲）。
         for rail in no_cell_outputs:
             sig = internal_sig(rail.name)
@@ -773,6 +786,7 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
         output_force_cond=out_force,
         output_values=out_val,
         output_states=out_state,
+        level_trace=level_trace,
     )
 
 

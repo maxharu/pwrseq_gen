@@ -44,6 +44,18 @@ def slice_group_title(label: str, axis: str, indices: Sequence[int]) -> str:
     return f"{label} ({axis} {ranges})" if ranges else label
 
 
+def slice_group_of(slices: Sequence, gv_row: int, gv_col: int | None) -> int:
+    """元素 (gv_row, gv_col) 所屬的群組編號（1 起算）；未被任何群組涵蓋者為 ELSE_GROUP。
+
+    axis 為 col 時看 gv_col，其餘看 gv_row（與 branch_source 的命中規則相同）。
+    """
+    for group_number, group in enumerate(slices, start=1):
+        index = gv_col if getattr(group, "axis", "row") == "col" else gv_row
+        if index in group.rows:
+            return group_number
+    return ELSE_GROUP
+
+
 def slice_row_groups(slices: Sequence, size: int) -> list[int]:
     """每個索引（0..size-1）所屬的群組編號；未被任何群組涵蓋的索引為 0（else）。"""
     assigned = [ELSE_GROUP] * size
