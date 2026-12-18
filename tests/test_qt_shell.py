@@ -381,8 +381,70 @@ def test_vector_signal_gets_one_group_header_above_its_elements(window):
     rails = dim_vector("VOUT", "output", n=3) + [PowerRail("EN", seq_type="input")]
     dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters)
 
-    assert dialog.findChild(QCheckBox, "schemdrawGroup-VOUT").text() == "VOUT"
-    assert [check.text() for check in dialog._checks] == ["row0", "row1", "row2", "[input] EN"]
+    assert _name_label(dialog, "VOUT") is not None
+    assert [check.text() for check in dialog._checks] == ["row0", "row1", "row2", ""]
+    assert _name_label(dialog, "[input] EN") is not None
+    dialog.close()
+
+
+def _name_label(dialog, text):
+    return next((label for label in dialog.findChildren(QLabel) if label.text() == text), None)
+
+
+def test_name_column_aligns_checkboxes_across_groups_with_different_name_lengths(window):
+    sizes = {"R": 2, "C": 2}
+    short = dim_group("A", "output", ["R", "C"], sizes)
+    long = dim_group("VERY_LONG_SIGNAL_NAME", "output", ["R", "C"], sizes)
+    dialog = _dialog_with_rails(window, short + long, dim_config(short + long, sizes).parameters)
+    QApplication.processEvents()
+
+    # 2 維的 col0（每組第一個元素）應在同一欄。
+    assert dialog._checks[0].x() == dialog._checks[4].x()
+    assert dialog._checks[1].x() == dialog._checks[5].x()
+    dialog.close()
+
+
+def test_scalar_checkbox_and_group_header_share_the_first_column(window):
+    rails = dim_vector("VOUT", "output", n=2) + [PowerRail("EN", seq_type="input")]
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters)
+    QApplication.processEvents()
+
+    header = dialog.findChild(QCheckBox, "schemdrawGroup-VOUT")
+    assert header.x() == dialog._checks[-1].x()
+    dialog.close()
+
+
+def test_one_dimensional_elements_start_in_the_column_of_two_dimensional_col0(window):
+    sizes = {"R": 2, "C": 2, "N": 2}
+    rails = dim_group("T", "output", ["R", "C"], sizes) + dim_vector("V", "output", n=2, dim="N")
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters)
+    QApplication.processEvents()
+
+    assert dialog._checks[4].text() == "row0"
+    assert dialog._checks[0].x() == dialog._checks[4].x()
+    dialog.close()
+
+
+def test_clicking_a_scalar_name_toggles_its_checkbox(window):
+    rails = [PowerRail("EN", seq_type="input")]
+    dialog = _dialog_with_rails(window, rails, dim_config(rails).parameters, selected=[])
+
+    label = _name_label(dialog, "[input] EN")
+    assert label is not None
+    QTest.mouseClick(label, Qt.MouseButton.LeftButton)
+
+    assert dialog._checks[0].isChecked()
+    dialog.close()
+
+
+def test_name_label_fits_its_full_text(window):
+    rails = dim_vector("VERY_LONG_SIGNAL_NAME_FOR_FIT", "output", n=2)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters)
+    QApplication.processEvents()
+
+    label = _name_label(dialog, "VERY_LONG_SIGNAL_NAME_FOR_FIT")
+    assert label is not None
+    assert label.width() >= label.sizeHint().width()
     dialog.close()
 
 
@@ -421,7 +483,7 @@ def test_search_keeps_every_element_visible_and_highlights_matches(window):
     dialog.search.setText("EN")
 
     assert not any(check.isHidden() for check in dialog._checks)
-    assert "background-color" in dialog._checks[2].styleSheet()
+    assert "background-color" in _name_label(dialog, "[input] EN").styleSheet()
     assert "background-color" not in dialog._checks[0].styleSheet()
     dialog.close()
 
@@ -458,7 +520,9 @@ def test_one_dimensional_group_header_shares_a_line_with_its_elements(window):
     dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters)
 
     header = dialog.findChild(QCheckBox, "schemdrawGroup-VOUT")
-    assert header.y() == dialog._checks[0].y()
+    header_center = header.geometry().center().y()
+    element_center = dialog._checks[0].geometry().center().y()
+    assert abs(header_center - element_center) <= 3  # 同一列；高度不同只差幾個像素
     assert len(dialog.findChildren(QCheckBox, "schemdrawGroup-VOUT")) == 1
     dialog.close()
 
