@@ -3562,3 +3562,13 @@ def test_row_stripes_follow_theme_palette(window, tmp_path):
     finally:
         app.setPalette(original)
         _settle_layout()
+
+
+def test_checkbox_sits_right_next_to_its_name(window):
+    rails = dim_vector("VOUT", "output", n=3) + [PowerRail("EN", seq_type="input")]
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters)
+    dialog.resize(600, 400)
+    for checkbox, label in zip(dialog._checks, dialog._labels):
+        assert checkbox.width() == checkbox.sizeHint().width()
+        assert label.x() - (checkbox.x() + checkbox.width()) <= 12
+    dialog.close()

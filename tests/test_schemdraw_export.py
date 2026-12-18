@@ -408,11 +408,12 @@ def test_elements_with_different_waves_stay_separate_lanes():
     assert not any("-" in name for name in names if name.startswith("oOUT"))
 
 
-def test_same_wave_but_different_arrow_sources_stay_separate_lanes():
-    """IN 全部同波形，OUT[1..3] 波形相同但箭頭分別來自 IN[0]／IN[1]／IN[2]：不可合併。"""
+def test_same_wave_one_to_one_arrows_merge_by_class():
+    """IN 全部同波形，OUT[1..3] 各自的箭頭來自 IN[0]／IN[1]／IN[2]：箭頭比較的是對方的類別，
+    IN[0..2] 同類、OUT[1..3] 同類，因此各自合併（取捨見 ROADMAP）。OUT[0] 無來源、IN[3] 無去處，各自成 lane。"""
     cfg, scenario = _rel_offset_config(input_waves_differ=False)
     names = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
-    assert "oOUT[1]" in names and "oOUT[2]" in names and "oOUT[3]" in names
+    assert names == ["iIN[0-2]", "iIN[3]", "oOUT[0]", "oOUT[1-3]"]
 
 
 def test_slice_boundary_keeps_a_slice_and_else_in_separate_lanes():
@@ -485,3 +486,50 @@ def test_selection_row_of_two_dimensional_vector_is_one_row_per_slice_not_per_ro
     rows = schemdraw_selection_rows(rails, dim_config(rails, sizes).parameters)
     assert [row.label for row in rows] == ["VOUT"]
     assert len(rows[0].members) == 4
+
+
+def _same_index_config() -> tuple[PowerSeqConfig, TimingScenario]:
+    """IN[0..3] 同波形輸入；OUT[i] Hi = IN[i]（同索引）。"""
+    same = {"row": {"kind": "specific", "index": "gv_row"}}
+    ins = dim_group("IN", "input", ["N"], {"N": 4})
+    outs = dim_group("OUT", "output", ["N"], {"N": 4}, cond=ConditionConfig(
+        depends_on_hi_groups=[["IN"]],
+        depends_on_hi_use_groups=[["level"]],
+        depends_on_hi_take_groups=[[same]],
+    ))
+    cfg = dim_config(ins + outs, {"N": 4})
+    scenario = TimingScenario(
+        steps=16,
+        inputs={
+            f"IN[{i}]": InputWaveSpec(
+                hi_mode="custom", hi_wave="011000000000", lo_mode="custom", lo_wave="1001111111111111",
+            )
+            for i in range(4)
+        },
+    )
+    return cfg, scenario
+
+
+def test_inputs_merge_when_the_outputs_they_drive_merge():
+    """IN[i] 只驅動 OUT[i]：兩組的箭頭都只差在對方的名字，對方合併後即一致，兩組都應合併。"""
+    cfg, scenario = _same_index_config()
+    names = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
+    assert names == ["iIN[0-3]", "oOUT[0-3]"]
+
+
+def test_vectors_of_different_bases_never_merge_into_one_lane():
+    """A、B 兩個同波形、同 slice、無箭頭的輸入向量：各自成 lane，不可併成其中一個的名稱。"""
+    rails = dim_group("A", "input", ["N"], {"N": 2}) + dim_group("B", "input", ["N"], {"N": 2})
+    cfg = dim_config(rails, {"N": 2})
+    scenario = TimingScenario(
+        steps=16,
+        inputs={
+            f"{base}[{i}]": InputWaveSpec(
+                hi_mode="custom", hi_wave="011000000000", lo_mode="custom", lo_wave="1001111111111111",
+            )
+            for base in ("A", "B")
+            for i in range(2)
+        },
+    )
+    names = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
+    assert names == ["iA[0-1]", "iB[0-1]"]

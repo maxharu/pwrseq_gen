@@ -227,6 +227,32 @@ def _merged_lane_name(head: PowerRail, members: list[PowerRail], params) -> str:
     return f"{prefix}{head.group_base}[{rows}][{cols}]"
 
 
+def _refined_merge_classes(
+    initial: dict[str, object],
+    incoming: dict[str, set],
+    outgoing: dict[str, set],
+) -> dict[str, int]:
+    """合併類別：起始類別（base、slice、波形）相同者，再比較箭頭對方所屬的類別，反覆細分直到穩定。
+
+    箭頭以「對方的類別」比較而非對方名字：`IN[i]` 與 `IN[j]` 若各自只驅動類別相同的元素，即視為同一類。
+    """
+    classes: dict[str, object] = dict(initial)
+    while True:
+        signature = {
+            name: (
+                classes[name],
+                frozenset((classes[dep], dep_step, out_step) for dep, dep_step, out_step in incoming.get(name, ())),
+                frozenset((classes[out], dep_step, out_step) for out, dep_step, out_step in outgoing.get(name, ())),
+            )
+            for name in classes
+        }
+        ids: dict[object, int] = {}
+        refined = {name: ids.setdefault(sig, len(ids)) for name, sig in signature.items()}
+        if len(ids) == len(set(classes.values())):
+            return refined
+        classes = refined
+
+
 def _schemdraw_lanes(config, result, include_rails, edge_kinds):
     """Schemdraw 的 lane 與箭頭：同一 slice 內，波形與箭頭都相同的向量元素合併成一條 lane。
 
@@ -246,21 +272,27 @@ def _schemdraw_lanes(config, result, include_rails, edge_kinds):
     )
     name_to_rail = rail_index(config.rails)
 
-    groups: dict[object, list[PowerRail]] = {}
+    initial: dict[str, object] = {}
+    for rail in config.rails:
+        port = _port_for_rail(rail) if rail.seq_type in ("input", "output") else None
+        if port is None:
+            continue
+        if rail.group_base is None or not rail.dim_params:
+            initial[rail.name] = ("single", rail.name)
+        else:
+            initial[rail.name] = (
+                rail.group_base,
+                _vector_slice_number(rail, name_to_rail, params),
+                full_lanes[port]["wave"],
+            )
+    classes = _refined_merge_classes(initial, incoming, outgoing)
+
+    groups: dict[int, list[PowerRail]] = {}
     for rail in config.rails:
         port = _port_for_rail(rail) if rail.seq_type in ("input", "output") else None
         if port is None or port not in lanes:
             continue
-        if rail.group_base is None or not rail.dim_params:
-            key: object = ("single", rail.name)
-        else:
-            key = (
-                _vector_slice_number(rail, name_to_rail, params),
-                full_lanes[port]["wave"],
-                frozenset(incoming[rail.name]),
-                frozenset(outgoing[rail.name]),
-            )
-        groups.setdefault(key, []).append(rail)
+        groups.setdefault(classes[rail.name], []).append(rail)
 
     member_lists: list[list[PowerRail]] = []
     for members in groups.values():

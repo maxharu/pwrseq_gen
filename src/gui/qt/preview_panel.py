@@ -252,6 +252,8 @@ class _NodeSelectionDialog(QDialog):
         self.rows_host = QWidget()
         self.rows_layout = QGridLayout(self.rows_host)
         self.rows_layout.setContentsMargins(2, 2, 2, 2)
+        # 第 0 欄（checkbox）維持內容寬度，多餘寬度給名稱欄，避免 checkbox 與名稱之間留白過大。
+        self.rows_layout.setColumnStretch(1, 1)
         self.scroll.setWidget(self.rows_host)
         layout.addWidget(self.scroll, stretch=1)
 
