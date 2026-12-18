@@ -213,14 +213,23 @@ def test_a_source_keeps_one_color_across_outputs():
     assert colors[("iX", "oA")] == colors[("iX", "oB")]
 
 
-def test_arrow_color_does_not_depend_on_the_lane_filter():
+def test_arrow_color_follows_the_visible_lane_order():
     cfg = _two_source_config()
     scenario = _rise_at_2_scenario("X", "Y")
     full = _edge_colors(generate_schemdraw_doc(cfg, scenario))
     subset = _edge_colors(
         generate_schemdraw_doc(cfg, scenario, include_rails=frozenset({"Y", "A"}))
     )
-    assert subset[("iY", "oA")] == full[("iY", "oA")]
+    assert full[("iY", "oA")] == _EDGE_PALETTE[1]
+    assert subset[("iY", "oA")] == _EDGE_PALETTE[0]
+
+
+def test_hiding_a_lane_leaves_no_gap_in_the_name_palette():
+    doc = generate_schemdraw_doc(
+        _name_color_config(), _rise_at_2_scenario("A"), include_rails=frozenset({"O", "Z"}),
+    )
+    colors = {lane["name"]: lane.get("namecolor") for lane in doc["signal"]}
+    assert colors == {"oO": _EDGE_PALETTE[0], "oZ": _EDGE_PALETTE[1]}
 
 
 def test_arrow_palette_has_16_distinct_colors_and_cycles():

@@ -46,7 +46,7 @@ _SCHEMDRAW_MPL_EXTS = frozenset({".png", ".pdf"})
 _SCHEMDRAW_EDGE_RE = re.compile(
     r"^\[(\d+):(\d+)\]-~>\[(\d+):(\d+)\](?:\{[^}]*\})?(?:\s+(.*))?$",
 )
-# 箭頭依「來源訊號」上色：16 色，白底可辨，避開淺黃與格線灰；來源超過 16 個時循環。
+# 箭頭與名稱依「來源 lane」上色：16 色，白底可辨，避開淺黃與格線灰；可見 lane 超過 16 條時循環。
 _EDGE_PALETTE = (
     "#1f77b4", "#d62728", "#2ca02c", "#ff7f0e",
     "#9467bd", "#8c564b", "#e377c2", "#17becf",
@@ -136,12 +136,6 @@ def build_schemdraw_extended_edges(
         style = f"{{{color}}}" if color else ""
         edges.append(f"[{dsi}:{dep_step}]-~>[{osi}:{out_step}]{style}")
     return edges
-
-
-def _rail_edge_colors(config: PowerSeqConfig) -> dict[str, str]:
-    """rail 名 -> 箭頭色：依 config.rails 中 input/output 的順序取色，與 lane 篩選與合併無關。"""
-    lane_rails = [r for r in config.rails if r.seq_type in ("input", "output")]
-    return {r.name: _EDGE_PALETTE[i % len(_EDGE_PALETTE)] for i, r in enumerate(lane_rails)}
 
 
 def _port_rails(config: PowerSeqConfig) -> dict[str, PowerRail]:
@@ -298,19 +292,20 @@ def _schemdraw_lanes(config, result, include_rails, edge_kinds):
     order = {rail.name: i for i, rail in enumerate(config.rails)}
     member_lists.sort(key=lambda ms: order[ms[0].name])
 
-    colors = _rail_edge_colors(config)
     merged_signals: list[dict] = []
     lane_of_rail: dict[str, dict] = {}
-    color_of_lane: dict[str, str] = {}
     for members in member_lists:
         head = members[0]
         base_lane = lanes[_port_for_rail(head)]
         name = base_lane["name"] if len(members) == 1 else _merged_lane_name(head, members, params)
         lane = {**base_lane, "name": name}
         merged_signals.append(lane)
-        color_of_lane[name] = colors[head.name]
         for member in members:
             lane_of_rail[member.name] = lane
+    # 依可見 lane 的順序取色：隱藏 row 不會在色盤上留下空檔（與 Nodes… 的勾選有關）。
+    color_of_lane = {
+        lane["name"]: _EDGE_PALETTE[i % len(_EDGE_PALETTE)] for i, lane in enumerate(merged_signals)
+    }
 
     filtered_rail = {id(lane): ports[port] for port, lane in lanes.items()}
     remapped: list[ConditionEdgePending] = []
