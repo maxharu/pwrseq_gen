@@ -4,10 +4,10 @@
     "skin": "narrow"
   },
   "edge": [
-    "[0:1]-~>[6:2]",
-    "[1:1]-~>[6:2]",
-    "[0:1]-~>[7:2]",
-    "[1:1]-~>[7:2]"
+    "[0:1]-~>[6:2]{#1f77b4}",
+    "[1:1]-~>[6:2]{#d62728}",
+    "[0:1]-~>[7:2]{#1f77b4}",
+    "[1:1]-~>[7:2]{#d62728}"
   ],
   "foot": {
     "text": "Arrows: deps to output GPIO; .hi/.lo on outputs trace to cond inputs. Logic sim, not RTL."

@@ -830,6 +830,14 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   搜尋不再隱藏元素，符合者以底色標示；Shift 範圍（跨群組，沿用扁平順序）、群組首列、`All`／`None` 只作用於符合搜尋的元素。
   搜尋後沒有符合元素的群組，首列停用。`tests/test_qt_shell.py`（群組結構、2 維列排版、tristate 與全選／全取消、搜尋只標示、
   群組與 Shift 只作用於符合者、空群組停用；紅→綠；拿掉 Shift 的搜尋過濾時失敗）。
+- **Schemdraw 箭頭依來源訊號上色（已完成）**：原本所有箭頭都是預設藍色，同一輸出有多個依賴時（如 `A_Hi = B & C`）分不出 B→A 與 C→A。
+  現在每條箭頭依「來源 lane」取色：固定 16 色調色盤（`_EDGE_PALETTE`，白底可辨、避開淺黃與格線灰），依 `config.rails` 中
+  input／output 的順序取色、超過 16 個來源時循環。同一來源訊號在整張圖（所有目標、Hi／Lo）同色；顏色與 Nodes… 的 lane 篩選無關，
+  隱藏其他訊號不會讓顏色重排。邊字串為 `[來源:step]-~>[目標:step]{#rrggbb}`（Schemdraw 原生 `{color}` 語法），
+  `_SCHEMDRAW_EDGE_RE` 同步接受 `{…}`，往回指時間的檢查不受影響。一律開啟、不加開關、不區分 Hi／Lo、不加圖例；
+  只影響 Schemdraw（WaveDrom／Draw.io 不變）。黃金輸出：`demo_schemdraw.json`（65 條）與 `demo_vector_dim_schemdraw.json`（4 條）
+  僅多了顏色後綴，端點、順序與其他欄位零變動。`tests/test_schemdraw_export.py`（不同來源不同色、同來源跨輸出同色、
+  篩選不改色、16 色不重複且循環、顏色實際出現在 SVG、帶顏色的邊仍被往回檢查看見；紅→綠；還原正規式與改用 lane 順序取色時各自失敗）。
 - **Verilog／C 預覽重新渲染保留水平捲動（已完成）**：條件調整後重新渲染，原本只保留垂直捲軸；`setPlainText` 會把水平捲軸
   歸零，`setTextCursor` 又會捲到游標欄位（游標常在行首），畫面就跳回最左邊。現在重新渲染前記錄水平捲軸值，最後還原，
   新文字變窄時由 Qt 夾在最右可捲範圍。`tests/test_qt_shell.py`（Verilog／C 參數化、變窄夾住，紅→綠）。

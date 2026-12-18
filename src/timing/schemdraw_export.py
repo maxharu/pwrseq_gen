@@ -25,6 +25,7 @@ from timing.timing_export import (
     _collect_condition_edge_pending,
     _head_every,
     _head_title_from_filename,
+    _port_for_rail,
     validate_timing_doc,
 )
 from timing.timing_sim import (
@@ -35,7 +36,14 @@ from timing.timing_sim import (
 _SCHEMDRAW_OUTPUT_EXTS = frozenset({".svg", ".png", ".pdf"})
 _SCHEMDRAW_MPL_EXTS = frozenset({".png", ".pdf"})
 _SCHEMDRAW_EDGE_RE = re.compile(
-    r"^\[(\d+):(\d+)\]-~>\[(\d+):(\d+)\](?:\s+(.*))?$",
+    r"^\[(\d+):(\d+)\]-~>\[(\d+):(\d+)\](?:\{[^}]*\})?(?:\s+(.*))?$",
+)
+# 箭頭依「來源訊號」上色：16 色，白底可辨，避開淺黃與格線灰；來源超過 16 個時循環。
+_EDGE_PALETTE = (
+    "#1f77b4", "#d62728", "#2ca02c", "#ff7f0e",
+    "#9467bd", "#8c564b", "#e377c2", "#17becf",
+    "#bcbd22", "#006d77", "#7f0000", "#0b3d91",
+    "#6a994e", "#b5651d", "#5e2a84", "#c2185b",
 )
 
 
@@ -91,17 +99,38 @@ class _TimingDiagramDualLabels:
         return element
 
 
+def _source_edge_colors(
+    config: PowerSeqConfig, lanes_by_port: dict[str, dict],
+) -> dict[str, str]:
+    """Lane 顯示名 -> 箭頭色。依 config.rails 中 input/output 的順序取色，與 lane 篩選無關。"""
+    colors: dict[str, str] = {}
+    lane_rails = [r for r in config.rails if r.seq_type in ("input", "output")]
+    for i, rail in enumerate(lane_rails):
+        lane = lanes_by_port.get(_port_for_rail(rail))
+        if lane:
+            colors[str(lane["name"])] = _EDGE_PALETTE[i % len(_EDGE_PALETTE)]
+    return colors
+
+
 def build_schemdraw_extended_edges(
     signals: list[dict],
     pending: list[ConditionEdgePending],
+    source_colors: dict[str, str] | None = None,
 ) -> list[str]:
-    """Map condition edges to Schemdraw extended notation using sim step indices."""
+    """Map condition edges to Schemdraw extended notation using sim step indices.
+
+    *source_colors* maps a source lane name to its arrow color; an edge whose
+    source has no entry keeps Schemdraw's default color.
+    """
     name_to_idx = {str(s["name"]): i for i, s in enumerate(signals)}
+    colors = source_colors or {}
     edges: list[str] = []
     for dep_step, out_step, dep_lane, out_lane, _kind in pending:
         dsi = name_to_idx[str(dep_lane["name"])]
         osi = name_to_idx[str(out_lane["name"])]
-        edges.append(f"[{dsi}:{dep_step}]-~>[{osi}:{out_step}]")
+        color = colors.get(str(dep_lane["name"]))
+        style = f"{{{color}}}" if color else ""
+        edges.append(f"[{dsi}:{dep_step}]-~>[{osi}:{out_step}]{style}")
     return edges
 
 
@@ -121,7 +150,9 @@ def generate_schemdraw_doc(
     pending = _collect_condition_edge_pending(
         config, result, lanes_by_port, edge_kinds=edge_kinds,
     )
-    edges = build_schemdraw_extended_edges(signals, pending)
+    edges = build_schemdraw_extended_edges(
+        signals, pending, _source_edge_colors(config, lanes_by_port),
+    )
 
     head_title = _head_title_from_filename(output_filename, config.module_name)
 

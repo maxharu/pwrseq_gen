@@ -17,7 +17,7 @@ Same simulation + lane building as the shared timing export helpers; **extended 
 
 | Topic | Legacy node-letter export (removed) | Schemdraw export |
 |-------|-------------------------------------|------------------|
-| Condition arrows | Single-char `node` + `A-~>a` | Extended `[lane:step]-~>[lane:step]` |
+| Condition arrows | Single-char `node` + `A-~>a` | Extended `[lane:step]-~>[lane:step]{#rrggbb}` (colored by source signal) |
 | Large diagrams | Node pool exhausts (`z` collisions → wrong arrows) | No node letters; sim step indices |
 | Output | `.json` for wavedrom.com | `.svg` / `.png` / `.pdf` |
 | Signal names | Left only (Schemdraw default) | Left + right (`_TimingDiagramDualLabels`) |
@@ -66,6 +66,7 @@ PowerSeqConfig + TimingScenario
 - Every output transition gets its arrows: each rising step pairs with the `hi` dependencies, each falling step with the `lo` ones. The source step is the dependency's latest matching-direction transition at or before that output step (`_dep_trigger_step(..., by=out_step)`); none found → no arrow. Force is not drawn.
 - `period_index`: **simulation step** where the GPIO transition occurs (same as pending tuple from export)
 - Curve style: `-~>` (Schemdraw C-curve); do not use `<->` (renders bidirectional straight line)
+- **Arrow color = source signal**: `_source_edge_colors` picks `_EDGE_PALETTE[i % 16]` where `i` is the position among `config.rails` with `seq_type in ("input","output")` (not the lane index), so `include_rails` filtering never recolors. Always on; Hi/Lo are not distinguished; no legend. The color rides in the edge string as Schemdraw's native `{#rrggbb}` suffix, and `_SCHEMDRAW_EDGE_RE` must keep accepting `{…}` (otherwise `schemdraw_edges_forward_in_time` silently skips every edge).
 
 Regression: `schemdraw_edges_forward_in_time(doc)` must be `[]` (no backward-in-time edges).
 
