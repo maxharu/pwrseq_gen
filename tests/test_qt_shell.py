@@ -524,19 +524,162 @@ def test_all_and_none_only_touch_rows_matching_search(window):
     dialog.close()
 
 
-def test_shift_range_crosses_vectors_and_skips_those_not_matching_search(window):
+def test_shift_click_on_a_name_behaves_like_a_plain_click(window):
     rails = (
         dim_vector("A", "output", n=2)
         + [PowerRail("S", seq_type="input")]
         + dim_vector("B", "output", n=2)
     )
     dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters, selected=[])
-    dialog._checks[0].click()  # 錨點：A
-    dialog.search.setText("B")
+    dialog._checks[0].click()
 
-    dialog._shift_select_nodes(2)
+    QTest.mouseClick(
+        _name_label(dialog, "B"), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier
+    )
 
-    assert _states(dialog._checks) == [True, False, True]
+    assert _states(dialog._checks) == [True, False, True]  # 沒有範圍選取：S 不會被勾上
+    dialog.close()
+
+
+def _x_in(dialog, widget):
+    return widget.mapTo(dialog, QPoint(0, 0)).x()
+
+
+def test_header_has_an_all_box_and_one_box_per_row_column(window):
+    rails = dim_group("A", "output", ["N"], {"N": 2}) + dim_group("B", "output", ["M"], {"M": 3})
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2, "M": 3}).parameters)
+
+    assert [box.text() for box in dialog._row_header_checks] == ["row0", "row1", "row2"]
+    assert _name_label(dialog, "All") is not None
+    dialog.close()
+
+
+def test_header_is_pinned_outside_the_scrolling_list(window):
+    rails = dim_vector("VOUT", "output", n=2)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters)
+
+    assert dialog.header_clip.isAncestorOf(dialog._all_check)
+    assert not dialog.scroll.isAncestorOf(dialog._all_check)
+    dialog.close()
+
+
+def test_header_all_box_checks_and_clears_every_signal(window):
+    rails = dim_vector("A", "output", n=2) + [PowerRail("S", seq_type="input")]
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters, selected=[])
+
+    dialog._all_check.click()
+    assert _states(dialog._row_checks[0]) == [True, True]
+    assert _states([dialog._checks[1]]) == [True]
+    dialog._all_check.click()
+    assert _states(dialog._row_checks[0]) == [False, False]
+    assert _states([dialog._checks[1]]) == [False]
+    dialog.close()
+
+
+def test_header_row_box_controls_that_row_of_every_vector(window):
+    rails = (
+        dim_vector("A", "output", n=3) + dim_vector("B", "output", n=3)
+        + [PowerRail("S", seq_type="input")]
+    )
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters, selected=[])
+
+    dialog._row_header_checks[1].click()
+    assert dialog.export_options().include_rails == frozenset({"A[1]", "B[1]"})
+    dialog._row_header_checks[1].click()
+    assert _states(dialog._row_checks[0]) == [False, False, False]
+    assert _states(dialog._row_checks[1]) == [False, False, False]
+    dialog.close()
+
+
+def test_header_boxes_show_three_states(window):
+    rails = dim_vector("A", "output", n=2) + dim_vector("B", "output", n=2)
+    dialog = _dialog_with_rails(
+        window, rails, dim_config(rails, {"N": 2}).parameters, selected=["A[0]"]
+    )
+    partial, checked, unchecked = (
+        Qt.CheckState.PartiallyChecked, Qt.CheckState.Checked, Qt.CheckState.Unchecked,
+    )
+
+    assert dialog._all_check.checkState() == partial
+    assert dialog._row_header_checks[0].checkState() == partial
+    assert dialog._row_header_checks[1].checkState() == unchecked
+    dialog._row_header_checks[0].click()  # 部分勾選 → 全勾
+    assert dialog._row_header_checks[0].checkState() == checked
+    assert dialog._all_check.checkState() == partial
+    dialog._row_checks[0][0].click()  # 手動取消 A 的 row0 → 表頭 row0 回到部分勾選
+    assert dialog._row_header_checks[0].checkState() == partial
+    dialog.close()
+
+
+def test_header_only_acts_on_rows_matching_search(window):
+    rails = dim_vector("A", "output", n=4) + dim_vector("B", "output", n=4)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 4}).parameters, selected=[])
+    dialog.search.setText("B[1]")
+
+    assert [box.isEnabled() for box in dialog._row_header_checks] == [False, True, False, False]
+    dialog._row_header_checks[1].click()
+
+    assert _states(dialog._row_checks[0]) == [False, False, False, False]
+    assert _states(dialog._row_checks[1]) == [False, True, False, False]
+    # 狀態只依符合搜尋的項目計算：符合的 B row1 已勾 → 表頭 row1 為全勾
+    assert dialog._row_header_checks[1].checkState() == Qt.CheckState.Checked
+    assert dialog._all_check.checkState() == Qt.CheckState.Checked
+    dialog.close()
+
+
+def test_header_boxes_are_disabled_when_nothing_matches_search(window):
+    rails = dim_vector("A", "output", n=2)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters)
+    dialog.search.setText("zzz")
+
+    assert not dialog._all_check.isEnabled()
+    assert not any(box.isEnabled() for box in dialog._row_header_checks)
+    dialog.close()
+
+
+def test_clicking_the_header_all_text_toggles_every_signal(window):
+    rails = dim_vector("A", "output", n=2)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters, selected=[])
+
+    label = _name_label(dialog, "All")
+    assert label is not None
+    QTest.mouseClick(label, Qt.MouseButton.LeftButton)
+
+    assert _states(dialog._row_checks[0]) == [True, True]
+    dialog.close()
+
+
+def test_header_columns_align_with_the_list(window):
+    rails = (
+        dim_group("A", "output", ["N"], {"N": 2})
+        + dim_group("LONGER_SIGNAL_NAME", "output", ["M"], {"M": 3})
+        + [PowerRail("S", seq_type="input")]
+    )
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2, "M": 3}).parameters)
+    QApplication.processEvents()
+
+    assert _x_in(dialog, dialog._all_check) == _x_in(dialog, dialog._checks[0])
+    assert _x_in(dialog, _name_label(dialog, "All")) == _x_in(dialog, dialog._labels[0])
+    for number, header in enumerate(dialog._row_header_checks):
+        owner = next(boxes[number] for boxes in dialog._row_checks if len(boxes) > number)
+        assert _x_in(dialog, header) == _x_in(dialog, owner)
+    dialog.close()
+
+
+def test_header_scrolls_horizontally_with_the_list(window):
+    rails = dim_vector("VOUT", "output", n=40)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 40}).parameters)
+    dialog.resize(420, 400)
+    QApplication.processEvents()
+    bar = dialog.scroll.horizontalScrollBar()
+    bar.setValue(bar.maximum() // 2)
+    QApplication.processEvents()
+
+    assert bar.value() > 0
+    for number in (0, 20, 39):
+        assert _x_in(dialog, dialog._row_header_checks[number]) == _x_in(
+            dialog, dialog._row_checks[0][number]
+        )
     dialog.close()
 
 

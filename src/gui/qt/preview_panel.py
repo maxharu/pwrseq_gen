@@ -44,7 +44,6 @@ from core.timing_models import norm_hscale
 from core.validator import validate
 from core.vector_lower import elem_label
 from gui.preferences import PREVIEW_FONT_SIZE_DEFAULT, PREVIEW_FONT_SIZES
-from gui.qt.vector_edit import LinkedBitCheckBox
 from timing import (
     TIMING_EDGE_BOTH,
     TIMING_EDGE_HI_ONLY,
@@ -165,9 +164,9 @@ class _PreviewTask(QRunnable):
 
 
 class _NameLabel(QLabel):
-    """名稱欄：點擊等同點對應的 checkbox；Shift+點擊以 shift=True 回報（範圍選取）。"""
+    """名稱欄：點擊等同點對應的 checkbox。"""
 
-    activated = Signal(bool)
+    activated = Signal()
 
     def __init__(self, text: str, parent: QWidget | None = None):
         super().__init__(text, parent)
@@ -175,7 +174,7 @@ class _NameLabel(QLabel):
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
-            self.activated.emit(bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
+            self.activated.emit()
         super().mouseReleaseEvent(event)
 
 
@@ -183,8 +182,8 @@ class _NameLabel(QLabel):
 _MATCH_STYLE = "background-color: rgba(255, 210, 60, 110);"
 
 
-class _NodeCheckBox(LinkedBitCheckBox):
-    """名稱勾選框：可顯示部分勾選；點擊時未勾或部分勾選 → 全勾，全勾 → 全取消。"""
+class _NodeCheckBox(QCheckBox):
+    """可顯示部分勾選的勾選框；點擊時未勾或部分勾選 → 全勾，全勾 → 全取消。"""
 
     def __init__(self, text: str, parent: QWidget | None = None):
         super().__init__(text, parent)
@@ -202,7 +201,8 @@ class _NodeSelectionDialog(QDialog):
     """Apply 把目前勾選回報給 on_apply 並保持開啟；Cancel／關閉不回報，放棄上次 Apply 之後的變更。
 
     一個訊號一行：純量 `[] name`；向量 `[] name [] row0 [] row1 …`，名稱勾選框負責全選／全取消，
-    row 勾選框依欄對齊（所有向量的 row0 在同一欄）。清單太寬時水平捲動。
+    row 勾選框依欄對齊（所有向量的 row0 在同一欄）。清單上方釘著表頭 `[] All [] row0 [] row1 …`，
+    批次控制所有訊號的名稱勾選框與各 rown；清單太寬時水平捲動，表頭同步。
     """
 
     def __init__(
@@ -223,14 +223,13 @@ class _NodeSelectionDialog(QDialog):
         self._checks: list[_NodeCheckBox] = []
         self._row_checks: list[list[QCheckBox]] = []
         self._labels: list[_NameLabel] = []
+        self._row_header_checks: list[_NodeCheckBox] = []
         # 搜尋用文字：每個勾選單位（向量的一個 row，或純量本身）一組，內含元素顯示名與類型。
         self._unit_texts: list[list[tuple[str, ...]]] = []
-        self._anchor_index = 0
         self._edge_buttons: dict[str, QRadioButton] = {}
 
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Simulation uses all nodes; only diagram lanes are filtered."))
-        layout.addWidget(QLabel("Shift-click selects a range from the most recent unshifted click."))
 
         filter_row = QHBoxLayout()
         self.search = QLineEdit(self)
@@ -271,6 +270,16 @@ class _NodeSelectionDialog(QDialog):
 
         self.scroll = QScrollArea(self)
         self.scroll.setWidgetResizable(True)
+        # 表頭釘在清單上方（不在捲動區內）；左右邊界對齊清單可視區（扣掉捲動區外框）。
+        self.header_clip = QWidget(self)
+        self.header_host = QWidget(self.header_clip)
+        self.header_layout = QGridLayout(self.header_host)
+        self.header_layout.setContentsMargins(2, 2, 2, 2)
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(self.scroll.frameWidth(), 0, self.scroll.frameWidth(), 0)
+        header_row.addWidget(self.header_clip)
+        layout.addLayout(header_row)
+
         self.rows_host = QWidget()
         self.rows_layout = QGridLayout(self.rows_host)
         self.rows_layout.setContentsMargins(2, 2, 2, 2)
@@ -283,6 +292,7 @@ class _NodeSelectionDialog(QDialog):
         for index, row in enumerate(self._rows):
             self._add_row(index, row, options.include_rails)
         self.rows_layout.setRowStretch(self.rows_layout.rowCount(), 1)
+        self._build_header(widest)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Apply
@@ -293,7 +303,7 @@ class _NodeSelectionDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self._apply)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self._update_count()
+        self._refresh_summary()
 
     def _apply(self) -> None:
         options = self.export_options()
@@ -334,11 +344,39 @@ class _NodeSelectionDialog(QDialog):
             name_check.setChecked(all(member.name in selected for member in row.members))
         for box in boxes:
             box.toggled.connect(lambda _checked, i=index: self._row_toggled(i))
-        name_check.toggled.connect(lambda _checked: self._update_count())
+        name_check.toggled.connect(lambda _checked: self._refresh_summary())
         name_check.clicked.connect(lambda _checked=False, i=index: self._name_clicked(i))
-        name_check.shiftClicked.connect(lambda i=index: self._shift_select_nodes(i))
-        label.activated.connect(
-            lambda shift, i=index: self._shift_select_nodes(i) if shift else self._checks[i].click()
+        label.activated.connect(lambda i=index: self._checks[i].click())
+
+    def _build_header(self, widest: int) -> None:
+        """表頭 `[] All [] row0 [] row1 …`：欄寬取清單各欄的內容寬度，與清單逐欄對齊。"""
+        self._all_check = _NodeCheckBox("", self.header_host)
+        self._all_label = _NameLabel("All", self.header_host)
+        self.header_layout.addWidget(self._all_check, 0, 0)
+        self.header_layout.addWidget(self._all_label, 0, 1)
+        self._all_check.clicked.connect(
+            lambda _checked=False: self._set_filtered(self._all_check.checkState() == Qt.CheckState.Checked)
+        )
+        self._all_label.activated.connect(self._all_check.click)
+        widths = [
+            self._all_check.sizeHint().width(),
+            max(label.sizeHint().width() for label in [self._all_label, *self._labels]),
+        ]
+        for number in range(widest):
+            header = _NodeCheckBox(f"row{number}", self.header_host)
+            header.clicked.connect(lambda _checked=False, n=number: self._row_header_clicked(n))
+            self.header_layout.addWidget(header, 0, 2 + number)
+            self._row_header_checks.append(header)
+            widths.append(max(
+                box.sizeHint().width()
+                for box in [header, *(boxes[number] for boxes in self._row_checks if len(boxes) > number)]
+            ))
+        for column, width in enumerate(widths):
+            self.header_layout.setColumnMinimumWidth(column, width)
+        self.header_host.adjustSize()
+        self.header_clip.setFixedHeight(self.header_host.height())
+        self.scroll.horizontalScrollBar().valueChanged.connect(
+            lambda value: self.header_host.move(-value, 0)
         )
 
     def _sync_name_check(self, index: int) -> None:
@@ -356,12 +394,21 @@ class _NodeSelectionDialog(QDialog):
 
     def _row_toggled(self, index: int) -> None:
         self._sync_name_check(index)
-        self._update_count()
+        self._refresh_summary()
 
     def _name_clicked(self, index: int) -> None:
-        self._anchor_index = index
         self._set_node(index, self._checks[index].checkState() == Qt.CheckState.Checked)
-        self._update_count()
+        self._refresh_summary()
+
+    def _row_header_clicked(self, number: int) -> None:
+        """表頭 rown：把所有符合搜尋、且有該 row 的向量的 rown 設成表頭點擊後的狀態。"""
+        checked = self._row_header_checks[number].checkState() == Qt.CheckState.Checked
+        for index, boxes in enumerate(self._row_checks):
+            if number < len(boxes) and self._unit_matches(index, number):
+                with QSignalBlocker(boxes[number]):
+                    boxes[number].setChecked(checked)
+                self._sync_name_check(index)
+        self._refresh_summary()
 
     def _set_node(self, index: int, checked: bool) -> None:
         """把符合搜尋的 row（純量則是它自己）設成 checked；不符合者不動。"""
@@ -375,16 +422,6 @@ class _NodeSelectionDialog(QDialog):
         elif self._unit_matches(index, 0):
             with QSignalBlocker(self._checks[index]):
                 self._checks[index].setChecked(checked)
-
-    def _shift_select_nodes(self, index: int) -> None:
-        if not 0 <= index < len(self._checks):
-            return
-        checked = self._checks[index].checkState() != Qt.CheckState.Checked
-        low, high = sorted((self._anchor_index, index))
-        for node in range(low, high + 1):
-            if self._node_matches(node):
-                self._set_node(node, checked)
-        self._update_count()
 
     def _unit_matches(self, index: int, unit: int) -> bool:
         query = self.search.text().strip().casefold()
@@ -403,11 +440,12 @@ class _NodeSelectionDialog(QDialog):
             self._checks[index].setEnabled(matched)
             for number, box in enumerate(self._row_checks[index]):
                 box.setEnabled(self._unit_matches(index, number))
+        self._refresh_summary()
 
     def _set_filtered(self, selected: bool) -> None:
         for index in range(len(self._checks)):
             self._set_node(index, selected)
-        self._update_count()
+        self._refresh_summary()
 
     def _selected_names(self) -> frozenset[str]:
         names: set[str] = set()
@@ -420,9 +458,38 @@ class _NodeSelectionDialog(QDialog):
                 names.update(member.name for member in row.members)
         return frozenset(names)
 
-    def _update_count(self) -> None:
+    def _refresh_summary(self) -> None:
         total = sum(len(row.members) for row in self._rows)
         self.count_label.setText(f"{len(self._selected_names())} / {total} nodes selected")
+        self._sync_headers()
+
+    def _sync_headers(self) -> None:
+        """表頭狀態只依符合搜尋、可被操作的勾選單位計算；沒有可操作單位時停用。"""
+        all_units: list[bool] = []
+        per_row: list[list[bool]] = [[] for _ in self._row_header_checks]
+        for index, boxes in enumerate(self._row_checks):
+            if boxes:
+                for number, box in enumerate(boxes):
+                    if self._unit_matches(index, number):
+                        all_units.append(box.isChecked())
+                        per_row[number].append(box.isChecked())
+            elif self._unit_matches(index, 0):
+                all_units.append(self._checks[index].checkState() == Qt.CheckState.Checked)
+        self._set_header(self._all_check, all_units)
+        self._all_label.setEnabled(bool(all_units))
+        for header, units in zip(self._row_header_checks, per_row):
+            self._set_header(header, units)
+
+    @staticmethod
+    def _set_header(header: _NodeCheckBox, units: list[bool]) -> None:
+        header.setEnabled(bool(units))
+        header.setCheckState(
+            Qt.CheckState.Checked
+            if units and all(units)
+            else Qt.CheckState.PartiallyChecked
+            if any(units)
+            else Qt.CheckState.Unchecked
+        )
 
     def export_options(self) -> TimingExportOptions | None:
         selected = self._selected_names()
