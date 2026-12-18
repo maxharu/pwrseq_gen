@@ -261,11 +261,13 @@ def _schemdraw_lanes(config, result, include_rails, edge_kinds):
     """
     params = config.parameters
     signals, lanes = _build_export_lanes(config, result, include_rails)
-    pending = _collect_condition_edge_pending(config, result, lanes, edge_kinds=edge_kinds)
+    pending = _collect_condition_edge_pending(
+        config, result, lanes, edge_kinds=edge_kinds, through_internal=True,
+    )
     if not lanes:
         return signals, pending, {}
     _, full_lanes = _build_export_lanes(config, result, None)
-    full_pending = _collect_condition_edge_pending(config, result, full_lanes)
+    full_pending = _collect_condition_edge_pending(config, result, full_lanes, through_internal=True)
     ports = _port_rails(config)
     incoming, outgoing = _arrow_signatures(
         full_pending, {id(lane): ports[port] for port, lane in full_lanes.items()},

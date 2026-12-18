@@ -13,8 +13,11 @@ from core.config_models import (
     PowerRail,
     PowerSeqConfig,
     SliceGroup,
+    rail_index,
 )
+from core.naming import internal_sig
 from core.timing_models import InputWaveSpec, TimingScenario
+from core.vector_lower import tree_for_rail
 from tests.vector_fixtures import dim_config, dim_group
 from timing.schemdraw_export import (
     _EDGE_PALETTE,
@@ -28,6 +31,7 @@ from timing.schemdraw_export import (
     schemdraw_selection_rows,
 )
 from timing.timing_export import TIMING_EDGE_HI_ONLY, TIMING_EDGE_LO_ONLY
+from timing.timing_sim import eval_tree_at_step, simulate
 
 _DEMO_JSON = Path(__file__).resolve().parents[1] / "templates" / "demo_json.json"
 # 箭頭：[來源 lane:step]-~>[目標 lane:step]{來源色}
@@ -533,3 +537,134 @@ def test_vectors_of_different_bases_never_merge_into_one_lane():
     )
     names = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
     assert names == ["iA[0-1]", "iB[0-1]"]
+
+
+def _through_config(mode: str) -> PowerSeqConfig:
+    """A（輸入）經 internal 到 O。mode: direct＝O 直接依賴 A；one＝經 N；chain＝經 N1 再經 N2。"""
+    rails = [PowerRail("A", seq_type="input")]
+    if mode == "one":
+        rails.append(PowerRail("N", "internal", depends_on_hi=["A"]))
+        source = "N"
+    elif mode == "chain":
+        rails.append(PowerRail("N1", "internal", depends_on_hi=["A"]))
+        rails.append(PowerRail("N2", "internal", depends_on_hi=["N1"]))
+        source = "N2"
+    else:
+        source = "A"
+    rails.append(PowerRail(
+        "O", "output",
+        depends_on_hi_groups=[[source]],
+        depends_on_hi_use_groups=[["self"]],
+        cycle_hi=1,
+        cycle_lo=1,
+    ))
+    return PowerSeqConfig(pulses=["Pulse_1us"], rails=rails)
+
+
+def _or_config() -> PowerSeqConfig:
+    """N = A | B（兩個 group 的 OR），O 依賴 N。"""
+    rails = [
+        PowerRail("A", seq_type="input"),
+        PowerRail("B", seq_type="input"),
+        PowerRail("N", "internal", depends_on_hi_groups=[["A"], ["B"]]),
+        PowerRail(
+            "O", "output",
+            depends_on_hi_groups=[["N"]],
+            depends_on_hi_use_groups=[["self"]],
+            cycle_hi=1,
+            cycle_lo=1,
+        ),
+    ]
+    return PowerSeqConfig(pulses=["Pulse_1us"], rails=rails)
+
+
+def test_arrow_through_internal_matches_the_direct_arrow():
+    scenario = _rise_at_2_scenario("A")
+    direct = generate_schemdraw_doc(_through_config("direct"), scenario)
+    assert _named_edges(direct)
+    for mode in ("one", "chain"):
+        via = generate_schemdraw_doc(_through_config(mode), scenario)
+        assert _named_edges(via) == _named_edges(direct), mode
+
+
+def test_only_the_input_that_flips_an_internal_gets_the_arrow():
+    """N = A | B：A 先上升使 N 上升；B 之後才上升，N 已是高，不造成轉態，不應有 B 的箭頭。"""
+    scenario = TimingScenario(
+        steps=16,
+        inputs={
+            "A": InputWaveSpec(
+                hi_mode="custom", hi_wave="0110000000000000",
+                lo_mode="custom", lo_wave="0000000000000000",
+            ),
+            "B": InputWaveSpec(
+                hi_mode="custom", hi_wave="0011000000000000",
+                lo_mode="custom", lo_wave="0000000000000000",
+            ),
+        },
+    )
+    doc = generate_schemdraw_doc(_or_config(), scenario)
+    sources = {src for src, _, dst, _ in _named_edges(doc) if dst == "oO"}
+    assert sources == {"iA"}
+
+
+def test_every_input_in_the_condition_that_moves_at_the_flip_gets_the_arrow():
+    """N = (S & A) | (S & A & P)，A 與 P 同步上升、S 恆高：N 的轉態同時來自 A 與 P，兩者都應有箭頭。
+
+    S 在轉態步沒有轉態，不應有箭頭。
+    """
+    rails = [
+        PowerRail("S", seq_type="input"),
+        PowerRail("A", seq_type="input"),
+        PowerRail("P", seq_type="input"),
+        PowerRail(
+            "N", "internal",
+            depends_on_hi_groups=[["S", "A"], ["S", "A", "P"]],
+        ),
+        PowerRail(
+            "O", "output",
+            depends_on_hi_groups=[["N"]],
+            depends_on_hi_use_groups=[["self"]],
+            cycle_hi=1,
+            cycle_lo=1,
+        ),
+    ]
+    cfg = PowerSeqConfig(pulses=["Pulse_1us"], rails=rails)
+    scenario = TimingScenario(
+        steps=16,
+        inputs={
+            "S": InputWaveSpec(
+                hi_mode="custom", hi_wave="1111111111111111",
+                lo_mode="custom", lo_wave="0000000000000000",
+            ),
+            "A": InputWaveSpec(
+                hi_mode="custom", hi_wave="0011000000000000",
+                lo_mode="custom", lo_wave="0000000000000000",
+            ),
+            "P": InputWaveSpec(
+                hi_mode="custom", hi_wave="0011000000000000",
+                lo_mode="custom", lo_wave="0000000000000000",
+            ),
+        },
+    )
+    doc = generate_schemdraw_doc(cfg, scenario)
+    sources = {src for src, _, dst, _ in _named_edges(doc) if dst == "oO"}
+    assert sources == {"iA", "iP"}
+
+
+def test_hidden_source_draws_no_arrow_through_internal():
+    doc = generate_schemdraw_doc(
+        _through_config("one"), _rise_at_2_scenario("A"), include_rails=frozenset({"O"}),
+    )
+    assert _named_edges(doc) == set()
+
+
+def test_internal_level_trace_matches_recomputation():
+    """level_trace 必須與同一棵條件樹在該步的重算結果一致，反事實判斷才以它為準。"""
+    cfg = _through_config("chain")
+    result = simulate(cfg, _rise_at_2_scenario("A"))
+    name_to_rail = rail_index(cfg.rails)
+    for name in ("N1", "N2"):
+        tree = tree_for_rail(name_to_rail[name], "hi", name_to_rail, cfg.parameters)
+        for step in range(result.steps):
+            recomputed = eval_tree_at_step(tree, name_to_rail, result, step)
+            assert recomputed == result.level_trace[internal_sig(name)][step], (name, step)

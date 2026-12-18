@@ -3,9 +3,9 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from core.cond_ir import CONDITION_KINDS, CondVisitor, resolve_item
+from core.cond_ir import CONDITION_KINDS, CondTree, CondVisitor, resolve_item
 from core.config_models import (
     DEFAULT_PULSE,
     PowerRail,
@@ -32,6 +32,8 @@ class SimResult:
     output_force_cond: dict[str, list[int]]
     output_values: dict[str, list[int]]
     output_states: dict[str, list[str]]
+    # 組合邏輯每步實際讀到的準位（output 為讀取時的 GPIO、internal／no-cell 為組合值），鍵為 internal_sig。
+    level_trace: dict[str, list[int]] = field(default_factory=dict)
 
 
 def _pulse_scale_units(pulse_name: str) -> int:
@@ -402,6 +404,34 @@ class _SimCond(CondVisitor):
         raise NotImplementedError("dim-vector take 尚未接線（階段F：模擬器）")
 
 
+def eval_tree_at_step(
+    tree: CondTree,
+    name_to_rail: dict[str, PowerRail],
+    result: SimResult,
+    step: int,
+    overrides: dict[tuple[str, str], int] | None = None,
+) -> int:
+    """以 result 在 step 的逐步值重算條件樹（與模擬同一套 _SimCond 語意）。
+
+    overrides 以 (名稱, "level"|"hi"|"lo"|"force") 覆寫單一來源，供穿透箭頭做反事實判斷。
+    """
+    raw = {name: values[step] for name, values in result.raw_inputs.items()}
+    levels = {sig: values[step] for sig, values in result.level_trace.items()}
+    hi = {sig: values[step] for sig, values in result.output_hi_cond.items()}
+    lo = {sig: values[step] for sig, values in result.output_lo_cond.items()}
+    force = {sig: values[step] for sig, values in result.output_force_cond.items()}
+    channels = {"hi": hi, "lo": lo, "force": force}
+    for (name, kind), value in (overrides or {}).items():
+        if kind == "level":
+            if name in raw:
+                raw[name] = value
+            else:
+                levels[internal_sig(name)] = value
+        else:
+            channels[kind][internal_sig(name)] = value
+    return tree.accept(_SimCond(name_to_rail, raw, hi, lo, force, levels, levels))
+
+
 def _finest_pulse_scale(pulses: list[str]) -> int:
     if not pulses:
         return 1
@@ -664,6 +694,9 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
     out_force: dict[str, list[int]] = {s: [] for s in fsms}
     out_val: dict[str, list[int]] = {s: [] for s in fsms}
     out_state: dict[str, list[str]] = {s: [] for s in fsms}
+    level_trace: dict[str, list[int]] = {
+        internal_sig(r.name): [] for r in [*outputs, *combinational]
+    }
     # no-cell output 無 FSM，其組合值序列也收進 output_values（供 lanes 顯示 oXXX）。
     for r in no_cell_outputs:
         out_val[internal_sig(r.name)] = []
@@ -734,6 +767,14 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
             if not changed:
                 break
 
+        # 組合邏輯讀到的準位：cur_val 於 commit 之前即為讀取值（force 的覆寫發生在 commit 內）。
+        for rail in outputs:
+            sig = internal_sig(rail.name)
+            level_trace[sig].append(cur_val[sig])
+        for rail in combinational:
+            sig = internal_sig(rail.name)
+            level_trace[sig].append(int_val.get(sig, 0))
+
         # no-cell output：收斂後的組合值即當拍輸出（無 cell／無延遲）。
         for rail in no_cell_outputs:
             sig = internal_sig(rail.name)
@@ -773,6 +814,7 @@ def simulate(config: PowerSeqConfig, scenario: TimingScenario) -> SimResult:
         output_force_cond=out_force,
         output_values=out_val,
         output_states=out_state,
+        level_trace=level_trace,
     )
 
 
