@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from core.cond_ir import CONDITION_KINDS, CondTree, CondVisitor, resolve_item
+from core.cond_ir import CONDITION_KINDS, CondVisitor, resolve_item
 from core.config_models import (
     DEFAULT_PULSE,
     PowerRail,
@@ -402,34 +402,6 @@ class _SimCond(CondVisitor):
 
     def take_ref(self, node):
         raise NotImplementedError("dim-vector take 尚未接線（階段F：模擬器）")
-
-
-def eval_tree_at_step(
-    tree: CondTree,
-    name_to_rail: dict[str, PowerRail],
-    result: SimResult,
-    step: int,
-    overrides: dict[tuple[str, str], int] | None = None,
-) -> int:
-    """以 result 在 step 的逐步值重算條件樹（與模擬同一套 _SimCond 語意）。
-
-    overrides 以 (名稱, "level"|"hi"|"lo"|"force") 覆寫單一來源，供穿透箭頭做反事實判斷。
-    """
-    raw = {name: values[step] for name, values in result.raw_inputs.items()}
-    levels = {sig: values[step] for sig, values in result.level_trace.items()}
-    hi = {sig: values[step] for sig, values in result.output_hi_cond.items()}
-    lo = {sig: values[step] for sig, values in result.output_lo_cond.items()}
-    force = {sig: values[step] for sig, values in result.output_force_cond.items()}
-    channels = {"hi": hi, "lo": lo, "force": force}
-    for (name, kind), value in (overrides or {}).items():
-        if kind == "level":
-            if name in raw:
-                raw[name] = value
-            else:
-                levels[internal_sig(name)] = value
-        else:
-            channels[kind][internal_sig(name)] = value
-    return tree.accept(_SimCond(name_to_rail, raw, hi, lo, force, levels, levels))
 
 
 def _finest_pulse_scale(pulses: list[str]) -> int:

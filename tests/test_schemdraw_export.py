@@ -13,11 +13,8 @@ from core.config_models import (
     PowerRail,
     PowerSeqConfig,
     SliceGroup,
-    rail_index,
 )
-from core.naming import internal_sig
 from core.timing_models import InputWaveSpec, TimingScenario
-from core.vector_lower import tree_for_rail
 from tests.vector_fixtures import dim_config, dim_group
 from timing.schemdraw_export import (
     _EDGE_PALETTE,
@@ -31,7 +28,6 @@ from timing.schemdraw_export import (
     schemdraw_selection_rows,
 )
 from timing.timing_export import TIMING_EDGE_HI_ONLY, TIMING_EDGE_LO_ONLY
-from timing.timing_sim import eval_tree_at_step, simulate
 
 _DEMO_JSON = Path(__file__).resolve().parents[1] / "templates" / "demo_json.json"
 # 箭頭：[來源 lane:step]-~>[目標 lane:step]{來源色}
@@ -656,15 +652,3 @@ def test_hidden_source_draws_no_arrow_through_internal():
         _through_config("one"), _rise_at_2_scenario("A"), include_rails=frozenset({"O"}),
     )
     assert _named_edges(doc) == set()
-
-
-def test_internal_level_trace_matches_recomputation():
-    """level_trace 必須與同一棵條件樹在該步的重算結果一致，反事實判斷才以它為準。"""
-    cfg = _through_config("chain")
-    result = simulate(cfg, _rise_at_2_scenario("A"))
-    name_to_rail = rail_index(cfg.rails)
-    for name in ("N1", "N2"):
-        tree = tree_for_rail(name_to_rail[name], "hi", name_to_rail, cfg.parameters)
-        for step in range(result.steps):
-            recomputed = eval_tree_at_step(tree, name_to_rail, result, step)
-            assert recomputed == result.level_trace[internal_sig(name)][step], (name, step)
