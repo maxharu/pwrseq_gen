@@ -13,6 +13,8 @@ _CONDITION_TEXT_COLORS = {
     "force": ("#9a6700", "#e3b341"),
 }
 CONDITION_TAB_NAMES = ("conditionSegments", "sliceConditionSegments", "inputConditionSegments")
+# 資料夾式分頁：未選中分頁的底色。淺色用按鈕色（比面板暗）；深色的按鈕色 #303030 比面板 #242424 亮，故改指定色。
+_FOLDER_TAB_UNSELECTED_BG = {False: "#e8e8e8", True: "#1a1a1a"}
 
 
 def _is_dark(theme: str) -> bool:
@@ -45,11 +47,23 @@ def apply_semantic_colors(root: QWidget, theme: str) -> None:
             color_condition_tabs(tabs, dark)
 
 
+def condition_tab_stylesheet(dark: bool) -> str:
+    """資料夾式分頁：選中分頁與面板同色、接成一體；未選中分頁較矮（margin-top）、底色依主題指定。"""
+    return (
+        "QTabWidget::pane { border: 1px solid palette(mid); background: palette(window); top: -1px; }"
+        f" QTabBar::tab {{ background: {_FOLDER_TAB_UNSELECTED_BG[dark]}; border: 1px solid palette(mid);"
+        " border-bottom: none; border-top-left-radius: 4px; border-top-right-radius: 4px;"
+        " padding: 4px 12px; margin-top: 5px; }"
+        " QTabBar::tab:selected { background: palette(window); margin-top: 0px; margin-bottom: -1px; }"
+    )
+
+
 def color_condition_tabs(tabs: QTabWidget, dark: bool | None = None) -> None:
-    """Hi/Lo/Force 分頁標題上色。dark 未給定時依目前 app palette 判斷（新建分頁時使用）。"""
+    """Hi/Lo/Force 分頁標題上色並套用資料夾式樣式。dark 未給定時依目前 app palette 判斷（新建分頁時使用）。"""
     if dark is None:
         dark = _is_dark("System")
     condition_index = int(dark)
+    tabs.setStyleSheet(condition_tab_stylesheet(dark))
     for index in range(tabs.count()):
         kind = tabs.tabText(index).strip().lower()
         colors = _CONDITION_TEXT_COLORS.get(kind)

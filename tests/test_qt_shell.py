@@ -3777,3 +3777,37 @@ def test_checkbox_sits_right_next_to_its_name(window):
         assert checkbox.width() == checkbox.sizeHint().width()
         assert label.x() - (checkbox.x() + checkbox.width()) <= 12
     dialog.close()
+
+
+def test_condition_tabs_use_folder_style_per_theme(window):
+    """資料夾式分頁：選中分頁與面板接成一體，未選中分頁較矮、底色依主題指定（深色比面板暗）。"""
+    window._session.config = PowerSeqConfig(rails=[PowerRail("OUT", seq_type="output")])
+    window._refresh_nodes(0)
+    tabs = window.node_tabs.findChild(QTabWidget, "conditionSegments")
+    assert tabs is not None
+
+    window.theme_selector.setCurrentText("Light")
+    light = tabs.styleSheet()
+    assert "QTabBar::tab:selected" in light
+    assert "#e8e8e8" in light
+
+    window.theme_selector.setCurrentText("Dark")
+    dark = tabs.styleSheet()
+    assert "QTabBar::tab:selected" in dark
+    assert "#1a1a1a" in dark
+    assert "#e8e8e8" not in dark
+    window.theme_selector.setCurrentText("System")
+
+
+def test_input_condition_tabs_use_folder_style_per_theme(window):
+    window._session.config = PowerSeqConfig(rails=[PowerRail("IN", seq_type="input")])
+    window._refresh_nodes(0)
+    window.node_list.setCurrentRow(0)
+    window.node_tabs.setCurrentIndex(1)
+    _settle_layout()
+    tabs = window.input_wave_editor.wave_tabs
+
+    window.theme_selector.setCurrentText("Dark")
+    assert "QTabBar::tab:selected" in tabs.styleSheet()
+    assert "#1a1a1a" in tabs.styleSheet()
+    window.theme_selector.setCurrentText("System")
