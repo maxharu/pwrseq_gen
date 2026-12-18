@@ -383,7 +383,8 @@ def test_vector_signal_gets_one_group_header_above_its_elements(window):
 
     assert _name_label(dialog, "VOUT") is not None
     assert [check.text() for check in dialog._checks] == ["row0", "row1", "row2", ""]
-    assert _name_label(dialog, "[input] EN") is not None
+    assert _name_label(dialog, "EN") is not None
+    assert _name_label(dialog, "[input] EN") is None  # 純量不顯示類型前綴，與向量一致
     dialog.close()
 
 
@@ -429,7 +430,7 @@ def test_clicking_a_scalar_name_toggles_its_checkbox(window):
     rails = [PowerRail("EN", seq_type="input")]
     dialog = _dialog_with_rails(window, rails, dim_config(rails).parameters, selected=[])
 
-    label = _name_label(dialog, "[input] EN")
+    label = _name_label(dialog, "EN")
     assert label is not None
     QTest.mouseClick(label, Qt.MouseButton.LeftButton)
 
@@ -483,7 +484,7 @@ def test_search_keeps_every_element_visible_and_highlights_matches(window):
     dialog.search.setText("EN")
 
     assert not any(check.isHidden() for check in dialog._checks)
-    assert "background-color" in _name_label(dialog, "[input] EN").styleSheet()
+    assert "background-color" in _name_label(dialog, "EN").styleSheet()
     assert "background-color" not in dialog._checks[0].styleSheet()
     dialog.close()
 

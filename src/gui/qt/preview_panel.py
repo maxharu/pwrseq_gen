@@ -350,7 +350,7 @@ class _NodeSelectionDialog(QDialog):
 
     def _add_scalar(self, rail: PowerRail, selected_rails: frozenset[str]) -> None:
         row = self.rows_layout.rowCount()
-        label = _NameLabel(f"[{rail.seq_type}] {rail.name}", self.rows_host)
+        label = _NameLabel(rail.name, self.rows_host)
         checkbox = self._make_checkbox(rail, "", selected_rails, highlight=label)
         index = len(self._checks) - 1
         label.activated.connect(
