@@ -846,6 +846,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （PSEQCELL 條件 wire 之後、`Task Define` 之前），頂格、與前面的 wire 之間隔一空行。同一軸只宣告一次（row／col 由
   sequenced 與 internal 維度共同決定）。`tests/test_internal_type.py::test_verilog_genvar_declared_last_in_internal_signal_section`
   （紅→綠）。黃金輸出不受影響（goldens 無 genvar 或不含此排列）。
+- **Schemdraw 向量依 slice 合併 lane（已完成）**：原本每個向量元素各一條 lane、各自畫箭頭，圖上看不出 slice 結構。現在同一 slice 群組（含 else；無 slice 的向量視為只有一個 else 群組）內，只有**波形與箭頭（來源／目標 lane 與 step）都相同**的元素才合併成一條 lane，否則分開。命名：1 維 `oOUT[0-1]`，2 維 `oOUT[0-1][0-3]`（兩維範圍都列出）；單一元素仍為 `oOUT[2]`。成員無法組成完整矩形的 2 維群組不合併。合併後 lane 取群組內第一個成員（rails 順序）的顏色；合併後箭頭依 `(來源 lane, 來源 step, 目標 lane, 目標 step)` 去重。純量不變；僅 Schemdraw，WaveDrom／Draw.io／Verilog／C 不動。
+  Nodes… 同步改為一列一個勾選單位（`schemdraw_selection_rows` 產生）：純量一列，向量每個 slice 群組一列（else 也是一列，列名如 `OUT  A (row 0-2)`、`OUT  else (row 3)`）；移除元素級與 2 維逐行 checkbox。勾選列即勾選其所有成員；搜尋符合任一成員即標示該列、不符合的列停用；Shift 範圍、All／None 只作用於符合的列。取代上方「Schemdraw Nodes… 向量分組」中的元素級與 2 維逐行描述。golden：`tests/golden/demo_vector_dim_schemdraw.json`（BUS／OUT 各 row 合併為 `[0-1]`，箭頭 4 條→1 條）。
+  `tests/test_schemdraw_export.py`（相同元素合併、波形或箭頭不同則分開、slice 邊界分開、2 維命名、合併 lane 取首成員色、無消費者的 input 元素合併、列結構）、`tests/test_sim_vector.py`（顯示名）、`tests/test_qt_shell.py`（列結構、搜尋標示、All／None、Shift 範圍、列停用）。紅→綠。
 - **Always on top 改為右上角圖示鈕（已完成）**：原本是 `Workspace` 工具列上的文字勾選項（偏左）。現改為選單列最右端
   （`QMenuBar` corner widget）的圖示切換鈕 `PinButton`（[src/gui/qt/pin_button.py](src/gui/qt/pin_button.py)），
   只有圖示、滑鼠停留顯示提示 "Always on top"。圖示用 📌 文字符號繪成兩張：未釘選＝橫放且淡化、已釘選＝正放完整，

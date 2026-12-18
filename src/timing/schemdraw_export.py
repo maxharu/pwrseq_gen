@@ -11,9 +11,21 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import defaultdict
+from dataclasses import dataclass
 
-from core.config_models import PowerSeqConfig
+from core.config_edit import group_rails_into_nodes
+from core.config_models import PowerRail, PowerSeqConfig, rail_index
+from core.slice_assign import (
+    ELSE_GROUP,
+    format_index_ranges,
+    slice_axis_size,
+    slice_group_label,
+    slice_group_of,
+    slice_group_title,
+)
 from core.timing_models import TimingScenario, norm_hscale
+from core.vector_lower import unflatten
 from timing.timing_export import (
     TIMING_AUTHOR,
     TIMING_EDGE_BOTH,
@@ -99,17 +111,6 @@ class _TimingDiagramDualLabels:
         return element
 
 
-def _source_edge_colors(
-    config: PowerSeqConfig, lanes_by_port: dict[str, dict],
-) -> dict[str, str]:
-    """Lane 顯示名 -> 箭頭色。依 config.rails 中 input/output 的順序取色，與 lane 篩選無關。"""
-    colors: dict[str, str] = {}
-    lane_rails = [r for r in config.rails if r.seq_type in ("input", "output")]
-    for i, rail in enumerate(lane_rails):
-        lane = lanes_by_port.get(_port_for_rail(rail))
-        if lane:
-            colors[str(lane["name"])] = _EDGE_PALETTE[i % len(_EDGE_PALETTE)]
-    return colors
 
 
 def build_schemdraw_extended_edges(
@@ -134,6 +135,171 @@ def build_schemdraw_extended_edges(
     return edges
 
 
+def _rail_edge_colors(config: PowerSeqConfig) -> dict[str, str]:
+    """rail 名 -> 箭頭色：依 config.rails 中 input/output 的順序取色，與 lane 篩選與合併無關。"""
+    lane_rails = [r for r in config.rails if r.seq_type in ("input", "output")]
+    return {r.name: _EDGE_PALETTE[i % len(_EDGE_PALETTE)] for i, r in enumerate(lane_rails)}
+
+
+def _port_rails(config: PowerSeqConfig) -> dict[str, PowerRail]:
+    return {_port_for_rail(r): r for r in config.rails if r.seq_type in ("input", "output")}
+
+
+@dataclass(frozen=True)
+class SelectionRow:
+    """Nodes… 清單的一列：一個純量，或一個向量的一個 slice 群組（else 也是一組）。"""
+
+    label: str
+    members: tuple[PowerRail, ...]
+
+
+def _slice_list(head: PowerRail) -> list:
+    return head.wave_slices if head.seq_type == "input" else head.slices
+
+
+def _vector_slice_number(rail: PowerRail, name_to_rail: dict[str, PowerRail], params) -> int:
+    """向量元素所屬的 slice 群組編號（1 起算，ELSE_GROUP 為 else）。"""
+    head = name_to_rail[rail.group_base]
+    gv_row, gv_col = unflatten(rail.bit_index, rail.dim_params, params)
+    return slice_group_of(_slice_list(head), gv_row, gv_col)
+
+
+def _slice_row_label(head: PowerRail, number: int, params) -> str:
+    base = head.group_base
+    slices = _slice_list(head)
+    if not slices:
+        return base
+    if number == ELSE_GROUP:
+        axis = slices[0].axis
+        covered = {i for sg in slices if sg.axis == axis for i in sg.rows}
+        size = slice_axis_size(head.dim_params, axis, params)
+        rest = [i for i in range(size) if i not in covered]
+        return f"{base}  {slice_group_title('else', axis, rest)}"
+    group = slices[number - 1]
+    return f"{base}  {slice_group_title(slice_group_label(number - 1), group.axis, group.rows)}"
+
+
+def schemdraw_selection_rows(rails: list[PowerRail], parameters) -> list[SelectionRow]:
+    """Nodes… 清單的列：純量一列；向量每個 slice 群組一列（依序，else 最後）。"""
+    name_to_rail = rail_index(rails)
+    rows: list[SelectionRow] = []
+    for node in group_rails_into_nodes(rails):
+        head = node[0]
+        if head.group_base is None:
+            rows.append(SelectionRow(head.name, (head,)))
+            continue
+        numbers = [_vector_slice_number(rail, name_to_rail, parameters) for rail in node]
+        slice_count = len(_slice_list(head))
+        for number in [*range(1, slice_count + 1), ELSE_GROUP]:
+            members = tuple(rail for rail, n in zip(node, numbers) if n == number)
+            if members:
+                rows.append(SelectionRow(_slice_row_label(head, number, parameters), members))
+    return rows
+
+
+def _arrow_signatures(pending, rail_of_lane: dict[int, PowerRail]):
+    """每個 rail 的進出箭頭：(對方 rail, 來源步, 目標步)。"""
+    incoming: dict[str, set] = defaultdict(set)
+    outgoing: dict[str, set] = defaultdict(set)
+    for dep_step, out_step, dep_lane, out_lane, _kind in pending:
+        dep = rail_of_lane[id(dep_lane)].name
+        out = rail_of_lane[id(out_lane)].name
+        incoming[out].add((dep, dep_step, out_step))
+        outgoing[dep].add((out, dep_step, out_step))
+    return incoming, outgoing
+
+
+def _is_full_rectangle(head: PowerRail, members: list[PowerRail], params) -> bool:
+    coords = [unflatten(m.bit_index, head.dim_params, params) for m in members]
+    rows = {r for r, _ in coords}
+    cols = {c for _, c in coords}
+    return len(members) == len(rows) * len(cols)
+
+
+def _merged_lane_name(head: PowerRail, members: list[PowerRail], params) -> str:
+    """合併 lane 的名稱：每一維列出索引區間，例如 oOUT[0-1]、oOUT[0-1][0-3]。"""
+    prefix = "i" if head.seq_type == "input" else "o"
+    coords = [unflatten(m.bit_index, head.dim_params, params) for m in members]
+    rows = format_index_ranges([r for r, _ in coords])
+    if len(head.dim_params) == 1:
+        return f"{prefix}{head.group_base}[{rows}]"
+    cols = format_index_ranges([c for _, c in coords])
+    return f"{prefix}{head.group_base}[{rows}][{cols}]"
+
+
+def _schemdraw_lanes(config, result, include_rails, edge_kinds):
+    """Schemdraw 的 lane 與箭頭：同一 slice 內，波形與箭頭都相同的向量元素合併成一條 lane。
+
+    合併判斷用完整資料（不受 include_rails／edge_kinds 影響），名稱與顏色才不會隨篩選改變；
+    篩選只決定哪些合併後的 lane 與箭頭要畫。
+    """
+    params = config.parameters
+    signals, lanes = _build_export_lanes(config, result, include_rails)
+    pending = _collect_condition_edge_pending(config, result, lanes, edge_kinds=edge_kinds)
+    if not lanes:
+        return signals, pending, {}
+    _, full_lanes = _build_export_lanes(config, result, None)
+    full_pending = _collect_condition_edge_pending(config, result, full_lanes)
+    ports = _port_rails(config)
+    incoming, outgoing = _arrow_signatures(
+        full_pending, {id(lane): ports[port] for port, lane in full_lanes.items()},
+    )
+    name_to_rail = rail_index(config.rails)
+
+    groups: dict[object, list[PowerRail]] = {}
+    for rail in config.rails:
+        port = _port_for_rail(rail) if rail.seq_type in ("input", "output") else None
+        if port is None or port not in lanes:
+            continue
+        if rail.group_base is None or not rail.dim_params:
+            key: object = ("single", rail.name)
+        else:
+            key = (
+                _vector_slice_number(rail, name_to_rail, params),
+                full_lanes[port]["wave"],
+                frozenset(incoming[rail.name]),
+                frozenset(outgoing[rail.name]),
+            )
+        groups.setdefault(key, []).append(rail)
+
+    member_lists: list[list[PowerRail]] = []
+    for members in groups.values():
+        head = members[0]
+        if len(members) > 1 and len(head.dim_params) == 2 and not _is_full_rectangle(head, members, params):
+            member_lists.extend([m] for m in members)  # 非矩形無法用區間命名，逐元素畫
+        else:
+            member_lists.append(members)
+    order = {rail.name: i for i, rail in enumerate(config.rails)}
+    member_lists.sort(key=lambda ms: order[ms[0].name])
+
+    colors = _rail_edge_colors(config)
+    merged_signals: list[dict] = []
+    lane_of_rail: dict[str, dict] = {}
+    color_of_lane: dict[str, str] = {}
+    for members in member_lists:
+        head = members[0]
+        base_lane = lanes[_port_for_rail(head)]
+        name = base_lane["name"] if len(members) == 1 else _merged_lane_name(head, members, params)
+        lane = {**base_lane, "name": name}
+        merged_signals.append(lane)
+        color_of_lane[name] = colors[head.name]
+        for member in members:
+            lane_of_rail[member.name] = lane
+
+    filtered_rail = {id(lane): ports[port] for port, lane in lanes.items()}
+    remapped: list[ConditionEdgePending] = []
+    seen: set[tuple[int, int, str, str]] = set()
+    for dep_step, out_step, dep_lane, out_lane, kind in pending:
+        dep = lane_of_rail[filtered_rail[id(dep_lane)].name]
+        out = lane_of_rail[filtered_rail[id(out_lane)].name]
+        key = (dep_step, out_step, dep["name"], out["name"])
+        if key in seen:
+            continue
+        seen.add(key)
+        remapped.append((dep_step, out_step, dep, out, kind))
+    return merged_signals, remapped, color_of_lane
+
+
 def generate_schemdraw_doc(
     config: PowerSeqConfig,
     scenario: TimingScenario | None = None,
@@ -146,13 +312,10 @@ def generate_schemdraw_doc(
     scenario = scenario or default_scenario_for_config(config)
     result = simulate(config, scenario)
     steps = result.steps
-    signals, lanes_by_port = _build_export_lanes(config, result, include_rails)
-    pending = _collect_condition_edge_pending(
-        config, result, lanes_by_port, edge_kinds=edge_kinds,
+    signals, pending, source_colors = _schemdraw_lanes(
+        config, result, include_rails, edge_kinds,
     )
-    edges = build_schemdraw_extended_edges(
-        signals, pending, _source_edge_colors(config, lanes_by_port),
-    )
+    edges = build_schemdraw_extended_edges(signals, pending, source_colors)
 
     head_title = _head_title_from_filename(output_filename, config.module_name)
 

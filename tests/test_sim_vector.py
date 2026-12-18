@@ -99,22 +99,18 @@ def test_drawio_1d_all_reduction_bus_notation():
 
 
 def test_schemdraw_display_name_1d_single_bracket():
-    """1D 向量元素顯示名：保留 o 前綴、0-based 單中括號 oOUT[i]。"""
+    """1D 向量：保留 o 前綴、0-based 單中括號；同一 slice 內波形與箭頭都相同的元素合併成 oOUT[0-1]。"""
     doc = generate_schemdraw_doc(_vec_1d_config())
     names = [s["name"] for s in doc["signal"]]
-    assert "oOUT[0]" in names
-    assert "oOUT[1]" in names
+    assert "oOUT[0-1]" in names
     assert schemdraw_edges_forward_in_time(doc) == []
 
 
 def test_schemdraw_display_name_2d_unflattens_row_col():
-    """2D 向量元素顯示名：反扁平成 oOUT[row][col]（row-major、0-based）。"""
+    """2D 向量：名稱反扁平成 oOUT[row][col]（0-based）；四個元素相同且構成完整矩形時，列出兩維的索引區間。"""
     doc = generate_schemdraw_doc(_vec_2d_config())
     names = [s["name"] for s in doc["signal"]]
-    assert "oOUT[0][0]" in names
-    assert "oOUT[0][1]" in names
-    assert "oOUT[1][0]" in names
-    assert "oOUT[1][1]" in names
+    assert "oOUT[0-1][0-1]" in names
     assert schemdraw_edges_forward_in_time(doc) == []
 
 

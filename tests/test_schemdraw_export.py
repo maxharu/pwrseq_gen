@@ -7,6 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from core.config_models import (
+    ConditionConfig,
+    Parameter,
+    PowerRail,
+    PowerSeqConfig,
+    SliceGroup,
+)
+from core.timing_models import InputWaveSpec, TimingScenario
+from tests.vector_fixtures import dim_config, dim_group
 from timing.schemdraw_export import (
     _EDGE_PALETTE,
     _TimingDiagramDualLabels,
@@ -16,6 +25,7 @@ from timing.schemdraw_export import (
     render_schemdraw_png_bytes,
     render_schemdraw_svg_bytes,
     schemdraw_edges_forward_in_time,
+    schemdraw_selection_rows,
 )
 from timing.timing_export import TIMING_EDGE_HI_ONLY, TIMING_EDGE_LO_ONLY
 
@@ -335,3 +345,143 @@ def test_every_transition_of_a_signal_gets_its_arrow():
         ("iX", 12, "oB", 13),
     }
     assert schemdraw_edges_forward_in_time(doc) == []
+
+
+# ---- 同 slice 元素合併成一條 lane（每個 slice 一條；波形與箭頭都相同才合併） ----
+
+def _x_then_vector_out(n: int = 4, *, slices=None, dim_params=("N",)) -> PowerSeqConfig:
+    """X（純量輸入）；OUT 向量的每個元素 Hi = X（同一條件、無相對索引）。"""
+    sizes = {name: n for name in dim_params}
+    cond = ConditionConfig(
+        depends_on_hi_groups=[["X"]],
+        depends_on_hi_use_groups=[["level"]],
+        slices=slices or [],
+    )
+    rails = [PowerRail("X", seq_type="input")] + dim_group("OUT", "output", list(dim_params), sizes, cond)
+    return dim_config(rails, sizes)
+
+
+def _rel_offset_config(input_waves_differ: bool) -> tuple[PowerSeqConfig, TimingScenario]:
+    """IN[0..3] 輸入；OUT[i] Hi = IN[i-1]（相對索引）。input_waves_differ 決定 IN 的波形是否相同。"""
+    rel = {"row": {"kind": "specific", "index": "gv_row-1"}}
+    ins = dim_group("IN", "input", ["N"], {"N": 4})
+    outs = dim_group("OUT", "output", ["N"], {"N": 4}, cond=ConditionConfig(
+        depends_on_hi_groups=[["IN"]],
+        depends_on_hi_use_groups=[["level"]],
+        depends_on_hi_take_groups=[[rel]],
+    ))
+    cfg = dim_config(ins + outs, {"N": 4})
+    waves = (
+        ["011000000000", "000110000000", "000001100000", "000000011000"]
+        if input_waves_differ
+        else ["011000000000"] * 4
+    )
+    scenario = TimingScenario(
+        steps=16,
+        inputs={
+            f"IN[{i}]": InputWaveSpec(
+                hi_mode="custom", hi_wave=waves[i], lo_mode="custom", lo_wave="1001111111111111",
+            )
+            for i in range(4)
+        },
+    )
+    return cfg, scenario
+
+
+def test_identical_elements_in_one_slice_merge_into_one_lane():
+    cfg = _x_then_vector_out()
+    doc = generate_schemdraw_doc(cfg, _rise_at_2_scenario("X"))
+    assert [s["name"] for s in doc["signal"]] == ["iX", "oOUT[0-3]"]
+    assert _named_edges(doc) == {("iX", 2, "oOUT[0-3]", 3)}
+
+
+def test_merged_lane_draws_each_arrow_once():
+    doc = generate_schemdraw_doc(_x_then_vector_out(), _rise_at_2_scenario("X"))
+    assert len(doc["edge"]) == 1
+
+
+def test_elements_with_different_waves_stay_separate_lanes():
+    cfg, scenario = _rel_offset_config(input_waves_differ=True)
+    names = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
+    for name in ("oOUT[0]", "oOUT[1]", "oOUT[2]", "oOUT[3]"):
+        assert name in names
+    assert not any("-" in name for name in names if name.startswith("oOUT"))
+
+
+def test_same_wave_but_different_arrow_sources_stay_separate_lanes():
+    """IN 全部同波形，OUT[1..3] 波形相同但箭頭分別來自 IN[0]／IN[1]／IN[2]：不可合併。"""
+    cfg, scenario = _rel_offset_config(input_waves_differ=False)
+    names = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
+    assert "oOUT[1]" in names and "oOUT[2]" in names and "oOUT[3]" in names
+
+
+def test_slice_boundary_keeps_a_slice_and_else_in_separate_lanes():
+    """row 0 是 slice A，其餘是 else；兩組條件與波形都相同，但不同 slice 不可合併。"""
+    slices = [SliceGroup(rows=[0], axis="row", cond=ConditionConfig(
+        depends_on_hi_groups=[["X"]], depends_on_hi_use_groups=[["level"]]))]
+    doc = generate_schemdraw_doc(_x_then_vector_out(slices=slices), _rise_at_2_scenario("X"))
+    names = [s["name"] for s in doc["signal"]]
+    assert names == ["iX", "oOUT[0]", "oOUT[1-3]"]
+
+
+def test_two_dimensional_merge_names_both_index_ranges():
+    cfg = _x_then_vector_out(2, dim_params=("R", "C"))
+    cfg.parameters = [Parameter("R", 2), Parameter("C", 2)]
+    doc = generate_schemdraw_doc(cfg, _rise_at_2_scenario("X"))
+    assert [s["name"] for s in doc["signal"]] == ["iX", "oOUT[0-1][0-1]"]
+
+
+def test_merged_lane_name_does_not_depend_on_lane_filter():
+    cfg = _x_then_vector_out()
+    scenario = _rise_at_2_scenario("X")
+    full = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
+    subset = generate_schemdraw_doc(
+        cfg, scenario, include_rails=frozenset({"OUT[0]", "OUT[1]", "OUT[2]", "OUT[3]"}),
+    )
+    assert "oOUT[0-3]" in full
+    assert [s["name"] for s in subset["signal"]] == ["oOUT[0-3]"]
+
+
+def test_merged_lane_takes_the_color_of_its_first_member():
+    doc = generate_schemdraw_doc(_x_then_vector_out(), _rise_at_2_scenario("X"))
+    assert _edge_colors(doc) == {("iX", "oOUT[0-3]"): _EDGE_PALETTE[0]}
+
+
+def test_input_vector_elements_without_consumers_merge_and_consumed_ones_do_not():
+    ins = dim_group("IN", "input", ["N"], {"N": 4})
+    out = PowerRail("OUT", seq_type="output", depends_on_hi_groups=[["IN[0]"]],
+                    depends_on_hi_use_groups=[["level"]])
+    cfg = dim_config(ins + [out], {"N": 4})
+    scenario = _rise_at_2_scenario(*[f"IN[{i}]" for i in range(4)])
+    names = [s["name"] for s in generate_schemdraw_doc(cfg, scenario)["signal"]]
+    assert names == ["iIN[0]", "iIN[1-3]", "oOUT"]
+
+
+# ---- Nodes… 的勾選單位：每個 slice 群組一列（純量仍一列一個） ----
+
+def test_selection_rows_for_vector_without_slices_is_one_row():
+    rails = dim_group("VOUT", "output", ["N"], {"N": 3}) + [PowerRail("EN", seq_type="input")]
+    rows = schemdraw_selection_rows(rails, dim_config(rails, {"N": 3}).parameters)
+    assert [row.label for row in rows] == ["VOUT", "EN"]
+    assert [tuple(m.name for m in row.members) for row in rows] == [
+        ("VOUT[0]", "VOUT[1]", "VOUT[2]"), ("EN",),
+    ]
+
+
+def test_selection_rows_follow_slice_groups_then_else():
+    slices = [SliceGroup(rows=[0], axis="row", cond=ConditionConfig(
+        depends_on_hi_groups=[["X"]], depends_on_hi_use_groups=[["level"]]))]
+    rails = [PowerRail("X", seq_type="input")] + dim_group(
+        "OUT", "output", ["N"], {"N": 4}, ConditionConfig(slices=slices))
+    rows = schemdraw_selection_rows(rails, dim_config(rails, {"N": 4}).parameters)
+    assert [row.label for row in rows] == ["X", "OUT  A (row 0)", "OUT  else (row 1-3)"]
+    assert [m.name for m in rows[1].members] == ["OUT[0]"]
+    assert [m.name for m in rows[2].members] == ["OUT[1]", "OUT[2]", "OUT[3]"]
+
+
+def test_selection_row_of_two_dimensional_vector_is_one_row_per_slice_not_per_row():
+    sizes = {"R": 2, "C": 2}
+    rails = dim_group("VOUT", "output", ["R", "C"], sizes)
+    rows = schemdraw_selection_rows(rails, dim_config(rails, sizes).parameters)
+    assert [row.label for row in rows] == ["VOUT"]
+    assert len(rows[0].members) == 4

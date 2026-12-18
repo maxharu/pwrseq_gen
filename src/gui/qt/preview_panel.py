@@ -19,7 +19,6 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QFont, QImage, QMouseEvent, QPainter, QPixmap, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -39,9 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 from codegen import generate_c, generate_verilog
-from core.config_edit import group_rails_into_nodes
 from core.config_models import Parameter, PowerRail, PowerSeqConfig, build_timing_scenario
-from core.param_expr import ParamExprError, eval_width
 from core.timing_models import norm_hscale
 from core.validator import validate
 from gui.preferences import PREVIEW_FONT_SIZE_DEFAULT, PREVIEW_FONT_SIZES
@@ -50,9 +47,11 @@ from timing import (
     TIMING_EDGE_BOTH,
     TIMING_EDGE_HI_ONLY,
     TIMING_EDGE_LO_ONLY,
+    SelectionRow,
     TimingExportOptions,
     generate_schemdraw_doc,
     render_schemdraw_svg_bytes,
+    schemdraw_selection_rows,
 )
 
 PREVIEW_FONT_FAMILY = "Consolas"
@@ -178,16 +177,15 @@ class _NameLabel(QLabel):
         super().mouseReleaseEvent(event)
 
 
-# 清單是一張格狀表：0 checkbox、1 名稱、2 row 文字（2 維）、3 起為元素欄；所有群組共用欄位，故會對齊。
-_ROW_LABEL_COLUMN = 2
-_ELEMENT_COLUMN = 3
-
-# 搜尋符合的元素以半透明底色標示（深淺色主題下都可讀）。
+# 搜尋符合的列以半透明底色標示（深淺色主題下都可讀）。
 _MATCH_STYLE = "background-color: rgba(255, 210, 60, 110);"
 
 
 class _NodeSelectionDialog(QDialog):
-    """Apply 把目前勾選回報給 on_apply 並保持開啟；Cancel／關閉不回報，放棄上次 Apply 之後的變更。"""
+    """Apply 把目前勾選回報給 on_apply 並保持開啟；Cancel／關閉不回報，放棄上次 Apply 之後的變更。
+
+    清單一列一個勾選單位：純量一列；向量每個 slice 群組一列（else 也是一組）。
+    """
 
     def __init__(
         self,
@@ -202,13 +200,9 @@ class _NodeSelectionDialog(QDialog):
         self.setWindowTitle("Schemdraw Preview — Select Nodes")
         self.setMinimumSize(420, 480)
         self._on_apply = on_apply
-        self._parameters = parameters
-        self._rails = list(rails)
+        self._rows: list[SelectionRow] = schemdraw_selection_rows(list(rails), parameters)
         self._checks: list[LinkedBitCheckBox] = []
-        # 搜尋標示的目標（元素的 checkbox；純量則是名稱欄，因為它的 checkbox 沒有文字）。
-        self._highlights: list[QWidget] = []
-        # 群組 checkbox（1 維一個、2 維每行一個）與它控制的元素在 _checks 中的索引。
-        self._headers: list[tuple[QCheckBox, list[int]]] = []
+        self._labels: list[_NameLabel] = []
         self._anchor_index = 0
         self._edge_buttons: dict[str, QRadioButton] = {}
 
@@ -261,13 +255,8 @@ class _NodeSelectionDialog(QDialog):
         self.scroll.setWidget(self.rows_host)
         layout.addWidget(self.scroll, stretch=1)
 
-        selected_rails = options.include_rails
-        for node in group_rails_into_nodes(self._rails):
-            head = node[0]
-            if getattr(head, "group_base", None) is None:
-                self._add_scalar(head, selected_rails)
-            else:
-                self._add_group(node, selected_rails)
+        for index, row in enumerate(self._rows):
+            self._add_row(index, row, options.include_rails)
         self.rows_layout.setRowStretch(self.rows_layout.rowCount(), 1)
 
         buttons = QDialogButtonBox(
@@ -279,7 +268,6 @@ class _NodeSelectionDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Apply).clicked.connect(self._apply)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self._sync_headers()
         self._update_count()
 
     def _apply(self) -> None:
@@ -287,11 +275,30 @@ class _NodeSelectionDialog(QDialog):
         if options is not None:
             self._on_apply(options)
 
+    def _add_row(self, index: int, row: SelectionRow, selected: frozenset[str]) -> None:
+        checkbox = LinkedBitCheckBox("", self.rows_host)
+        checkbox.setObjectName(f"schemdrawNode-{index}")
+        checkbox.setChecked(all(member.name in selected for member in row.members))
+        label = _NameLabel(row.label, self.rows_host)
+        checkbox.toggled.connect(lambda checked, i=index: self._node_toggled(i, checked))
+        checkbox.shiftClicked.connect(lambda i=index: self._shift_select_nodes(i))
+        label.activated.connect(
+            lambda shift, i=index: self._shift_select_nodes(i) if shift else self._toggle_row(i)
+        )
+        self._checks.append(checkbox)
+        self._labels.append(label)
+        line = self.rows_layout.rowCount()
+        self.rows_layout.addWidget(checkbox, line, 0)
+        self.rows_layout.addWidget(label, line, 1)
+
+    def _toggle_row(self, index: int) -> None:
+        if self._checks[index].isEnabled():
+            self._checks[index].toggle()
+
     def _node_toggled(self, index: int, checked: bool) -> None:
         if not 0 <= index < len(self._checks) or checked != self._checks[index].isChecked():
             return
         self._anchor_index = index
-        self._sync_headers()
         self._update_count()
 
     def _shift_select_nodes(self, index: int) -> None:
@@ -304,136 +311,29 @@ class _NodeSelectionDialog(QDialog):
                 continue
             with QSignalBlocker(self._checks[selected]):
                 self._checks[selected].setChecked(checked)
-        self._sync_headers()
         self._update_count()
 
     def _matches(self, index: int) -> bool:
         query = self.search.text().strip().casefold()
         if not query:
             return True
-        rail = self._rails[index]
-        return query in rail.name.casefold() or query in rail.seq_type.casefold()
+        return any(
+            query in member.name.casefold() or query in member.seq_type.casefold()
+            for member in self._rows[index].members
+        )
 
     def _apply_filter(self, _query: str) -> None:
         searching = bool(self.search.text().strip())
-        for index, widget in enumerate(self._highlights):
-            widget.setStyleSheet(_MATCH_STYLE if searching and self._matches(index) else "")
-        self._sync_headers()
+        for index, label in enumerate(self._labels):
+            matched = self._matches(index)
+            label.setStyleSheet(_MATCH_STYLE if searching and matched else "")
+            self._checks[index].setEnabled(matched)
 
     def _set_filtered(self, selected: bool) -> None:
         for index, checkbox in enumerate(self._checks):
             if self._matches(index):
                 checkbox.setChecked(selected)
-        self._sync_headers()
         self._update_count()
-
-    def _make_checkbox(
-        self,
-        rail: PowerRail,
-        text: str,
-        selected_rails: frozenset[str],
-        highlight: QWidget | None = None,
-    ) -> LinkedBitCheckBox:
-        checkbox = LinkedBitCheckBox(text, self.rows_host)
-        index = len(self._checks)
-        checkbox.setObjectName(f"schemdrawNode-{index}")
-        checkbox.setChecked(rail.name in selected_rails)
-        checkbox.toggled.connect(
-            lambda checked, selected=index: self._node_toggled(selected, checked)
-        )
-        checkbox.shiftClicked.connect(
-            lambda selected=index: self._shift_select_nodes(selected)
-        )
-        self._checks.append(checkbox)
-        self._highlights.append(highlight if highlight is not None else checkbox)
-        return checkbox
-
-    def _add_scalar(self, rail: PowerRail, selected_rails: frozenset[str]) -> None:
-        row = self.rows_layout.rowCount()
-        label = _NameLabel(rail.name, self.rows_host)
-        checkbox = self._make_checkbox(rail, "", selected_rails, highlight=label)
-        index = len(self._checks) - 1
-        label.activated.connect(
-            lambda shift: self._shift_select_nodes(index) if shift else checkbox.toggle()
-        )
-        self.rows_layout.addWidget(checkbox, row, 0)
-        self.rows_layout.addWidget(label, row, 1)
-
-    def _add_header(self, row: int, base: str, indices: list[int]) -> None:
-        """群組 checkbox（欄 0）與訊號名（欄 1）；它只控制 indices 那些元素。"""
-        entry = len(self._headers)
-        header = QCheckBox(self.rows_host)
-        header.setObjectName(f"schemdrawGroup-{base}")
-        header.setTristate(True)
-        header.clicked.connect(lambda _checked=False, entry=entry: self._header_clicked(entry))
-        self._headers.append((header, indices))
-        name = _NameLabel(base, self.rows_host)
-        name.activated.connect(lambda _shift=False: header.click())
-        self.rows_layout.addWidget(header, row, 0)
-        self.rows_layout.addWidget(name, row, 1)
-
-    def _add_group(self, node: list[PowerRail], selected_rails: frozenset[str]) -> None:
-        """向量群組：1 維整組一行、checkbox 控制整組；2 維每個 row 一行、行首 checkbox 只控制該行。"""
-        base = node[0].group_base
-        first = len(self._checks)
-        dims = list(node[0].dim_params or [])
-        cols = self._column_count(node, dims)
-        if cols is None:
-            row = self.rows_layout.rowCount()
-            self._add_header(row, base, list(range(first, first + len(node))))
-            for offset, rail in enumerate(node):
-                label = f"row{offset}" if len(dims) == 1 else f"[{offset}]"
-                checkbox = self._make_checkbox(rail, label, selected_rails)
-                self.rows_layout.addWidget(checkbox, row, _ELEMENT_COLUMN + offset)
-            return
-        for row_index in range(len(node) // cols):
-            row = self.rows_layout.rowCount()
-            start = first + row_index * cols
-            self._add_header(row, base, list(range(start, start + cols)))
-            self.rows_layout.addWidget(QLabel(f"row{row_index}", self.rows_host), row, _ROW_LABEL_COLUMN)
-            for col in range(cols):
-                checkbox = self._make_checkbox(node[row_index * cols + col], f"col{col}", selected_rails)
-                self.rows_layout.addWidget(checkbox, row, _ELEMENT_COLUMN + col)
-
-    def _column_count(self, node: list[PowerRail], dims: list[str]) -> int | None:
-        """2 維且能以 parameter 求出列數、整除元素數時回傳每列的欄數；否則 None（退回一行排完）。"""
-        if len(dims) != 2:
-            return None
-        try:
-            rows = eval_width(dims[0], self._parameters)
-        except ParamExprError:
-            return None
-        if rows <= 0 or len(node) % rows:
-            return None
-        return len(node) // rows
-
-    def _header_clicked(self, entry: int) -> None:
-        _header, indices = self._headers[entry]
-        targets = [index for index in indices if self._matches(index)]
-        if not targets:
-            return
-        # 依元素目前狀態決定方向（不看 header 已被 Qt 切換過的狀態）：未全選就全選，已全選就全取消。
-        checked = not all(self._checks[index].isChecked() for index in targets)
-        for index in targets:
-            with QSignalBlocker(self._checks[index]):
-                self._checks[index].setChecked(checked)
-        self._sync_headers()
-        self._update_count()
-
-    def _sync_headers(self) -> None:
-        """依各自控制的元素（符合搜尋者）更新群組 checkbox：全選打勾、部分半選、全未選空白；沒有符合者時停用。"""
-        for header, indices in self._headers:
-            targets = [index for index in indices if self._matches(index)]
-            states = [self._checks[index].isChecked() for index in (targets or indices)]
-            if all(states):
-                state = Qt.CheckState.Checked
-            elif not any(states):
-                state = Qt.CheckState.Unchecked
-            else:
-                state = Qt.CheckState.PartiallyChecked
-            header.setEnabled(bool(targets))
-            with QSignalBlocker(header):
-                header.setCheckState(state)
 
     def _update_count(self) -> None:
         selected = sum(checkbox.isChecked() for checkbox in self._checks)
@@ -441,9 +341,10 @@ class _NodeSelectionDialog(QDialog):
 
     def export_options(self) -> TimingExportOptions | None:
         selected = frozenset(
-            rail.name
-            for rail, checkbox in zip(self._rails, self._checks)
+            member.name
+            for row, checkbox in zip(self._rows, self._checks)
             if checkbox.isChecked()
+            for member in row.members
         )
         if not selected:
             QMessageBox.warning(self, "No Nodes Selected", "Select at least one node.")
