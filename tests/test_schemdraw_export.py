@@ -458,34 +458,44 @@ def test_input_vector_elements_without_consumers_merge_and_consumed_ones_do_not(
     assert names == ["iIN[0]", "iIN[1-3]", "oOUT"]
 
 
-# ---- Nodes… 的勾選單位：每個 slice 群組一列（純量仍一列一個） ----
+# ---- Nodes… 的勾選單位：一個訊號一筆；向量依第一維（row）分組供逐 row 勾選 ----
 
-def test_selection_rows_for_vector_without_slices_is_one_row():
+def test_selection_row_of_scalar_has_no_rows():
+    rails = [PowerRail("EN", seq_type="input")]
+    (row,) = schemdraw_selection_rows(rails, dim_config(rails).parameters)
+    assert row.label == "EN"
+    assert [m.name for m in row.members] == ["EN"]
+    assert row.row_members == ()
+
+
+def test_selection_row_of_one_dimensional_vector_has_one_row_per_element():
     rails = dim_group("VOUT", "output", ["N"], {"N": 3}) + [PowerRail("EN", seq_type="input")]
     rows = schemdraw_selection_rows(rails, dim_config(rails, {"N": 3}).parameters)
     assert [row.label for row in rows] == ["VOUT", "EN"]
-    assert [tuple(m.name for m in row.members) for row in rows] == [
-        ("VOUT[0]", "VOUT[1]", "VOUT[2]"), ("EN",),
+    assert [m.name for m in rows[0].members] == ["VOUT[0]", "VOUT[1]", "VOUT[2]"]
+    assert [[m.name for m in r] for r in rows[0].row_members] == [
+        ["VOUT[0]"], ["VOUT[1]"], ["VOUT[2]"],
     ]
 
 
-def test_selection_rows_follow_slice_groups_then_else():
+def test_selection_row_of_two_dimensional_vector_groups_columns_into_rows():
+    sizes = {"R": 2, "C": 3}
+    rails = dim_group("VOUT", "output", ["R", "C"], sizes)
+    rows = schemdraw_selection_rows(rails, dim_config(rails, sizes).parameters)
+    assert [row.label for row in rows] == ["VOUT"]
+    assert [[m.name for m in r] for r in rows[0].row_members] == [
+        ["VOUT[0]", "VOUT[1]", "VOUT[2]"], ["VOUT[3]", "VOUT[4]", "VOUT[5]"],
+    ]
+
+
+def test_slice_groups_do_not_split_a_selection_row():
     slices = [SliceGroup(rows=[0], axis="row", cond=ConditionConfig(
         depends_on_hi_groups=[["X"]], depends_on_hi_use_groups=[["level"]]))]
     rails = [PowerRail("X", seq_type="input")] + dim_group(
         "OUT", "output", ["N"], {"N": 4}, ConditionConfig(slices=slices))
     rows = schemdraw_selection_rows(rails, dim_config(rails, {"N": 4}).parameters)
-    assert [row.label for row in rows] == ["X", "OUT  A (row 0)", "OUT  else (row 1-3)"]
-    assert [m.name for m in rows[1].members] == ["OUT[0]"]
-    assert [m.name for m in rows[2].members] == ["OUT[1]", "OUT[2]", "OUT[3]"]
-
-
-def test_selection_row_of_two_dimensional_vector_is_one_row_per_slice_not_per_row():
-    sizes = {"R": 2, "C": 2}
-    rails = dim_group("VOUT", "output", ["R", "C"], sizes)
-    rows = schemdraw_selection_rows(rails, dim_config(rails, sizes).parameters)
-    assert [row.label for row in rows] == ["VOUT"]
-    assert len(rows[0].members) == 4
+    assert [row.label for row in rows] == ["X", "OUT"]
+    assert len(rows[1].row_members) == 4
 
 
 def _same_index_config() -> tuple[PowerSeqConfig, TimingScenario]:

@@ -17,12 +17,8 @@ from dataclasses import dataclass
 from core.config_edit import group_rails_into_nodes
 from core.config_models import PowerRail, PowerSeqConfig, rail_index
 from core.slice_assign import (
-    ELSE_GROUP,
     format_index_ranges,
-    slice_axis_size,
-    slice_group_label,
     slice_group_of,
-    slice_group_title,
 )
 from core.timing_models import TimingScenario, norm_hscale
 from core.vector_lower import unflatten
@@ -154,10 +150,15 @@ def _port_rails(config: PowerSeqConfig) -> dict[str, PowerRail]:
 
 @dataclass(frozen=True)
 class SelectionRow:
-    """Nodes… 清單的一列：一個純量，或一個向量的一個 slice 群組（else 也是一組）。"""
+    """Nodes… 清單的一筆：一個純量，或一個向量。
+
+    row_members 依第一維（row）分組，供逐 row 勾選：1 維每個元素一個 row，2 維每個 row 含其所有 col；
+    純量為空。members 是全部成員。slice 不影響分組。
+    """
 
     label: str
     members: tuple[PowerRail, ...]
+    row_members: tuple[tuple[PowerRail, ...], ...] = ()
 
 
 def _slice_list(head: PowerRail) -> list:
@@ -171,36 +172,20 @@ def _vector_slice_number(rail: PowerRail, name_to_rail: dict[str, PowerRail], pa
     return slice_group_of(_slice_list(head), gv_row, gv_col)
 
 
-def _slice_row_label(head: PowerRail, number: int, params) -> str:
-    base = head.group_base
-    slices = _slice_list(head)
-    if not slices:
-        return base
-    if number == ELSE_GROUP:
-        axis = slices[0].axis
-        covered = {i for sg in slices if sg.axis == axis for i in sg.rows}
-        size = slice_axis_size(head.dim_params, axis, params)
-        rest = [i for i in range(size) if i not in covered]
-        return f"{base}  {slice_group_title('else', axis, rest)}"
-    group = slices[number - 1]
-    return f"{base}  {slice_group_title(slice_group_label(number - 1), group.axis, group.rows)}"
-
-
 def schemdraw_selection_rows(rails: list[PowerRail], parameters) -> list[SelectionRow]:
-    """Nodes… 清單的列：純量一列；向量每個 slice 群組一列（依序，else 最後）。"""
-    name_to_rail = rail_index(rails)
+    """Nodes… 清單的筆：純量與向量各一筆；向量另依第一維（row）分組。"""
     rows: list[SelectionRow] = []
     for node in group_rails_into_nodes(rails):
         head = node[0]
         if head.group_base is None:
             rows.append(SelectionRow(head.name, (head,)))
             continue
-        numbers = [_vector_slice_number(rail, name_to_rail, parameters) for rail in node]
-        slice_count = len(_slice_list(head))
-        for number in [*range(1, slice_count + 1), ELSE_GROUP]:
-            members = tuple(rail for rail, n in zip(node, numbers) if n == number)
-            if members:
-                rows.append(SelectionRow(_slice_row_label(head, number, parameters), members))
+        by_row: dict[int, list[PowerRail]] = {}
+        for rail in node:
+            row = unflatten(rail.bit_index, rail.dim_params, parameters)[0] if rail.dim_params else rail.bit_index
+            by_row.setdefault(row, []).append(rail)
+        row_members = tuple(tuple(by_row[row]) for row in sorted(by_row))
+        rows.append(SelectionRow(head.group_base, tuple(node), row_members))
     return rows
 
 

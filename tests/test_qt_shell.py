@@ -39,7 +39,6 @@ from PySide6.QtWidgets import (
 from core.config_edit import set_group_metadata
 from core.config_models import (
     DEFAULT_PULSE,
-    ConditionConfig,
     Parameter,
     PowerRail,
     PowerSeqConfig,
@@ -377,117 +376,179 @@ def _dialog_with_rails(window, rails, parameters, selected=None):
     return dialog
 
 
-def _sliced_vector(base, n, slice_rows):
-    """1 維向量 base[0..n-1]；slice_rows 之外的索引落在 else。"""
-    slices = [SliceGroup(rows=list(slice_rows), axis="row", cond=ConditionConfig(
-        depends_on_hi_groups=[["EN"]], depends_on_hi_use_groups=[["level"]]))]
-    return dim_group(base, "output", ["N"], {"N": n}, ConditionConfig(slices=slices))
-
-
 def _name_label(dialog, text):
     return next((label for label in dialog.findChildren(QLabel) if label.text() == text), None)
 
 
-def test_vector_without_slices_is_one_row_named_after_it(window):
+def _states(checks):
+    return [check.checkState() == Qt.CheckState.Checked for check in checks]
+
+
+def test_vector_line_has_a_name_checkbox_and_one_checkbox_per_row(window):
     rails = dim_vector("VOUT", "output", n=3) + [PowerRail("EN", seq_type="input")]
     dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters)
 
-    assert len(dialog._checks) == 2
-    assert len(dialog.findChildren(QCheckBox)) == 2
+    assert len(dialog._checks) == 2  # VOUT、EN 各一個名稱勾選框
+    assert [check.text() for check in dialog._row_checks[0]] == ["row0", "row1", "row2"]
+    assert dialog._row_checks[1] == []  # 純量沒有 row
     assert _name_label(dialog, "VOUT") is not None
     assert _name_label(dialog, "EN") is not None
     assert _name_label(dialog, "[input] EN") is None  # 純量不顯示類型前綴，與向量一致
     dialog.close()
 
 
-def test_slice_groups_get_one_row_each_labelled_with_their_range(window):
-    rails = _sliced_vector("VOUT", 4, [0])
-    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 4}).parameters)
-
-    assert len(dialog._checks) == 2
-    assert _name_label(dialog, "VOUT  A (row 0)") is not None
-    assert _name_label(dialog, "VOUT  else (row 1-3)") is not None
-    dialog.close()
-
-
-def test_checking_a_slice_row_reports_all_of_its_elements(window):
-    rails = _sliced_vector("VOUT", 4, [0])
+def test_checking_one_row_reports_only_that_rows_elements(window):
+    rails = dim_vector("VOUT", "output", n=4)
     dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 4}).parameters, selected=[])
 
-    QTest.mouseClick(_name_label(dialog, "VOUT  else (row 1-3)"), Qt.MouseButton.LeftButton)
+    dialog._row_checks[0][1].click()
 
-    assert dialog.export_options().include_rails == frozenset({"VOUT[1]", "VOUT[2]", "VOUT[3]"})
+    assert dialog.export_options().include_rails == frozenset({"VOUT[1]"})
     dialog.close()
 
 
-def test_slice_row_is_checked_only_when_all_of_its_elements_are_selected(window):
-    rails = _sliced_vector("VOUT", 4, [0])
+def test_name_checkbox_selects_and_clears_every_row(window):
+    rails = dim_vector("VOUT", "output", n=3)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters, selected=[])
+
+    dialog._checks[0].click()
+    assert _states(dialog._row_checks[0]) == [True, True, True]
+    dialog._checks[0].click()
+    assert _states(dialog._row_checks[0]) == [False, False, False]
+    dialog.close()
+
+
+def test_name_checkbox_is_partial_when_only_some_rows_are_checked(window):
+    rails = dim_vector("VOUT", "output", n=3)
     dialog = _dialog_with_rails(
-        window, rails, dim_config(rails, {"N": 4}).parameters, selected=["VOUT[0]"]
+        window, rails, dim_config(rails, {"N": 3}).parameters, selected=["VOUT[0]"]
     )
 
-    assert [check.isChecked() for check in dialog._checks] == [True, False]
+    assert dialog._checks[0].checkState() == Qt.CheckState.PartiallyChecked
+    dialog._checks[0].click()  # 部分勾選 → 全勾
+    assert _states(dialog._row_checks[0]) == [True, True, True]
+    assert dialog._checks[0].checkState() == Qt.CheckState.Checked
+    dialog._row_checks[0][2].click()
+    assert dialog._checks[0].checkState() == Qt.CheckState.PartiallyChecked
     dialog.close()
 
 
-def test_two_dimensional_vector_is_one_row_not_one_per_element(window):
-    sizes = {"R": 2, "C": 2}
+def test_clicking_a_vector_name_toggles_all_of_its_rows(window):
+    rails = dim_vector("VOUT", "output", n=3)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters, selected=[])
+
+    QTest.mouseClick(_name_label(dialog, "VOUT"), Qt.MouseButton.LeftButton)
+
+    assert _states(dialog._row_checks[0]) == [True, True, True]
+    dialog.close()
+
+
+def test_two_dimensional_vector_has_one_checkbox_per_row_covering_its_columns(window):
+    sizes = {"R": 2, "C": 3}
     rails = dim_group("VOUT", "output", ["R", "C"], sizes)
-    dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters, selected=[])
 
-    assert len(dialog._checks) == 1
-    assert len(dialog.findChildren(QCheckBox)) == 1
-    assert _name_label(dialog, "VOUT") is not None
+    assert [check.text() for check in dialog._row_checks[0]] == ["row0", "row1"]
+    dialog._row_checks[0][1].click()
+
+    assert dialog.export_options().include_rails == frozenset({"VOUT[3]", "VOUT[4]", "VOUT[5]"})
     dialog.close()
 
 
-def test_search_highlights_the_row_containing_a_matching_element(window):
-    rails = _sliced_vector("VOUT", 4, [0]) + [PowerRail("EN", seq_type="input")]
-    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 4}).parameters)
-    dialog.search.setText("VOUT[2]")
+def test_row_checkboxes_align_in_the_same_column_across_vectors(window):
+    rails = dim_group("A", "output", ["N"], {"N": 2}) + dim_group("B", "output", ["M"], {"M": 3})
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2, "M": 3}).parameters)
+    QApplication.processEvents()
 
-    assert "background-color" in _name_label(dialog, "VOUT  else (row 1-3)").styleSheet()
-    assert "background-color" not in _name_label(dialog, "VOUT  A (row 0)").styleSheet()
-    assert "background-color" not in _name_label(dialog, "EN").styleSheet()
+    a, b = dialog._row_checks
+    assert a[0].x() == b[0].x()
+    assert a[1].x() == b[1].x()
+    assert a[0].x() < a[1].x() < b[2].x()
+    dialog.close()
+
+
+def test_many_rows_scroll_horizontally(window):
+    rails = dim_vector("VOUT", "output", n=40)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 40}).parameters)
+    dialog.resize(420, 400)
+    QApplication.processEvents()
+
+    assert dialog.scroll.horizontalScrollBar().maximum() > 0
+    dialog.close()
+
+
+def test_search_enables_only_rows_with_a_matching_element(window):
+    rails = (
+        dim_vector("A", "output", n=4) + dim_vector("B", "output", n=4)
+        + [PowerRail("S", seq_type="input")]
+    )
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 4}).parameters)
+    dialog.search.setText("A[2]")
+
+    assert [check.isEnabled() for check in dialog._row_checks[0]] == [False, False, True, False]
+    assert dialog._checks[0].isEnabled()
+    assert not any(check.isEnabled() for check in dialog._row_checks[1])
+    assert not dialog._checks[1].isEnabled()
+    assert not dialog._checks[2].isEnabled()
+    assert "background-color" in _name_label(dialog, "A").styleSheet()
+    assert "background-color" not in _name_label(dialog, "B").styleSheet()
+    dialog.close()
+
+
+def test_search_matches_two_dimensional_elements_by_their_displayed_names(window):
+    sizes = {"R": 2, "C": 2}
+    rails = dim_group("BUS", "output", ["R", "C"], sizes)
+    dialog = _dialog_with_rails(window, rails, dim_config(rails, sizes).parameters)
+    dialog.search.setText("BUS[1]")
+
+    assert [check.isEnabled() for check in dialog._row_checks[0]] == [False, True]
     dialog.close()
 
 
 def test_all_and_none_only_touch_rows_matching_search(window):
-    rails = dim_vector("A", "output", n=2) + dim_vector("B", "output", n=2)
-    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters, selected=[])
-    dialog.search.setText("B")
-
+    rails = dim_vector("A", "output", n=4) + dim_vector("B", "output", n=4)
+    dialog = _dialog_with_rails(
+        window, rails, dim_config(rails, {"N": 4}).parameters, selected=["A[0]"]
+    )
+    dialog.search.setText("B[1]")
     all_button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "All")
-    all_button.click()
+    none_button = next(b for b in dialog.findChildren(QPushButton) if b.text() == "None")
 
-    assert [check.isChecked() for check in dialog._checks] == [False, True]
+    all_button.click()
+    assert _states(dialog._row_checks[0]) == [True, False, False, False]
+    assert _states(dialog._row_checks[1]) == [False, True, False, False]
+
+    none_button.click()
+    assert _states(dialog._row_checks[0]) == [True, False, False, False]
+    assert _states(dialog._row_checks[1]) == [False, False, False, False]
     dialog.close()
 
 
-def test_shift_range_crosses_rows_and_skips_rows_not_matching_search(window):
+def test_shift_range_crosses_vectors_and_skips_those_not_matching_search(window):
     rails = (
         dim_vector("A", "output", n=2)
         + [PowerRail("S", seq_type="input")]
         + dim_vector("B", "output", n=2)
     )
     dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters, selected=[])
+    dialog._checks[0].click()  # 錨點：A
     dialog.search.setText("B")
-    dialog._checks[0].setChecked(True)  # 錨點：不符合搜尋的列仍可直接勾選
 
     dialog._shift_select_nodes(2)
 
-    assert [check.isChecked() for check in dialog._checks] == [True, False, True]
+    assert _states(dialog._checks) == [True, False, True]
     dialog.close()
 
 
-def test_row_is_disabled_when_search_matches_none_of_its_elements(window):
-    rails = _sliced_vector("A", 2, [0]) + [PowerRail("S", seq_type="input")]
-    dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 2}).parameters)
-    dialog.search.setText("S")
+def test_count_label_counts_elements(window):
+    rails = dim_vector("VOUT", "output", n=4) + [PowerRail("EN", seq_type="input")]
+    dialog = _dialog_with_rails(
+        window, rails, dim_config(rails, {"N": 4}).parameters, selected=["VOUT[0]", "VOUT[1]"]
+    )
 
-    assert not dialog._checks[0].isEnabled()
-    assert not dialog._checks[1].isEnabled()
-    assert dialog._checks[2].isEnabled()
+    assert dialog.count_label.text() == "2 / 5 nodes selected"
+    dialog._row_checks[0][2].click()
+    assert dialog.count_label.text() == "3 / 5 nodes selected"
     dialog.close()
 
 
@@ -512,6 +573,7 @@ def test_name_label_fits_its_full_text(window):
     assert label is not None
     assert label.width() >= label.sizeHint().width()
     dialog.close()
+
 
 def _two_node_project(tmp_path, name):
     config = PowerSeqConfig(
