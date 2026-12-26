@@ -1111,3 +1111,4 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - `codegen.generate_c_header`（公開介面新增，純函式）；讀寫檔在 `pipeline.export`，以 bytes + `surrogateescape` 保留使用者的編碼與換行。
 - 測試：新增 `tests/test_c_header.py`。golden：三個 `.c` 多一行 include、純量讀取多一層括號。
 - 未驗證：本機沒有 C 編譯器，空定義「一定編不過」是依 C 語法推論，只以 `pcpp` 確認展開結果。
+- 後續：使用者要在其他檔案呼叫 `_Init`／ISR／`_mainLoop`，`.h` 加上函式宣告（**推翻**上面「函式宣告不放」）；重新匯出同樣只補缺的。

@@ -91,6 +91,11 @@ def _pulse_time_expr(pulse_name: str, var_name: str, *, isr: bool = False) -> st
     return f"{var_name}.{bucket}.{field}"
 
 
+def _isr_name(prefix: str, time_field: str) -> str:
+    """time 欄位 t_1ms → `<prefix>_timer_1ms_ISR`。"""
+    return f"{prefix}_timer_{time_field.removeprefix('t_')}_ISR"
+
+
 def _collect_used_time_fields(config: PowerSeqConfig, sequenced: list[PowerRail]) -> list[str]:
     """收集 pwrcell_handle 會用到的 time 欄位名（排序、去重）。"""
     seen: set[str] = set()
@@ -517,14 +522,15 @@ def generate_c_header(
     config: PowerSeqConfig,
     output_filename: str | None = None,
     existing: str | None = None,
-) -> tuple[str | None, int]:
-    """與 .c 同名的腳位定義檔，定義值留空由使用者填（留空時 .c 一定編不過）。
+) -> tuple[str | None, int, int]:
+    """與 .c 同名的 .h：腳位定義（值留空由使用者填，留空時 .c 一定編不過）與函式宣告。
 
-    existing 為目前的 .h 內容：只補還沒有的定義（註解掉的也算有），原內容不動。
-    回傳 (新內容, 補上的腳位數)；沒有要補的時候內容為 None。
+    existing 為目前的 .h 內容：只補還沒有的定義與宣告（註解掉的也算有），原內容不動。
+    回傳 (新內容, 補上的腳位數, 補上的宣告數)；沒有要補的時候內容為 None。
     """
     name = _header_name(output_filename)
-    guard = _filename_to_c_names(output_filename or "power.c")[0][:-2] + "_H"
+    guard_c, prefix, _ = _filename_to_c_names(output_filename or "power.c")
+    guard = guard_c[:-2] + "_H"
     defined = set(re.findall(r"(?m)^[ \t]*(?://|/\*)?[ \t]*#[ \t]*define[ \t]+(\w+)", existing or ""))
     sections = []
     for title, seq_type in ((" Output Pins", "output"), (" Input Pins", "input")):
@@ -534,6 +540,10 @@ def generate_c_header(
             sections.append((title, pins))
     count = sum(len(pins) for _, pins in sections)
     width = max((len(pin) for _, pins in sections for pin in pins), default=0)
+    time_fields = _collect_used_time_fields(config, [r for r in config.rails if r.has_pseqcell])
+    names = [f"{prefix}_Init", *(_isr_name(prefix, f) for f in time_fields), f"{prefix}_mainLoop"]
+    declared = set(re.findall(r"\bvoid[ \t]+(\w+)[ \t]*\(", existing or ""))
+    functions = [f"void {n}(void);" for n in names if n not in declared]
 
     if existing is None:
         lines = _c_file_banner(name)
@@ -544,13 +554,15 @@ def generate_c_header(
             lines += _c_banner_title_block(title)
             lines += [f"#define {pin.ljust(width)}" for pin in pins]
             lines.append("")
+        lines += [*_c_banner_title_block(" Function Declaration"), *functions, ""]
         lines.append(f"#endif  //{guard}")
-        return "\n".join(lines) + "\n", count
+        return "\n".join(lines) + "\n", count, len(functions)
 
-    if not count:
-        return None, 0
+    if not count and not functions:
+        return None, 0, 0
     newline = "\r\n" if "\r\n" in existing else "\n"
-    block = ["// Added by re-export", *(f"#define {pin.ljust(width)}" for _, pins in sections for pin in pins), ""]
+    defines = (f"#define {pin.ljust(width)}" for _, pins in sections for pin in pins)
+    block = ["// Added by re-export", *defines, *functions, ""]
     at = len(existing)
     ends = [m.start() for m in re.finditer(r"(?m)^[ \t]*#[ \t]*endif", existing)]
     if ends and re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b", existing):
@@ -558,7 +570,7 @@ def generate_c_header(
     head = existing[:at]
     if head and not head.endswith("\n"):
         head += newline
-    return head + newline.join(block) + newline + existing[at:], count
+    return head + newline.join(block) + newline + existing[at:], count, len(functions)
 
 
 def generate_c(
@@ -698,8 +710,7 @@ def generate_c(
 
     # Timer ISRs
     for f in time_fields:
-        period = f[2:] if f.startswith("t_") else f
-        lines.append(f"void {prefix}_timer_{period}_ISR(void)")
+        lines.append(f"void {_isr_name(prefix, f)}(void)")
         lines.append("{")
         lines.append(f"    {var_name}.time_isr.{f} = 1;")
         lines.append("}")

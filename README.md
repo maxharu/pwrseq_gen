@@ -192,8 +192,9 @@ templates/               Excel／Draw.io／時序圖範本與資產
   腳位資料暫存器（Nuvoton M2354：`#define o_VAUX_EN PB9`）。產出的 C 直接讀寫（`i_X`、`o_X = 1;`），`pwrcell_handle` 傳
   `&o_X`（`src/reference/pwrcell.c` 的參數是 `volatile uint32_t* pin`）。只適用晶片本身的 GPIO；腳位方向的初始化
   （`GPIO_SetMode`）仍由韌體負責。兩個訊號會產生同一個腳位名（`EN` 與 `o_EN` 兩個 output）時 `validate()` 會擋。
-- **同名 `.h`**：匯出 `x.c` 時同資料夾產生 `x.h`（`.c` 會 include 它），列出所有 `o_`／`i_` 腳位、定義值留空，由使用者填
-  腳位（`PB9`）或專案既有的名稱。重新匯出**只補缺的定義**到檔尾，已寫的內容一個位元組都不動（編碼與換行保留）；
+- **同名 `.h`**：匯出 `x.c` 時同資料夾產生 `x.h`（`.c` 會 include 它），列出所有 `o_`／`i_` 腳位（定義值留空，由使用者填
+  腳位 `PB9` 或專案既有的名稱），以及 `x_Init`／`x_timer_*_ISR`／`x_mainLoop` 的宣告供其他檔案呼叫。
+  重新匯出**只補缺的定義與宣告**到檔尾，已寫的內容一個位元組都不動（編碼與換行保留）；
   註解掉的定義視為已處理（專案已定義同名腳位時用）；刪掉的訊號、改名前的舊定義會留著。留空的腳位只要有用到就
   一定編不過（`.c` 的純量讀取寫成 `(i_X)`，空定義變 `()`）；沒有任何條件引用的純量 input 不會報錯。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用

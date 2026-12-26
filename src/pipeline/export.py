@@ -61,16 +61,17 @@ def _update_c_header(cfg: PowerSeqConfig, c_path: str) -> str:
     if os.path.exists(path):
         with open(path, "rb") as f:
             existing = f.read().decode("utf-8", "surrogateescape")
-    text, added = generate_c_header(cfg, output_filename=c_path, existing=existing)
+    text, pins, functions = generate_c_header(cfg, output_filename=c_path, existing=existing)
+    added = ", ".join(f"{n} {what}" for n, what in ((pins, "pins"), (functions, "functions")) if n)
     if existing is None:
         _write_text(path, text)
-        state = f"new, {added} pins"
+        state = f"new, {added}"
     elif text is None:
         state = "unchanged"
     else:
         with open(path, "wb") as f:
             f.write(text.encode("utf-8", "surrogateescape"))
-        state = f"added {added} pins"
+        state = f"added {added}"
     return f"{os.path.basename(path)} ({state})"
 
 
