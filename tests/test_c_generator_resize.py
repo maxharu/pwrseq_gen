@@ -41,14 +41,9 @@ def _expand(code: str, **sizes: int) -> str:
 def _table_pins(expanded: str, base: str) -> list[list[str]]:
     """GPIO 表展開後的腳位巨集名；1 維回傳一列，2 維每個 row 一列。"""
     body = re.search(rf"\b{base}_gpio(?: ?\[[^\]]*\])+ ?= ?(\{{.*?\}}) ?;", expanded).group(1)
-    two_dim = re.match(r"\{ ?\{ ?\{", body)
-    rows = re.split(r"\} ?\} ?, ?\{ ?\{", body) if two_dim else [body]
-    pins = []
-    for row in rows:
-        ports = re.findall(r"(\w+)_PORT\b", row)
-        assert ports == re.findall(r"(\w+)_BIT\b", row)
-        pins.append(ports)
-    return pins
+    two_dim = re.match(r"\{ ?\{", body)
+    rows = re.split(r"\} ?, ?\{", body) if two_dim else [body]
+    return [re.findall(r"& ?(\w+)", row) for row in rows]
 
 
 def _init_rows(expanded: str, base: str) -> list[int]:
@@ -100,8 +95,8 @@ def test_declarations_and_loops_reference_the_parameters():
     assert "#error" not in out
     assert re.search(r"pwrcell_t bus\s*\[NR\]\[NC\];", out)
     assert re.search(r"UINT8 +wire *\[NR\]\[NC\];", out)
-    assert re.search(r"bus_gpio +\[NR\]\[NC\] = \{ PWRSEQ_GRID\(NR, NC, BUS\) +\};", out)
-    assert re.search(r"sense_gpio *\[NR\] += \{ PWRSEQ_PINS\(NR, SENSE\) +\};", out)
+    assert re.search(r"bus_gpio +\[NR\]\[NC\] = \{ PWRSEQ_GRID\(NR, NC, o_BUS\) +\};", out)
+    assert re.search(r"sense_gpio *\[NR\] += \{ PWRSEQ_PINS\(NR, i_SENSE\) +\};", out)
     assert re.search(r"\.bus\s+= \{ PWRSEQ_REPEAT\(NR, PWRSEQ_CELLS\(NC, 8, 4, 0\)\) \}", out)
     assert "for (UINT8 r = 0; r < NR; r++)" in out
 
@@ -112,8 +107,8 @@ def test_expansion_at_the_exported_size_lists_every_element():
 
     assert "PWRSEQ_" not in text
     assert _init_rows(text, "bus") == [3, 3]
-    assert _table_pins(text, "bus") == [["BUS_0", "BUS_1", "BUS_2"], ["BUS_3", "BUS_4", "BUS_5"]]
-    assert _table_pins(text, "sense") == [["SENSE_0", "SENSE_1"]]
+    assert _table_pins(text, "bus") == [["o_BUS_0", "o_BUS_1", "o_BUS_2"], ["o_BUS_3", "o_BUS_4", "o_BUS_5"]]
+    assert _table_pins(text, "sense") == [["i_SENSE_0", "i_SENSE_1"]]
     assert ".cycle = 8" in text and ".cycle = 4" in text and ".polar = 0" in text
 
 
@@ -123,7 +118,7 @@ def test_lowering_the_second_dimension_renumbers_the_pins():
 
     assert "PWRSEQ_" not in text
     assert _init_rows(text, "bus") == [2, 2, 2]
-    assert _table_pins(text, "bus") == [["BUS_0", "BUS_1"], ["BUS_2", "BUS_3"], ["BUS_4", "BUS_5"]]
+    assert _table_pins(text, "bus") == [["o_BUS_0", "o_BUS_1"], ["o_BUS_2", "o_BUS_3"], ["o_BUS_4", "o_BUS_5"]]
 
 
 def test_lowering_the_first_dimension_drops_rows():
@@ -132,8 +127,8 @@ def test_lowering_the_first_dimension_drops_rows():
 
     assert "PWRSEQ_" not in text
     assert _init_rows(text, "bus") == [4]
-    assert _table_pins(text, "bus") == [["BUS_0", "BUS_1", "BUS_2", "BUS_3"]]
-    assert _table_pins(text, "sense") == [["SENSE_0"]]
+    assert _table_pins(text, "bus") == [["o_BUS_0", "o_BUS_1", "o_BUS_2", "o_BUS_3"]]
+    assert _table_pins(text, "sense") == [["i_SENSE_0"]]
 
 
 def test_one_dimension_vector_follows_its_parameter():
@@ -143,7 +138,7 @@ def test_one_dimension_vector_follows_its_parameter():
         text = _expand(code, N=n)
         assert "PWRSEQ_" not in text
         assert _init_rows(text, "bus") == [n]
-        assert _table_pins(text, "bus") == [[f"BUS_{i}" for i in range(n)]]
+        assert _table_pins(text, "bus") == [[f"o_BUS_{i}" for i in range(n)]]
 
 
 def test_size_outside_the_exported_range_leaves_an_unknown_macro():
@@ -191,7 +186,7 @@ def test_fixed_index_beyond_size_reads_zero_for_pins_and_struct_members():
     sizes = {"N": 4}
     bus = dim_group("BUS", "output", ["N"], sizes)
     pin = _gen(bus + [_owner(form_to_take(ABS_ROW, 2))], sizes)
-    assert "(N > 2 && oemgpio_DI_Get(bus_gpio[2].port, bus_gpio[2].pin))" in pin
+    assert "(N > 2 && *bus_gpio[2])" in pin
 
     member = _gen(bus + [_owner(form_to_take(ABS_ROW, 2), use="hi")], sizes)
     assert f"(N > 2 && {VAR}.bus[2].hi.condition)" in member
@@ -204,7 +199,7 @@ def test_fixed_index_beyond_size_reads_zero_for_pins_and_struct_members():
 def test_index_zero_needs_no_guard():
     sizes = {"N": 4}
     out = _gen(dim_group("BUS", "output", ["N"], sizes) + [_owner(form_to_take(ABS_ROW, 0))], sizes)
-    assert "&& oemgpio_DI_Get" not in out
+    assert "&& *bus_gpio" not in out
 
 
 def test_relative_index_is_guarded_only_when_it_can_pass_the_end():
@@ -217,7 +212,7 @@ def test_relative_index_is_guarded_only_when_it_can_pass_the_end():
         own[0].depends_on_hi_take_groups = [[{"row": {"kind": "specific", "index": index}}]]
         out = _gen(dim_group("BUS", "output", ["N"], sizes) + own, sizes)
         c_index = index.replace("gv_row", "r")
-        read = f"oemgpio_DI_Get(bus_gpio[{c_index}].port, bus_gpio[{c_index}].pin)"
+        read = f"*bus_gpio[{c_index}]"
         assert read in out
         assert (f"({c_index} < N && {read})" in out) is guarded, index
 
@@ -231,7 +226,7 @@ def test_loop_variable_is_guarded_when_owner_and_base_use_different_sizes():
     own[0].depends_on_hi_use_groups = [["level"]]
     own[0].depends_on_hi_take_groups = [[{"row": {"kind": "same"}}]]
     out = _gen(dim_group("BUS", "output", ["N"], sizes) + own, sizes)
-    assert "(r < N && oemgpio_DI_Get(bus_gpio[r].port, bus_gpio[r].pin))" in out
+    assert "(r < N && *bus_gpio[r])" in out
 
 
 def test_element_named_directly_follows_its_row_and_col():
@@ -240,8 +235,8 @@ def test_element_named_directly_follows_its_row_and_col():
     rails = dim_group("BUS", "output", ["NR", "NC"], sizes)
     rails.append(_owner(None, name="BUS[3]"))
     out = _gen(rails, sizes)
-    assert "(NR > 1 && NC > 1 && oemgpio_DI_Get(bus_gpio[1][1].port, bus_gpio[1][1].pin))" in out
-    assert "oemgpio_DI_Get(BUS_3)" not in out
+    assert "(NR > 1 && NC > 1 && *bus_gpio[1][1])" in out
+    assert "o_BUS_3)" not in out
 
 
 def test_struct_members_and_gpio_tables_are_column_aligned():
@@ -257,8 +252,8 @@ def test_struct_members_and_gpio_tables_are_column_aligned():
             "    UINT8     all_prim_vr_on[NR]    ;\n"
             "    pwrcell_t psu_en                ;\n"
             "    UINT8     multi                 ;\n") in out
-    assert ("static const pwrseq_gpio_ref_t bus_gpio       [NR][NC] = { PWRSEQ_GRID(NR, NC, BUS)    };\n"
-            "static const pwrseq_gpio_ref_t sense_long_gpio[NR]     = { PWRSEQ_PINS(NR, SENSE_LONG) };\n") in out
+    assert ("static volatile uint32_t* const bus_gpio       [NR][NC] = { PWRSEQ_GRID(NR, NC, o_BUS)    };\n"
+            "static volatile uint32_t* const sense_long_gpio[NR]     = { PWRSEQ_PINS(NR, i_SENSE_LONG) };\n") in out
 
 
 def test_size_macro_bodies_start_in_one_column():

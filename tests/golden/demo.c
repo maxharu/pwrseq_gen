@@ -154,66 +154,66 @@ UINT32 IRQ = m_oemsys_getIrq();
     }
 
     // Power cell handlers begin ////////////////////////////////////////////////////
-    pwrseq_demo_var.pch_p0v85a_en.hi.condition    = (oemgpio_DI_Get(EKEY) & oemgpio_DI_Get(PRIM_VR_EN));
-    pwrseq_demo_var.pch_p0v85a_en.lo.condition    = (!oemgpio_DI_Get(RSMRST_N));
+    pwrseq_demo_var.pch_p0v85a_en.hi.condition    = (i_EKEY & i_PRIM_VR_EN);
+    pwrseq_demo_var.pch_p0v85a_en.lo.condition    = (!o_RSMRST_N);
     pwrseq_demo_var.pch_p0v85a_en.force.condition = 0;
 
-    pwrseq_demo_var.pch_p1v25a_en.hi.condition    = (oemgpio_DI_Get(PCH_P0V85A_PG) & oemgpio_DI_Get(PVNNAON_PG));
-    pwrseq_demo_var.pch_p1v25a_en.lo.condition    = (pwrseq_demo_var.pch_p0v85a_en.lo.condition & !oemgpio_DI_Get(PCH_P0V85A_PG));
+    pwrseq_demo_var.pch_p1v25a_en.hi.condition    = (i_PCH_P0V85A_PG & i_PVNNAON_PG);
+    pwrseq_demo_var.pch_p1v25a_en.lo.condition    = (pwrseq_demo_var.pch_p0v85a_en.lo.condition & !i_PCH_P0V85A_PG);
     pwrseq_demo_var.pch_p1v25a_en.force.condition = 0;
 
-    pwrseq_demo_var.pch_p1v8a_en .hi.condition    = (oemgpio_DI_Get(PCH_P1V25A_PG) & oemgpio_DI_Get(PVCCIO_PG));
-    pwrseq_demo_var.pch_p1v8a_en .lo.condition    = (pwrseq_demo_var.pch_p1v25a_en.lo.condition & !oemgpio_DI_Get(PCH_P1V25A_PG));
+    pwrseq_demo_var.pch_p1v8a_en .hi.condition    = (i_PCH_P1V25A_PG & i_PVCCIO_PG);
+    pwrseq_demo_var.pch_p1v8a_en .lo.condition    = (pwrseq_demo_var.pch_p1v25a_en.lo.condition & !i_PCH_P1V25A_PG);
     pwrseq_demo_var.pch_p1v8a_en .force.condition = 0;
 
-    pwrseq_demo_var.pch_p3v3a_en .hi.condition    = (oemgpio_DI_Get(PCH_P1V8A_PG) & oemgpio_DI_Get(PVCC1V8_PG));
-    pwrseq_demo_var.pch_p3v3a_en .lo.condition    = (pwrseq_demo_var.pch_p1v8a_en.lo.condition & !oemgpio_DI_Get(PCH_P1V8A_PG));
+    pwrseq_demo_var.pch_p3v3a_en .hi.condition    = (i_PCH_P1V8A_PG & i_PVCC1V8_PG);
+    pwrseq_demo_var.pch_p3v3a_en .lo.condition    = (pwrseq_demo_var.pch_p1v8a_en.lo.condition & !i_PCH_P1V8A_PG);
     pwrseq_demo_var.pch_p3v3a_en .force.condition = 0;
 
     pwrseq_demo_var.pvnnaon_en   .hi.condition    = (pwrseq_demo_var.pch_p0v85a_en.hi.condition);
-    pwrseq_demo_var.pvnnaon_en   .lo.condition    = (!oemgpio_DI_Get(RSMRST_N));
+    pwrseq_demo_var.pvnnaon_en   .lo.condition    = (!o_RSMRST_N);
     pwrseq_demo_var.pvnnaon_en   .force.condition = 0;
 
     pwrseq_demo_var.pvccio_en    .hi.condition    = (pwrseq_demo_var.pch_p1v25a_en.hi.condition);
-    pwrseq_demo_var.pvccio_en    .lo.condition    = (pwrseq_demo_var.pvnnaon_en.lo.condition & !oemgpio_DI_Get(PVNNAON_PG));
+    pwrseq_demo_var.pvccio_en    .lo.condition    = (pwrseq_demo_var.pvnnaon_en.lo.condition & !i_PVNNAON_PG);
     pwrseq_demo_var.pvccio_en    .force.condition = 0;
 
     pwrseq_demo_var.pvcc1v8_en   .hi.condition    = (pwrseq_demo_var.pch_p1v8a_en.hi.condition);
-    pwrseq_demo_var.pvcc1v8_en   .lo.condition    = (pwrseq_demo_var.pvccio_en.lo.condition & !oemgpio_DI_Get(PVCCIO_PG));
+    pwrseq_demo_var.pvcc1v8_en   .lo.condition    = (pwrseq_demo_var.pvccio_en.lo.condition & !i_PVCCIO_PG);
     pwrseq_demo_var.pvcc1v8_en   .force.condition = 0;
 
-    pwrseq_demo_var.rsmrst_n     .hi.condition    = (pwrseq_demo_var.pch_p0v85a_en.hi.condition & oemgpio_DI_Get(PCH_P0V85A_PG) & oemgpio_DI_Get(PVNNAON_PG) & oemgpio_DI_Get(PCH_P1V25A_PG) & oemgpio_DI_Get(PVCCIO_PG) & oemgpio_DI_Get(PCH_P1V8A_PG) & oemgpio_DI_Get(PVCC1V8_PG) & oemgpio_DI_Get(PCH_P3V3A_PG));
-    pwrseq_demo_var.rsmrst_n     .lo.condition    = !((oemgpio_DI_Get(PRIM_VR_EN) & oemgpio_DI_Get(PCH_P0V85A_PG) & oemgpio_DI_Get(PVNNAON_PG) & oemgpio_DI_Get(PCH_P1V25A_PG) & oemgpio_DI_Get(PVCCIO_PG) & oemgpio_DI_Get(PCH_P1V8A_PG) & oemgpio_DI_Get(PVCC1V8_PG) & oemgpio_DI_Get(PCH_P3V3A_PG)));
+    pwrseq_demo_var.rsmrst_n     .hi.condition    = (pwrseq_demo_var.pch_p0v85a_en.hi.condition & i_PCH_P0V85A_PG & i_PVNNAON_PG & i_PCH_P1V25A_PG & i_PVCCIO_PG & i_PCH_P1V8A_PG & i_PVCC1V8_PG & i_PCH_P3V3A_PG);
+    pwrseq_demo_var.rsmrst_n     .lo.condition    = !((i_PRIM_VR_EN & i_PCH_P0V85A_PG & i_PVNNAON_PG & i_PCH_P1V25A_PG & i_PVCCIO_PG & i_PCH_P1V8A_PG & i_PVCC1V8_PG & i_PCH_P3V3A_PG));
     pwrseq_demo_var.rsmrst_n     .force.condition = 0;
 
-    pwrseq_demo_var.psu_en       .hi.condition    = (oemgpio_DI_Get(RSMRST_N) & oemgpio_DI_Get(SLPS3_N));
-    pwrseq_demo_var.psu_en       .lo.condition    = (!oemgpio_DI_Get(SLPS3_N) & !oemgpio_DI_Get(IMVP_VR_PG));
+    pwrseq_demo_var.psu_en       .hi.condition    = (o_RSMRST_N & i_SLPS3_N);
+    pwrseq_demo_var.psu_en       .lo.condition    = (!i_SLPS3_N & !i_IMVP_VR_PG);
     pwrseq_demo_var.psu_en       .force.condition = (pwrseq_demo_var.pvccdd2_en.force.condition);
 
-    pwrseq_demo_var.pvccdd2_en   .hi.condition    = (oemgpio_DI_Get(RSMRST_N) & oemgpio_DI_Get(SLPS4_N));
-    pwrseq_demo_var.pvccdd2_en   .lo.condition    = (!oemgpio_DI_Get(PCH_PWROK));
-    pwrseq_demo_var.pvccdd2_en   .force.condition = (pwrseq_demo_var.pch_pwrok.force.condition & !oemgpio_DI_Get(IMVP_VR_EN) & !oemgpio_DI_Get(SLPS4_N));
+    pwrseq_demo_var.pvccdd2_en   .hi.condition    = (o_RSMRST_N & i_SLPS4_N);
+    pwrseq_demo_var.pvccdd2_en   .lo.condition    = (!o_PCH_PWROK);
+    pwrseq_demo_var.pvccdd2_en   .force.condition = (pwrseq_demo_var.pch_pwrok.force.condition & !o_IMVP_VR_EN & !i_SLPS4_N);
 
-    pwrseq_demo_var.imvp_vr_en   .hi.condition    = (oemgpio_DI_Get(RSMRST_N) & oemgpio_DI_Get(PVCCDD2_PG) & oemgpio_DI_Get(SLPS3_N) & oemgpio_DI_Get(PSU_PG));
-    pwrseq_demo_var.imvp_vr_en   .lo.condition    = (!oemgpio_DI_Get(SLPS3_N));
+    pwrseq_demo_var.imvp_vr_en   .hi.condition    = (o_RSMRST_N & i_PVCCDD2_PG & i_SLPS3_N & i_PSU_PG);
+    pwrseq_demo_var.imvp_vr_en   .lo.condition    = (!i_SLPS3_N);
     pwrseq_demo_var.imvp_vr_en   .force.condition = 0;
 
-    pwrseq_demo_var.pch_pwrok    .hi.condition    = (pwrseq_demo_var.imvp_vr_en.hi.condition & oemgpio_DI_Get(IMVP_VR_PG));
-    pwrseq_demo_var.pch_pwrok    .lo.condition    = (!oemgpio_DI_Get(SLPS3_N));
+    pwrseq_demo_var.pch_pwrok    .hi.condition    = (pwrseq_demo_var.imvp_vr_en.hi.condition & i_IMVP_VR_PG);
+    pwrseq_demo_var.pch_pwrok    .lo.condition    = (!i_SLPS3_N);
     pwrseq_demo_var.pch_pwrok    .force.condition = 0;
 
-    pwrcell_handle(&pwrseq_demo_var.pch_p0v85a_en, pwrseq_demo_var.time.t_2ms , pwrseq_demo_var.time.t_1us, PCH_P0V85A_EN);
-    pwrcell_handle(&pwrseq_demo_var.pch_p1v25a_en, pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PCH_P1V25A_EN);
-    pwrcell_handle(&pwrseq_demo_var.pch_p1v8a_en , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PCH_P1V8A_EN );
-    pwrcell_handle(&pwrseq_demo_var.pch_p3v3a_en , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PCH_P3V3A_EN );
-    pwrcell_handle(&pwrseq_demo_var.pvnnaon_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PVNNAON_EN   );
-    pwrcell_handle(&pwrseq_demo_var.pvccio_en    , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PVCCIO_EN    );
-    pwrcell_handle(&pwrseq_demo_var.pvcc1v8_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PVCC1V8_EN   );
-    pwrcell_handle(&pwrseq_demo_var.rsmrst_n     , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, RSMRST_N     );
-    pwrcell_handle(&pwrseq_demo_var.psu_en       , pwrseq_demo_var.time.t_32ms, pwrseq_demo_var.time.t_1us, PSU_EN       );
-    pwrcell_handle(&pwrseq_demo_var.pvccdd2_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PVCCDD2_EN   );
-    pwrcell_handle(&pwrseq_demo_var.imvp_vr_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, IMVP_VR_EN   );
-    pwrcell_handle(&pwrseq_demo_var.pch_pwrok    , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, PCH_PWROK    );
+    pwrcell_handle(&pwrseq_demo_var.pch_p0v85a_en, pwrseq_demo_var.time.t_2ms , pwrseq_demo_var.time.t_1us, &o_PCH_P0V85A_EN);
+    pwrcell_handle(&pwrseq_demo_var.pch_p1v25a_en, pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PCH_P1V25A_EN);
+    pwrcell_handle(&pwrseq_demo_var.pch_p1v8a_en , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PCH_P1V8A_EN );
+    pwrcell_handle(&pwrseq_demo_var.pch_p3v3a_en , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PCH_P3V3A_EN );
+    pwrcell_handle(&pwrseq_demo_var.pvnnaon_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PVNNAON_EN   );
+    pwrcell_handle(&pwrseq_demo_var.pvccio_en    , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PVCCIO_EN    );
+    pwrcell_handle(&pwrseq_demo_var.pvcc1v8_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PVCC1V8_EN   );
+    pwrcell_handle(&pwrseq_demo_var.rsmrst_n     , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_RSMRST_N     );
+    pwrcell_handle(&pwrseq_demo_var.psu_en       , pwrseq_demo_var.time.t_32ms, pwrseq_demo_var.time.t_1us, &o_PSU_EN       );
+    pwrcell_handle(&pwrseq_demo_var.pvccdd2_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PVCCDD2_EN   );
+    pwrcell_handle(&pwrseq_demo_var.imvp_vr_en   , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_IMVP_VR_EN   );
+    pwrcell_handle(&pwrseq_demo_var.pch_pwrok    , pwrseq_demo_var.time.t_1ms , pwrseq_demo_var.time.t_1us, &o_PCH_PWROK    );
     // Power cell handlers end //////////////////////////////////////////////////////
 
     pwrseq_demo_var.time.t_1us = 0;

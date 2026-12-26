@@ -101,13 +101,15 @@ def _want_verilog(leaf, name_to_rail, inv):
     return f"(~{base})" if inv else base
 
 
-def _want_c(leaf, inv):
+def _want_c(leaf, name_to_rail, inv):
     if leaf[0] == "const":
         return "1" if leaf[1] ^ inv else "0"
     if leaf[0] == "cond":
         base = f"{C_VAR}.{internal_sig(leaf[1])}.{leaf[2]}.condition"
     else:
-        base = f"oemgpio_DI_Get({safe_name(leaf[1]).upper()})"
+        rail = name_to_rail.get(leaf[1])
+        prefix = "o" if rail is not None and rail.seq_type == "output" else "i"
+        base = f"{prefix}_{safe_name(leaf[1]).upper()}"
     return f"!{base}" if inv else base
 
 
@@ -150,7 +152,7 @@ def _disagreements(backend, deps, uses, name_to_rail):
                     )
                 elif backend == "c":
                     item = resolve_item(dep, inv, use, name_to_rail)
-                    ok = item.accept(_CCond(C_VAR)) == _want_c(leaf, inv)
+                    ok = item.accept(_CCond(C_VAR, name_to_rail)) == _want_c(leaf, name_to_rail, inv)
                 elif backend == "drawio":
                     item = resolve_item(dep, inv, use, name_to_rail)
                     term = item.accept(_DrawioCond(set(name_to_rail), name_to_rail, None))

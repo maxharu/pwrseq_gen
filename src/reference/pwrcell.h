@@ -43,6 +43,6 @@ typedef struct
 // Function Declaration                                   //
 //********************************************************//
 void pwrcell_Init(pwrcell_t* info);
-void pwrcell_handle(pwrcell_t* info, const UINT8 t_force, const UINT8 t_hi, const UINT8 t_lo, GPIO_T* port, UINT32 pin);
+void pwrcell_handle(pwrcell_t* info, const UINT8 t_hi, const UINT8 t_lo, volatile uint32_t* pin);
 
 #endif  //PWRCELL_H

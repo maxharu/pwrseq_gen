@@ -56,17 +56,17 @@ class TestInternalScalar:
     def test_struct_member_and_assignment_emitted(self):
         out = _gen(self._cfg(out_first=False))
         assert re.search(r"    UINT8 +w *;", out)
-        assert f"{VAR}.w = (oemgpio_DI_Get(A));" in out
+        assert f"{VAR}.w = (i_A);" in out
 
     def test_output_reads_internal_as_variable_not_gpio(self):
         out = _gen(self._cfg(out_first=False))
         assert f"{VAR}.w)" in out
-        assert "oemgpio_DI_Get(W)" not in out
+        assert "i_W" not in out
 
     def test_assignments_follow_rails_order_without_sorting(self):
         # OUT 先宣告、讀取 W；W 後寫入 → 依 rails 順序寫，讀到上一拍的值（預期，不排序）。
         out = _gen(self._cfg(out_first=True))
-        assert _line_index(out, ".out.hi.condition") < _line_index(out, "w = (oemgpio_DI_Get(A));")
+        assert _line_index(out, ".out.hi.condition") < _line_index(out, "w = (i_A);")
 
 
 # ---- no-cell output（純量） ----
@@ -80,11 +80,11 @@ class TestNoCellOutputScalar:
 
     def test_drives_pin_each_pass_without_pwrcell(self):
         out = _gen(self._cfg())
-        drive = [ln for ln in out.splitlines() if "oemgpio_DO_High(NC)" in ln]
+        drive = [ln for ln in out.splitlines() if "o_NC = 1;" in ln]
         assert len(drive) == 1
         assert drive[0].lstrip().startswith("if (")
-        assert "oemgpio_DI_Get(A)" in drive[0]
-        assert "else oemgpio_DO_Low(NC);" in out
+        assert "i_A" in drive[0]
+        assert "else o_NC = 0;" in out
 
     def test_no_struct_member_or_handle_for_no_cell_output(self):
         out = _gen(self._cfg())
@@ -95,7 +95,7 @@ class TestNoCellOutputScalar:
     def test_reference_to_no_cell_output_reads_level(self):
         out = _gen(self._cfg())
         assert f"{VAR}.out.hi.condition" in out
-        assert "oemgpio_DI_Get(NC)" in out
+        assert "(o_NC)" in out
 
 
 # ---- 維度向量：head 為準、迴圈輸出 ----
@@ -128,16 +128,16 @@ class TestDimVectorLoops:
         out = _gen(_dim_cfg(rails))
         assert re.search(r"UINT8 +w *\[N\];", out)
         assert "for (UINT8 r = 0; r < N; r++)" in out
-        assert f"{VAR}.w[r] = (oemgpio_DI_Get(EN));" in out
+        assert f"{VAR}.w[r] = (i_EN);" in out
 
     def test_no_cell_vector_drives_through_gpio_table_loop(self):
         rails = [PowerRail("EN", seq_type="input")]
         rails += _elems("NV", "output", 2, head_kw=dict(depends_on_hi_groups=[["EN"]]),
                         cell_enable=False)
         out = _gen(_dim_cfg(rails))
-        assert "static const pwrseq_gpio_ref_t nv_gpio[N] = " in out
+        assert "static volatile uint32_t* const nv_gpio[N] = " in out
         assert "for (UINT8 r = 0; r < N; r++)" in out
-        drive = [ln for ln in out.splitlines() if "oemgpio_DO_High(nv_gpio[r].port, nv_gpio[r].pin)" in ln]
+        drive = [ln for ln in out.splitlines() if "*nv_gpio[r] = 1;" in ln]
         assert len(drive) == 1
-        assert "oemgpio_DI_Get(EN)" in drive[0]
-        assert "oemgpio_DO_Low(nv_gpio[r].port, nv_gpio[r].pin);" in out
+        assert "i_EN" in drive[0]
+        assert "else *nv_gpio[r] = 0;" in out

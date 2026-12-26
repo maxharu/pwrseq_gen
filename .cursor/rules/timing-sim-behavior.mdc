@@ -26,7 +26,7 @@ fsm.commit(hi_c, lo_c, force) # Pass B：評估條件、arm 下一拍
 
 - `use="self"` 指**節點本身的實際輸出準位**（需求表 F-DEP），三邊一致：
   - 模擬器：`out_val[sig]`（`_SimCond.level`），inv 則 `1 - v`
-  - C：`oemgpio_DI_Get(MACRO)`
+  - C：讀腳位 `o_NAME`（向量走 `*base_gpio[r]`）
   - Verilog：該 rail 的 wire `s`
 - `use="hi"/"lo"/"force"` 才參考該 rail 的 `.condition` 欄位（C）/ `s_hi`/`s_lo`（Verilog）/
   `SimResult.output_{hi,lo,force}_cond`（模擬器）。三個通道一律讀**條件**，不是準位。

@@ -53,7 +53,7 @@ class TestGenerateC:
             PowerRail("B", depends_on_hi=["A"], depends_on_lo=["__LOW__"]),
         ])
         out = generate_c(cfg, output_filename="power.c")
-        assert "oemgpio_DI_Get(A)" in out
+        assert "i_A" in out
         assert ".hi.condition" in out
         assert ".lo.condition" in out
         assert "pwrcell_handle(&power_var.b" in out
@@ -65,7 +65,7 @@ class TestGenerateC:
             PowerRail("B", depends_on_lo=["A"]),
         ])
         out = generate_c(cfg, output_filename="power.c")
-        assert "power_var.b.lo.condition    = (oemgpio_DI_Get(A));" in out
+        assert "power_var.b.lo.condition    = (o_A);" in out
 
     def test_timer_isr(self):
         cfg = PowerSeqConfig(
@@ -96,10 +96,10 @@ class TestGenerateC:
         )
         out = generate_c(cfg, output_filename="power.c")
         assert (
-            "pwrcell_handle(&power_var.out1, power_var.time.t_1us, power_var.time.t_1us, OUT1);"
+            "pwrcell_handle(&power_var.out1, power_var.time.t_1us, power_var.time.t_1us, &o_OUT1);"
             in out
         )
-        assert "pwrcell_handle(&power_var.out1, power_var.time.t_1us, 1, OUT1);" not in out
+        assert "pwrcell_handle(&power_var.out1, power_var.time.t_1us, 1, &o_OUT1);" not in out
 
     def test_groups_and_or(self):
         cfg = PowerSeqConfig(rails=[
@@ -108,4 +108,4 @@ class TestGenerateC:
             PowerRail("C", depends_on_hi=["__HIGH__"], depends_on_hi_groups=[["A", "B"]]),
         ])
         out = generate_c(cfg, output_filename="power.c")
-        assert "oemgpio_DI_Get(A) & oemgpio_DI_Get(B)" in out
+        assert "i_A & i_B" in out

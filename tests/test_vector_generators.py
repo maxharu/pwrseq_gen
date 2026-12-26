@@ -83,16 +83,16 @@ class TestCVectorArray:
 
     def test_handle_loop_with_gpio_table(self):
         out = generate_c(_vector_config())
-        # 專屬 typedef（自成一體，不要求改 firmware）
-        assert "typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;" in out
-        # 每個 vector base 一張 GPIO 表，用 header 既有的 _PORT / _BIT 符號
+        # 表元素是腳位資料暫存器指標，不需要專屬 typedef
+        assert "pwrseq_gpio_ref_t" not in out
+        # 每個 vector base 一張 GPIO 表，用 header 的 o_NAME_i 腳位巨集
         assert (
-            "static const pwrseq_gpio_ref_t vout_gpio[N] = { PWRSEQ_PINS(N, VOUT) };"
+            "static volatile uint32_t* const vout_gpio[N] = { PWRSEQ_PINS(N, o_VOUT) };"
         ) in out
         # for 迴圈取代 N 行離散 handle；GPIO 由表索引取代單一 macro
         assert "for (UINT8 r = 0; r < N; r++)" in out
         assert "pwrcell_handle(&power_var.vout[r]," in out
-        assert "vout_gpio[r].port, vout_gpio[r].pin" in out
+        assert ", vout_gpio[r]);" in out
         # 舊的逐行離散 handle 消失
         assert "pwrcell_handle(&power_var.vout[0]" not in out
         assert "pwrcell_handle(&power_var.vout[1]" not in out

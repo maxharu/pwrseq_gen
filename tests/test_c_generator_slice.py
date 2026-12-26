@@ -81,7 +81,7 @@ class TestRowChainCellVector:
     def test_slice_branch_uses_its_own_condition(self):
         out = generate_c(_row_cfg([0]), FILE)
         assert f"{VAR}.foo[r].hi.condition    = (1);" in out
-        assert f"{VAR}.foo[r].hi.condition    = (oemgpio_DI_Get(EN));" in out
+        assert f"{VAR}.foo[r].hi.condition    = (i_EN);" in out
 
     def test_multiple_rows_joined_with_or(self):
         out = generate_c(_row_cfg([0, 2]), FILE)
@@ -103,12 +103,12 @@ class TestRowChainOtherKinds:
         out = generate_c(_row_cfg([0], seq_type="internal"), FILE)
         assert "if (r == 0)" in out
         assert f"{VAR}.foo[r] = (1);" in out
-        assert f"{VAR}.foo[r] = (oemgpio_DI_Get(EN));" in out
+        assert f"{VAR}.foo[r] = (i_EN);" in out
 
     def test_no_cell_vector_chain_drives_per_branch(self):
         out = generate_c(_row_cfg([0], cell_enable=False), FILE)
         assert "if (r == 0)" in out
-        drives = [ln for ln in out.splitlines() if "oemgpio_DO_High(foo_gpio[r].port" in ln]
+        drives = [ln for ln in out.splitlines() if "*foo_gpio[r] = 1;" in ln]
         assert len(drives) == 2
 
 

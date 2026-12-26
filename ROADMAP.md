@@ -1075,3 +1075,19 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 測試：新增 `tests/test_c_generator_resize.py`，以 `pcpp`（新增開發相依）展開產出的 `.c`，檢查各種大小的初值個數與腳位名。
 - golden：`demo_vector.c`、`demo_vector_dim.c` 重新產生（巨集區塊、初始化、GPIO 表、歸約迴圈上限），逐行審查；`demo.c` 零變動。
 - 未驗證：本機沒有 C 編譯器，`pcpp` 只驗證巨集展開；型別與語法需以韌體工具鏈在原大小與調小後各編一次。
+
+**Step 8：腳位改單一 token 寫法（已完成）**
+
+動機：Nuvoton M2354 韌體可用 `#define o_X PB9` 直接讀寫腳位，不需要 `_PORT`／`_BIT` 兩個定義。
+
+已決定（grilling）：
+- 直接取代舊的 port／pin 寫法，不做匯出選項（**推翻**前面各步的 `oemgpio_*(port, pin)`、`_PORT`／`_BIT`、`pwrseq_gpio_ref_t`；舊版從 git 取回）。
+- 腳位名依類型加前綴：output → `o_`、input → `i_`，internal 沒有腳位；名稱已帶同樣前綴不重複（`core.naming.pin_macro`）。
+- 直接讀寫（`i_X`、`o_X = 1;`、`*base_gpio[r]`）；GPIO 表是 `volatile uint32_t* const`。
+- `src/reference/pwrcell.c`／`.h` 的 `pwrcell_handle` 改收一個 `volatile uint32_t* pin`，並移除 `.h` 多出的 `t_force`（原本與 `.c` 不一致）。
+- `UINT8`、`m_oemsys_*`、struct 成員與表名不變；Verilog／Draw.io／Excel／模擬不變。
+
+落地結果：
+- 新增撞名檢查：兩個訊號產生同一個腳位名時擋下匯出（`check_generated_identifier_collisions`）。
+- 測試：新增 `tests/test_c_generator_pins.py`。golden：三個 `.c` 重新產生（腳位讀寫、指標表、移除 typedef），其他 golden 零變動。
+- 未驗證：本機沒有 C 編譯器，也沒有韌體端的 `pwrcell.c`（repo 內只有參考版）；需以韌體工具鏈實際編譯。

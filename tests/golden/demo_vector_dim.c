@@ -37,7 +37,7 @@
 #define PWRSEQ_REPEAT_I(n_, ...)       PWRSEQ_REPEAT_##n_(__VA_ARGS__)
 #define PWRSEQ_REPEAT_1(...)           { __VA_ARGS__ }
 #define PWRSEQ_REPEAT_2(...)           PWRSEQ_REPEAT_1(__VA_ARGS__), { __VA_ARGS__ }
-#define PWRSEQ_PIN(b_, i_)             { b_##_##i_##_PORT, b_##_##i_##_BIT }
+#define PWRSEQ_PIN(b_, i_)             &b_##_##i_
 #define PWRSEQ_PINS(n_, b_)            PWRSEQ_PINS_I(n_, b_)
 #define PWRSEQ_PINS_I(n_, b_)          PWRSEQ_PINS_##n_(b_)
 #define PWRSEQ_PINS_1(b_)              PWRSEQ_PIN(b_, 0)
@@ -103,9 +103,8 @@ void pwrseq_vec_dim_timer_1us_ISR(void)
 ////////////////////////////////////////////////////////////
 // GPIO Reference Table                                   //
 ////////////////////////////////////////////////////////////
-typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;
-static const pwrseq_gpio_ref_t bus_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, BUS) };
-static const pwrseq_gpio_ref_t out_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, OUT) };
+static volatile uint32_t* const bus_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, o_BUS) };
+static volatile uint32_t* const out_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, o_OUT) };
 
 ////////////////////////////////////////////////////////////
 // Take Reduction Helpers                                 //
@@ -118,7 +117,7 @@ static UINT8 pwrseq_or_bus_level(UINT8 row_start, UINT8 row_n, UINT8 col_start, 
     {
         for (c = col_start; c < col_start + col_n && c < NC; c++)
         {
-            if (oemgpio_DI_Get(bus_gpio[r][c].port, bus_gpio[r][c].pin)) return 1;
+            if (*bus_gpio[r][c]) return 1;
         }
     }
     return 0;
@@ -177,10 +176,10 @@ UINT32 IRQ = m_oemsys_getIrq();
 
     for (UINT8 r = 0; r < NR; r++)
         for (UINT8 c = 0; c < NC; c++)
-            pwrcell_handle(&pwrseq_vec_dim_var.bus[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, bus_gpio[r][c].port, bus_gpio[r][c].pin);
+            pwrcell_handle(&pwrseq_vec_dim_var.bus[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, bus_gpio[r][c]);
     for (UINT8 r = 0; r < NR; r++)
         for (UINT8 c = 0; c < NC; c++)
-            pwrcell_handle(&pwrseq_vec_dim_var.out[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, out_gpio[r][c].port, out_gpio[r][c].pin);
+            pwrcell_handle(&pwrseq_vec_dim_var.out[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, out_gpio[r][c]);
     // Power cell handlers end //////////////////////////////////////////////////////
 
     pwrseq_vec_dim_var.time.t_1us = 0;

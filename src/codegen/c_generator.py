@@ -1,7 +1,7 @@
 """
 從 PowerSeqConfig 產生 firmware C（power.c 風格）
 - pwrcell_t 結構、power_var 初始化、條件式、pwrcell_handle
-- 輸入：oemgpio_DI_Get(MACRO)；輸出依賴：power_var.<sig>.<hi|lo|force>.condition
+- 腳位：直接讀寫 `i_NAME`／`o_NAME`；輸出依賴：power_var.<sig>.<hi|lo|force>.condition
 """
 from __future__ import annotations
 
@@ -17,13 +17,9 @@ from core.cond_ir import (
 )
 from core.config_models import PowerRail, PowerSeqConfig, SliceGroup, eval_width, pulse_suffix, rail_index
 from core.group_logic import c_intra_expr
-from core.naming import internal_sig, safe_name
+from core.naming import internal_sig, pin_macro, safe_name
 from core.take_expr import ALL, SAME
 from core.vector_lower import unflatten
-
-
-def _gpio_macro(name: str) -> str:
-    return safe_name(name).upper()
 
 
 def _subscript(*terms: object) -> str:
@@ -122,7 +118,7 @@ def _elem_read(var_name: str, name_to_rail: dict[str, PowerRail], base: str, use
                sub: str) -> str:
     """vector base 的某個元素（sub 為下標串，如 `[r]`、`[r][c]`）在 use 下的讀法。
 
-    level：internal → struct 成員（UINT8 陣列）；其餘 → GPIO 參考表 `base_gpio<sub>`。
+    level：internal → struct 成員（UINT8 陣列）；其餘 → 腳位指標表 `*base_gpio<sub>`。
     hi/lo/force → 該元素 pwrcell 的 `.condition`。
     """
     member = internal_sig(base)
@@ -130,8 +126,7 @@ def _elem_read(var_name: str, name_to_rail: dict[str, PowerRail], base: str, use
         head = name_to_rail.get(base)
         if head is not None and head.seq_type == "internal":
             return f"{var_name}.{member}{sub}"
-        tbl = f"{member}_gpio"
-        return f"oemgpio_DI_Get({tbl}{sub}.port, {tbl}{sub}.pin)"
+        return f"*{member}_gpio{sub}"
     return f"{var_name}.{member}{sub}.{use}.condition"
 
 
@@ -210,7 +205,7 @@ class _CCond(CondVisitor):
                 self.var_name, self.name_to_rail, rail.group_base, "level", sub))
         if rail is not None and rail.seq_type == "internal":
             return f"{self.var_name}.{_c_member(rail, self.params)}"
-        return f"oemgpio_DI_Get({_gpio_macro(name)})"
+        return pin_macro(name, rail.seq_type if rail is not None else "input")
 
     def cond(self, name: str, kind: str) -> str:
         # vector bit 的 .condition 要走陣列索引（base[r]／base[r][c]），與結構宣告一致
@@ -676,11 +671,9 @@ def generate_c(
             vector_groups.append((r.group_base, bits))
 
     # GPIO 參考表（僅在有 vector 時輸出）：把 vector handle 從 N 行收成「表 + for」。
-    # 每 bit 用 header 既有的 <MACRO>_PORT（port 指標）/ <MACRO>_BIT（pin 整數），不需改 firmware；
-    # typedef 自成一體，無 vector 的檔完全不出現這些。
+    # 每 bit 是指向腳位資料暫存器的指標（&o_NAME_i／&i_NAME_i，定義在 firmware header）。
     if vector_groups:
         lines.extend(_c_banner_title_block(" GPIO Reference Table"))
-        lines.append("typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;")
         # 表名、[大小]、`=` 與結尾 `};` 各自對齊
         tables = []
         for base, bits in vector_groups:
@@ -688,17 +681,17 @@ def generate_c(
             macro_init = None
             if bits[0].dim_params:
                 family = "PWRSEQ_GRID" if len(dims) > 1 else "PWRSEQ_PINS"
-                macro_init = f"{family}({', '.join(dims)}, {_gpio_macro(base)})"
+                macro_init = f"{family}({', '.join(dims)}, {pin_macro(base, bits[0].seq_type)})"
             tables.append((f"{internal_sig(base)}_gpio", _subscript(*dims), dims, bits, macro_init))
         w_tbl = max(len(tbl) for tbl, *_ in tables)
         w_decl = max(len(decl) for _, decl, *_ in tables)
         w_init = max((len(init) for *_, init in tables if init), default=0)
         for tbl, decl, dims, bits, macro_init in tables:
-            head = f"static const pwrseq_gpio_ref_t {tbl.ljust(w_tbl)}{decl.ljust(w_decl)} = "
+            head = f"static volatile uint32_t* const {tbl.ljust(w_tbl)}{decl.ljust(w_decl)} = "
             if macro_init:
                 lines.append(f"{head}{{ {macro_init.ljust(w_init)} }};")
                 continue
-            entries = [f"{{ {_gpio_macro(b.name)}_PORT, {_gpio_macro(b.name)}_BIT }}" for b in bits]
+            entries = [f"&{pin_macro(b.name, b.seq_type)}" for b in bits]
             if len(dims) < 2:
                 lines.append(f"{head}{{ {', '.join(entries)} }};")
                 continue
@@ -784,7 +777,7 @@ def generate_c(
             "member": _c_member(r, config.parameters),
             "arg_hi": _pulse_time_expr(getattr(r, "pulse_hi", "default") or "default", var_name),
             "arg_lo": _pulse_time_expr(getattr(r, "pulse_lo", "default") or "default", var_name),
-            "gpio": _gpio_macro(r.name),
+            "gpio": f"&{pin_macro(r.name, r.seq_type)}",
         }
         for r in sequenced
         if r.group_base is None
@@ -812,7 +805,7 @@ def generate_c(
             arg_lo = _pulse_time_expr(getattr(r, "pulse_lo", "default") or "default", var_name)
             _emit_loop(lines, "    ", axes, lambda pad: lines.append(
                 f"{pad}pwrcell_handle(&{var_name}.{base}{sub}, "
-                f"{arg_hi}, {arg_lo}, {base}_gpio{sub}.port, {base}_gpio{sub}.pin);"
+                f"{arg_hi}, {arg_lo}, {base}_gpio{sub});"
             ), braces=False)
 
     lines.append(_C_HANDLER_END)
@@ -825,17 +818,17 @@ def generate_c(
         renderer = _renderer_for(r)
         branches = _slice_branches(r, ("hi",), name_to_rail, renderer, config.parameters)
         if r.group_base is None:
-            macro = _gpio_macro(r.name)
+            macro = pin_macro(r.name, r.seq_type)
             _emit_branches(lines, "    ", branches, lambda p: [
-                f"if ({p['hi']}) oemgpio_DO_High({macro}); else oemgpio_DO_Low({macro});",
+                f"if ({p['hi']}) {macro} = 1; else {macro} = 0;",
             ])
         else:
             base = internal_sig(r.group_base)
             axes = _loop_axes(r, config.parameters)
             sub = _subscript(*(v for v, _ in axes))
             _emit_loop(lines, "    ", axes, lambda pad: _emit_branches(lines, pad, branches, lambda p: [
-                f"if ({p['hi']}) oemgpio_DO_High({base}_gpio{sub}.port, {base}_gpio{sub}.pin);",
-                f"else oemgpio_DO_Low({base}_gpio{sub}.port, {base}_gpio{sub}.pin);",
+                f"if ({p['hi']}) *{base}_gpio{sub} = 1;",
+                f"else *{base}_gpio{sub} = 0;",
             ]))
             lines.append("")
 

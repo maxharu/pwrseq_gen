@@ -14,6 +14,15 @@ def safe_name(name: str) -> str:
     )
 
 
+def pin_macro(name: str, seq_type: str) -> str:
+    """firmware 的腳位巨集名：output → `o_NAME`、其餘 → `i_NAME`；名稱已帶同樣前綴不重複。"""
+    prefix = "o_" if seq_type == "output" else "i_"
+    stem = safe_name(name)
+    if stem[:2].lower() == prefix:
+        stem = stem[2:]
+    return prefix + stem.upper()
+
+
 def internal_sig(name: str) -> str:
     """內部訊號名稱：全小寫，供 wire / assign / C member 使用。"""
     return safe_name(name).lower()

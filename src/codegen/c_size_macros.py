@@ -46,7 +46,7 @@ def size_macro_lines(*, cells: int, repeat: int, pins: int, grid_rows: int, grid
         row = "{ __VA_ARGS__ }"
         lines += _series("PWRSEQ_REPEAT", "...", "__VA_ARGS__", row, lambda k: row, repeat)
     if pins:
-        lines.append("#define PWRSEQ_PIN(b_, i_) { b_##_##i_##_PORT, b_##_##i_##_BIT }")
+        lines.append("#define PWRSEQ_PIN(b_, i_) &b_##_##i_")
         lines += _dispatch("PWRSEQ_PINS", "n_", "b_", "b_")
         lines += _series("PWRSEQ_PINS", "b_", "b_", "PWRSEQ_PIN(b_, 0)",
                          lambda k: f"PWRSEQ_PIN(b_, {k - 1})", pins)
