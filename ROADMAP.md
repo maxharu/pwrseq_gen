@@ -1066,7 +1066,7 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 2 維腳位依目前的 col 大小重新編號（`row*col_size + col`），`_user.h` 要一起改；條件直接寫元素名依匯出時的 row／col 解讀，改走 GPIO 表。
 - 超出目前大小的讀取為 0（腳位與 struct 成員）；範圍歸約只算目前大小（沒有元素時 OR＝0、AND＝1）；固定 row 超出時整個視窗結果為 0。
 - 只改 C 後端；`pwrcell.h` 不變；沒有維度參數的向量與純量輸出不變。
-- 版面：結構宣告的型別、名稱、`[大小]` 各佔一欄；GPIO 表的表名、`[大小]`、`=`、`};` 對齊。
+- 版面：結構宣告的型別、名稱、`[大小]` 各佔一欄；GPIO 表的表名、`[大小]`、`=`、`};` 對齊；展開巨集的內容從同一欄開始。
 
 落地結果：
 - 初始化整組一行（`PWRSEQ_CELLS`／`PWRSEQ_REPEAT`，整組共用 head 的 cycle／polar）；GPIO 表用 `PWRSEQ_PINS`／`PWRSEQ_GRID`。前置處理器不能算 `row*NC+c`，故每個 (row, col 大小) 各有一個 `PWRSEQ_ROW<r>_<nc>`。

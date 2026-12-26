@@ -28,28 +28,28 @@
 ////////////////////////////////////////////////////////////
 // Array Size Helpers                                     //
 ////////////////////////////////////////////////////////////
-#define PWRSEQ_CELL(h_, l_, p_) { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
-#define PWRSEQ_CELLS(n_, h_, l_, p_) PWRSEQ_CELLS_I(n_, h_, l_, p_)
+#define PWRSEQ_CELL(h_, l_, p_)        { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
+#define PWRSEQ_CELLS(n_, h_, l_, p_)   PWRSEQ_CELLS_I(n_, h_, l_, p_)
 #define PWRSEQ_CELLS_I(n_, h_, l_, p_) PWRSEQ_CELLS_##n_(h_, l_, p_)
-#define PWRSEQ_CELLS_1(h_, l_, p_) PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_CELLS_2(h_, l_, p_) PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_REPEAT(n_, ...) PWRSEQ_REPEAT_I(n_, __VA_ARGS__)
-#define PWRSEQ_REPEAT_I(n_, ...) PWRSEQ_REPEAT_##n_(__VA_ARGS__)
-#define PWRSEQ_REPEAT_1(...) { __VA_ARGS__ }
-#define PWRSEQ_REPEAT_2(...) PWRSEQ_REPEAT_1(__VA_ARGS__), { __VA_ARGS__ }
-#define PWRSEQ_PIN(b_, i_) { b_##_##i_##_PORT, b_##_##i_##_BIT }
-#define PWRSEQ_PINS(n_, b_) PWRSEQ_PINS_I(n_, b_)
-#define PWRSEQ_PINS_I(n_, b_) PWRSEQ_PINS_##n_(b_)
-#define PWRSEQ_PINS_1(b_) PWRSEQ_PIN(b_, 0)
-#define PWRSEQ_PINS_2(b_) PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
-#define PWRSEQ_GRID(nr_, nc_, b_) PWRSEQ_GRID_I(nr_, nc_, b_)
-#define PWRSEQ_GRID_I(nr_, nc_, b_) PWRSEQ_GRID_##nr_(nc_, b_)
-#define PWRSEQ_GRID_1(nc_, b_) { PWRSEQ_PINS(nc_, b_) }
-#define PWRSEQ_GRID_2(nc_, b_) PWRSEQ_GRID_1(nc_, b_), { PWRSEQ_ROW1(nc_, b_) }
-#define PWRSEQ_ROW1(nc_, b_) PWRSEQ_ROW1_I(nc_, b_)
-#define PWRSEQ_ROW1_I(nc_, b_) PWRSEQ_ROW1_##nc_(b_)
-#define PWRSEQ_ROW1_1(b_) PWRSEQ_PIN(b_, 1)
-#define PWRSEQ_ROW1_2(b_) PWRSEQ_PIN(b_, 2), PWRSEQ_PIN(b_, 3)
+#define PWRSEQ_CELLS_1(h_, l_, p_)     PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_CELLS_2(h_, l_, p_)     PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_REPEAT(n_, ...)         PWRSEQ_REPEAT_I(n_, __VA_ARGS__)
+#define PWRSEQ_REPEAT_I(n_, ...)       PWRSEQ_REPEAT_##n_(__VA_ARGS__)
+#define PWRSEQ_REPEAT_1(...)           { __VA_ARGS__ }
+#define PWRSEQ_REPEAT_2(...)           PWRSEQ_REPEAT_1(__VA_ARGS__), { __VA_ARGS__ }
+#define PWRSEQ_PIN(b_, i_)             { b_##_##i_##_PORT, b_##_##i_##_BIT }
+#define PWRSEQ_PINS(n_, b_)            PWRSEQ_PINS_I(n_, b_)
+#define PWRSEQ_PINS_I(n_, b_)          PWRSEQ_PINS_##n_(b_)
+#define PWRSEQ_PINS_1(b_)              PWRSEQ_PIN(b_, 0)
+#define PWRSEQ_PINS_2(b_)              PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
+#define PWRSEQ_GRID(nr_, nc_, b_)      PWRSEQ_GRID_I(nr_, nc_, b_)
+#define PWRSEQ_GRID_I(nr_, nc_, b_)    PWRSEQ_GRID_##nr_(nc_, b_)
+#define PWRSEQ_GRID_1(nc_, b_)         { PWRSEQ_PINS(nc_, b_) }
+#define PWRSEQ_GRID_2(nc_, b_)         PWRSEQ_GRID_1(nc_, b_), { PWRSEQ_ROW1(nc_, b_) }
+#define PWRSEQ_ROW1(nc_, b_)           PWRSEQ_ROW1_I(nc_, b_)
+#define PWRSEQ_ROW1_I(nc_, b_)         PWRSEQ_ROW1_##nc_(b_)
+#define PWRSEQ_ROW1_1(b_)              PWRSEQ_PIN(b_, 1)
+#define PWRSEQ_ROW1_2(b_)              PWRSEQ_PIN(b_, 2), PWRSEQ_PIN(b_, 3)
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //

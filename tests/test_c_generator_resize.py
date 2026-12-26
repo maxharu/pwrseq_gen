@@ -259,3 +259,13 @@ def test_struct_members_and_gpio_tables_are_column_aligned():
             "    UINT8     multi                 ;\n") in out
     assert ("static const pwrseq_gpio_ref_t bus_gpio       [NR][NC] = { PWRSEQ_GRID(NR, NC, BUS)    };\n"
             "static const pwrseq_gpio_ref_t sense_long_gpio[NR]     = { PWRSEQ_PINS(NR, SENSE_LONG) };\n") in out
+
+
+def test_size_macro_bodies_start_in_one_column():
+    sizes = {"NR": 2, "NC": 3}
+    out = _gen(_two_dim_rails(sizes), sizes)
+    # 名稱與 `(` 之間不能有空白（會變成物件巨集），所以只對齊展開內容
+    heads = [re.match(r"#define PWRSEQ_\w+\([^)]*\) +", line)
+             for line in out.splitlines() if line.startswith("#define PWRSEQ_") and "(" in line]
+    assert heads and all(heads)
+    assert len({m.end() for m in heads}) == 1

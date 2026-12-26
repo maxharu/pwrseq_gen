@@ -26,16 +26,16 @@
 ////////////////////////////////////////////////////////////
 // Array Size Helpers                                     //
 ////////////////////////////////////////////////////////////
-#define PWRSEQ_CELL(h_, l_, p_) { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
-#define PWRSEQ_CELLS(n_, h_, l_, p_) PWRSEQ_CELLS_I(n_, h_, l_, p_)
+#define PWRSEQ_CELL(h_, l_, p_)        { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
+#define PWRSEQ_CELLS(n_, h_, l_, p_)   PWRSEQ_CELLS_I(n_, h_, l_, p_)
 #define PWRSEQ_CELLS_I(n_, h_, l_, p_) PWRSEQ_CELLS_##n_(h_, l_, p_)
-#define PWRSEQ_CELLS_1(h_, l_, p_) PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_CELLS_2(h_, l_, p_) PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_PIN(b_, i_) { b_##_##i_##_PORT, b_##_##i_##_BIT }
-#define PWRSEQ_PINS(n_, b_) PWRSEQ_PINS_I(n_, b_)
-#define PWRSEQ_PINS_I(n_, b_) PWRSEQ_PINS_##n_(b_)
-#define PWRSEQ_PINS_1(b_) PWRSEQ_PIN(b_, 0)
-#define PWRSEQ_PINS_2(b_) PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
+#define PWRSEQ_CELLS_1(h_, l_, p_)     PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_CELLS_2(h_, l_, p_)     PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_PIN(b_, i_)             { b_##_##i_##_PORT, b_##_##i_##_BIT }
+#define PWRSEQ_PINS(n_, b_)            PWRSEQ_PINS_I(n_, b_)
+#define PWRSEQ_PINS_I(n_, b_)          PWRSEQ_PINS_##n_(b_)
+#define PWRSEQ_PINS_1(b_)              PWRSEQ_PIN(b_, 0)
+#define PWRSEQ_PINS_2(b_)              PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //

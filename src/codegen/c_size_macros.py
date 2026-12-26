@@ -12,6 +12,13 @@ def _dispatch(name: str, size: str, params: str, forward: str) -> list[str]:
             f"#define {name}_I({head}) {name}_##{size}({forward})"]
 
 
+def _align_bodies(lines: list[str]) -> list[str]:
+    """展開內容對齊同一欄。名稱與 `(` 之間不能插空白（會變成物件巨集），所以只在參數列之後補。"""
+    parts = [line.split(") ", 1) for line in lines]
+    width = max((len(head) + 1 for head, _ in parts), default=0)
+    return [f"{head + ')':<{width}} {body}" for head, body in parts]
+
+
 def _series(name: str, params: str, previous: str, first: str, step, count: int) -> list[str]:
     """name_1..name_count：name_k＝name_(k-1) 接上 step(k)。"""
     lines = [f"#define {name}_1({params}) {first}"]
@@ -53,4 +60,4 @@ def size_macro_lines(*, cells: int, repeat: int, pins: int, grid_rows: int, grid
             for nc in range(1, grid_cols + 1):
                 pins_in_row = ", ".join(f"PWRSEQ_PIN(b_, {r * nc + c})" for c in range(nc))
                 lines.append(f"#define PWRSEQ_ROW{r}_{nc}(b_) {pins_in_row}")
-    return lines
+    return _align_bodies(lines)
