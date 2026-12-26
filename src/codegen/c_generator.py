@@ -59,11 +59,12 @@ def _has_struct_member(rail: PowerRail) -> bool:
     return rail.has_pseqcell or rail.seq_type == "internal"
 
 
-def _decl_name(rail: PowerRail, params) -> str:
-    """結構成員宣告名：群組 head → `base[N]`（2 維 `base[NR][NC]`），其餘 → 成員名。"""
+def _decl_parts(rail: PowerRail, params) -> tuple[str, str, str]:
+    """結構成員宣告的 (型別, 名稱, 大小下標)：群組 head 為 `base` + `[N]`（2 維 `[NR][NC]`）。"""
+    type_name = "pwrcell_t" if rail.has_pseqcell else "UINT8"
     if rail.group_base is not None:
-        return internal_sig(rail.group_base) + _subscript(*_dims(rail, params))
-    return internal_sig(rail.name)
+        return type_name, internal_sig(rail.group_base), _subscript(*_dims(rail, params))
+    return type_name, internal_sig(rail.name), ""
 
 
 def _filename_to_c_names(filepath: str) -> tuple[str, str, str]:
@@ -569,14 +570,11 @@ def generate_c(
     # internal 只有 Hi 條件，宣告為 UINT8 純值；no-cell output 不進結構。
     heads = [r for r in node_order
              if _has_struct_member(r) and (r.group_base is None or r.bit_index == 0)]
-    w_member = max((len(_decl_name(r, config.parameters)) for r in heads if r.has_pseqcell),
-                   default=0)
-    for r in heads:
-        decl = _decl_name(r, config.parameters)
-        if r.has_pseqcell:
-            lines.append(f"    pwrcell_t {decl.ljust(w_member)};")
-        else:
-            lines.append(f"    UINT8 {decl};")
+    # 型別、名稱、[大小] 各佔一欄
+    decls = [_decl_parts(r, config.parameters) for r in heads]
+    w_type, w_name, w_sub = (max((len(d[i]) for d in decls), default=0) for i in range(3))
+    for member_type, name, sub in decls:
+        lines.append(f"    {member_type.ljust(w_type)} {name.ljust(w_name)}{sub.ljust(w_sub)};")
 
     if time_fields:
         w_tf = max(len(f) for f in time_fields)
@@ -683,24 +681,31 @@ def generate_c(
     if vector_groups:
         lines.extend(_c_banner_title_block(" GPIO Reference Table"))
         lines.append("typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;")
+        # 表名、[大小]、`=` 與結尾 `};` 各自對齊
+        tables = []
         for base, bits in vector_groups:
-            tbl = f"{internal_sig(base)}_gpio"
             dims = _dims(bits[0], config.parameters)
-            decl = _subscript(*dims)
+            macro_init = None
             if bits[0].dim_params:
                 family = "PWRSEQ_GRID" if len(dims) > 1 else "PWRSEQ_PINS"
-                lines.append(f"static const pwrseq_gpio_ref_t {tbl}{decl} = "
-                             f"{{ {family}({', '.join(dims)}, {_gpio_macro(base)}) }};")
+                macro_init = f"{family}({', '.join(dims)}, {_gpio_macro(base)})"
+            tables.append((f"{internal_sig(base)}_gpio", _subscript(*dims), dims, bits, macro_init))
+        w_tbl = max(len(tbl) for tbl, *_ in tables)
+        w_decl = max(len(decl) for _, decl, *_ in tables)
+        w_init = max((len(init) for *_, init in tables if init), default=0)
+        for tbl, decl, dims, bits, macro_init in tables:
+            head = f"static const pwrseq_gpio_ref_t {tbl.ljust(w_tbl)}{decl.ljust(w_decl)} = "
+            if macro_init:
+                lines.append(f"{head}{{ {macro_init.ljust(w_init)} }};")
                 continue
             entries = [f"{{ {_gpio_macro(b.name)}_PORT, {_gpio_macro(b.name)}_BIT }}" for b in bits]
             if len(dims) < 2:
-                lines.append(f"static const pwrseq_gpio_ref_t {tbl}{decl} = "
-                             f"{{ {', '.join(entries)} }};")
+                lines.append(f"{head}{{ {', '.join(entries)} }};")
                 continue
             # 2 維：row-major 排成二維，一個 row 一行。
             m = eval_width(dims[1], config.parameters)
             rows = [f"    {{ {', '.join(entries[i:i + m])} }}" for i in range(0, len(entries), m)]
-            lines.append(f"static const pwrseq_gpio_ref_t {tbl}{decl} = {{")
+            lines.append(f"{head}{{")
             lines.append(",\n".join(rows))
             lines.append("};")
         lines.append("")

@@ -6,6 +6,7 @@
 - 維度向量：條件以 head（bit0）為準、以 `for` 迴圈輸出（非 head bit 的條件不生效）。
 """
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
@@ -54,7 +55,7 @@ class TestInternalScalar:
 
     def test_struct_member_and_assignment_emitted(self):
         out = _gen(self._cfg(out_first=False))
-        assert "    UINT8 w;" in out
+        assert re.search(r"    UINT8 +w *;", out)
         assert f"{VAR}.w = (oemgpio_DI_Get(A));" in out
 
     def test_output_reads_internal_as_variable_not_gpio(self):
@@ -125,7 +126,7 @@ class TestDimVectorLoops:
         rails += _elems("W", "internal", 2, head_kw=dict(depends_on_hi_groups=[["EN"]]))
         rails.append(PowerRail("OUT", "output", depends_on_hi=["EN"]))
         out = _gen(_dim_cfg(rails))
-        assert "UINT8 w[N];" in out
+        assert re.search(r"UINT8 +w *\[N\];", out)
         assert "for (UINT8 r = 0; r < N; r++)" in out
         assert f"{VAR}.w[r] = (oemgpio_DI_Get(EN));" in out
 

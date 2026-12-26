@@ -98,10 +98,10 @@ def test_declarations_and_loops_reference_the_parameters():
 
     assert "_MAX" not in out
     assert "#error" not in out
-    assert re.search(r"pwrcell_t bus\[NR\]\[NC\]\s*;", out)
-    assert "UINT8 wire[NR][NC];" in out
-    assert "static const pwrseq_gpio_ref_t bus_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, BUS) };" in out
-    assert "static const pwrseq_gpio_ref_t sense_gpio[NR] = { PWRSEQ_PINS(NR, SENSE) };" in out
+    assert re.search(r"pwrcell_t bus\s*\[NR\]\[NC\];", out)
+    assert re.search(r"UINT8 +wire *\[NR\]\[NC\];", out)
+    assert re.search(r"bus_gpio +\[NR\]\[NC\] = \{ PWRSEQ_GRID\(NR, NC, BUS\) +\};", out)
+    assert re.search(r"sense_gpio *\[NR\] += \{ PWRSEQ_PINS\(NR, SENSE\) +\};", out)
     assert re.search(r"\.bus\s+= \{ PWRSEQ_REPEAT\(NR, PWRSEQ_CELLS\(NC, 8, 4, 0\)\) \}", out)
     assert "for (UINT8 r = 0; r < NR; r++)" in out
 
@@ -242,3 +242,20 @@ def test_element_named_directly_follows_its_row_and_col():
     out = _gen(rails, sizes)
     assert "(NR > 1 && NC > 1 && oemgpio_DI_Get(bus_gpio[1][1].port, bus_gpio[1][1].pin))" in out
     assert "oemgpio_DI_Get(BUS_3)" not in out
+
+
+def test_struct_members_and_gpio_tables_are_column_aligned():
+    # 型別、名稱、[大小] 各一欄；GPIO 表的 `=` 與結尾 `};` 也對齊
+    sizes = {"NR": 2, "NC": 3}
+    rails = (dim_group("BUS", "output", ["NR", "NC"], sizes)
+             + dim_group("SENSE_LONG", "input", ["NR"], sizes)
+             + dim_group("ALL_PRIM_VR_ON", "internal", ["NR"], sizes)
+             + [PowerRail("PSU_EN", "output"), PowerRail("MULTI", "internal")])
+    out = _gen(rails, sizes)
+
+    assert ("    pwrcell_t bus           [NR][NC];\n"
+            "    UINT8     all_prim_vr_on[NR]    ;\n"
+            "    pwrcell_t psu_en                ;\n"
+            "    UINT8     multi                 ;\n") in out
+    assert ("static const pwrseq_gpio_ref_t bus_gpio       [NR][NC] = { PWRSEQ_GRID(NR, NC, BUS)    };\n"
+            "static const pwrseq_gpio_ref_t sense_long_gpio[NR]     = { PWRSEQ_PINS(NR, SENSE_LONG) };\n") in out
