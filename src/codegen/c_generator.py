@@ -245,7 +245,7 @@ class _CCond(CondVisitor):
         """
         name = f"pwrseq_{op}_{internal_sig(node.base)}_{node.use}"
         if name not in self.helpers:
-            sub = "[row_start + r]" if node.ref_ndim == 1 else "[r][c]"
+            sub = "[r]" if node.ref_ndim == 1 else "[r][c]"
             elem = _elem_read(self.var_name, self.name_to_rail, node.base, node.use, sub)
             self.helpers[name] = _reduce_helper_lines(name, op, elem, node.ref_ndim)
         return f"{name}({', '.join(args)})"

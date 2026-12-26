@@ -121,17 +121,23 @@ class TestAllReduceHelper:
 
     def test_cell_level_helper_reads_gpio_table_per_element(self):
         out = _gen(self._cfg_all("or"))
-        assert "oemgpio_DI_Get(bus_gpio[row_start + r].port, bus_gpio[row_start + r].pin)" in out
+        assert "oemgpio_DI_Get(bus_gpio[r].port, bus_gpio[r].pin)" in out
 
     def test_internal_level_helper_reads_struct_member_per_element(self):
         out = _gen(self._cfg_all("or", base_internal=True))
-        assert f"if ({VAR}.bus[row_start + r]) return 1;" in out
+        assert f"if ({VAR}.bus[r]) return 1;" in out
 
     def test_and_helper_returns_zero_on_first_false(self):
         out = _gen(self._cfg_all("and"))
-        assert ("if (!(oemgpio_DI_Get(bus_gpio[row_start + r].port, bus_gpio[row_start + r].pin))) "
+        assert ("if (!(oemgpio_DI_Get(bus_gpio[r].port, bus_gpio[r].pin))) "
                 "return 0;") in out
         assert "    return 1;\n}" in out
+
+    def test_lower_bound_does_not_offset_the_index_twice(self):
+        # r 已從 row_start 起算，下標再加 row_start 會越界
+        out = _gen(self._cfg_all("or", lower=1))
+        assert "for (r = row_start; r < row_start + row_n" in out
+        assert "[row_start + r]" not in out
 
     def test_helper_shared_by_two_owners(self):
         rails = _vec("BUS", "output", ["N"], [4])
