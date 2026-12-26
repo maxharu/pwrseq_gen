@@ -361,7 +361,7 @@ _C_BANNER_INNER = 56  # power.c：// 與結尾 // 之間固定 56 字元
 
 def _c_banner_sep() -> str:
     """//********************************************************//"""
-    return f"//{'*' * _C_BANNER_INNER}//"
+    return f"//{'/' * _C_BANNER_INNER}//"
 
 
 def _c_banner_text(text: str = "") -> str:
