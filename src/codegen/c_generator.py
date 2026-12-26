@@ -550,6 +550,40 @@ def _c_size_macro_block(node_order: list[PowerRail], params) -> list[str]:
     return [*_c_banner_title_block(" Array Size Helpers"), *body, ""]
 
 
+def _add_section_titles(header: str, guard: str, names: list[str]) -> str:
+    """舊版面的 .h 補上缺少的區塊（比照 pwrcell.h）：只插入，原有內容不動。
+
+    沒有本工具 include guard 的檔案不碰。
+    """
+    opening = re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b[^\n]*\n"
+                        rf"[ \t]*#[ \t]*define[ \t]+{guard}\b[^\n]*\n", header)
+    if not opening:
+        return header
+    newline = "\r\n" if "\r\n" in header else "\n"
+    body = opening.end()
+    first = body + re.match(r"(?:[ \t]*\r?\n)*", header[body:]).end()  # guard 後第一個非空行
+    inserts: dict[int, str] = {}
+
+    def add(title: str, anchor: str, *, default: int | None = None, extra: str = "") -> None:
+        if re.search(rf"(?m)^//[ \t]*{title}\b", header):
+            return
+        found = re.compile(anchor, re.M).search(header, body)
+        at, tail = (found.start(), "") if found else (default, extra)
+        if at is not None:
+            banner = "".join(line + newline for line in _c_banner_title_block(f" {title}"))
+            inserts[at] = inserts.get(at, "") + banner + tail
+
+    add("Include File", r'^#include "_user\.h"', default=first,
+        extra='#include "_user.h"' + newline * 2)
+    add("Definitions", r"^(?:// Fill in each pin|/{60}\r?\n// (?:Output|Input) Pins"
+                       r"|[ \t]*(?://|/\*)?[ \t]*#[ \t]*define[ \t]+[io]_)")
+    add("Function Declaration", r"^(?:// Added by re-export\r?\n)?[ \t]*(?://)?[ \t]*"
+                                rf"void[ \t]+(?:{'|'.join(names)})[ \t]*\(")
+    for at in sorted(inserts, reverse=True):
+        header = header[:at] + inserts[at] + header[at:]
+    return header
+
+
 def generate_c_header(
     config: PowerSeqConfig,
     output_filename: str | None = None,
@@ -557,7 +591,7 @@ def generate_c_header(
 ) -> tuple[str | None, int, int]:
     """與 .c 同名的 .h：腳位定義（值留空由使用者填，留空時 .c 一定編不過）與函式宣告。
 
-    existing 為目前的 .h 內容：只補還沒有的定義與宣告（註解掉的也算有），原內容不動。
+    existing 為目前的 .h 內容：只補還沒有的定義與宣告（註解掉的也算有）及區塊標題，原內容不動。
     回傳 (新內容, 補上的腳位數, 補上的宣告數)；沒有要補的時候內容為 None。
     """
     name = _header_name(output_filename)
@@ -591,19 +625,21 @@ def generate_c_header(
         lines.append(f"#endif  //{guard}")
         return "\n".join(lines) + "\n", count, len(functions)
 
-    if not count and not functions:
-        return None, 0, 0
-    newline = "\r\n" if "\r\n" in existing else "\n"
-    defines = (f"#define {pin.ljust(width)}" for _, pins in sections for pin in pins)
-    block = ["// Added by re-export", *defines, *functions, ""]
-    at = len(existing)
-    ends = [m.start() for m in re.finditer(r"(?m)^[ \t]*#[ \t]*endif", existing)]
-    if ends and re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b", existing):
-        at = ends[-1]  # 放在 include guard 裡面
-    head = existing[:at]
-    if head and not head.endswith("\n"):
-        head += newline
-    return head + newline.join(block) + newline + existing[at:], count, len(functions)
+    text = existing
+    if count or functions:
+        newline = "\r\n" if "\r\n" in existing else "\n"
+        defines = (f"#define {pin.ljust(width)}" for _, pins in sections for pin in pins)
+        block = ["// Added by re-export", *defines, *functions, ""]
+        at = len(existing)
+        ends = [m.start() for m in re.finditer(r"(?m)^[ \t]*#[ \t]*endif", existing)]
+        if ends and re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b", existing):
+            at = ends[-1]  # 放在 include guard 裡面
+        head = existing[:at]
+        if head and not head.endswith("\n"):
+            head += newline
+        text = head + newline.join(block) + newline + existing[at:]
+    text = _add_section_titles(text, guard, names)
+    return (None if text == existing else text), count, len(functions)
 
 
 def generate_c(

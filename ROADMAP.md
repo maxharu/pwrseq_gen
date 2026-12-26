@@ -1133,3 +1133,9 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 只調版面：維度 `#define` 與 `typedef struct` 仍留在 `.c`（使用者決定；`.h` 重新匯出只補缺項，型別放在 `.h` 會無法跟著訊號更新）。
 - 既有的 `.h` 不改寫版面；要新版面需刪掉後重新匯出（已填的腳位值要自己搬）。
 - `src/reference/pwrcell.c`／`.h` 的分隔線改為 `//////`（使用者修改）。
+
+**Step 13：重新匯出補上舊 `.h` 缺少的區塊（已完成）**
+
+- 舊版面的 `.h` 在重新匯出時插入缺少的 `Include File`（含 `#include "_user.h"`）、`Definitions`、`Function Declaration`（**推翻** Step 12「既有的 `.h` 不改寫版面」）。
+- 只插入、不改既有內容：舊的 `Output Pins`／`Input Pins` 大標題保留。沒有本工具 include guard 的檔案不碰。
+- 缺哪個補哪個，所以使用者刪掉的區塊標題也會補回。

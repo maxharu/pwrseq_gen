@@ -198,7 +198,8 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **同名 `.h`**：匯出 `x.c` 時同資料夾產生 `x.h`（`.c` 會 include 它），列出所有 `o_`／`i_` 腳位（定義值留空，由使用者填
   腳位 `PB9` 或專案既有的名稱），以及 `x_Init`／`x_timer_*_ISR`／`x_mainLoop` 的宣告供其他檔案呼叫。
   新建的 `.h` 版面比照 `src/reference/pwrcell.h`：Include File（`_user.h`）／Definitions（腳位）／Function Declaration。
-  重新匯出**只補缺的定義與宣告**到檔尾，已寫的內容一個位元組都不動（編碼與換行保留，舊版面也不會改寫）；
+  重新匯出**只插入缺的東西**：缺的定義與宣告補到檔尾，舊版面缺的區塊標題（含 `#include "_user.h"`）插到對應位置；
+  已寫的內容一個位元組都不動（編碼與換行保留）。沒有本工具 include guard 的檔案不補標題；
   註解掉的定義視為已處理（專案已定義同名腳位時用）；刪掉的訊號、改名前的舊定義會留著。留空的腳位只要有用到就
   一定編不過（`.c` 的純量讀取寫成 `(i_X)`，空定義變 `()`）；沒有任何條件引用的純量 input 不會報錯。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
