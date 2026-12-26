@@ -475,13 +475,50 @@ def _c_banner_doc_block(title: str, body_lines: list[str]) -> list[str]:
     return out
 
 
-def _c_vector_init(head: PowerRail) -> str:
-    """帶維度參數的 pwrcell vector 初始值；整組共用 head 的 cycle／polar。"""
-    values = f"{head.cycle_hi}, {head.cycle_lo}, {getattr(head, 'force_val', 0)}"
-    if len(head.dim_params) < 2:
-        return f"{{ PWRSEQ_CELLS({head.dim_params[0]}, {values}) }}"
-    rows, cols = head.dim_params
-    return f"{{ PWRSEQ_REPEAT({rows}, PWRSEQ_CELLS({cols}, {values})) }}"
+def _c_init_cell_lines(var_name: str, sequenced: list[PowerRail], params) -> list[str]:
+    """Init 內的 pwrcell_Init：純量逐行，vector 依第一維併成一個迴圈（2 維在內層再依第二維分）。
+
+    cycle／polar 隨呼叫傳入，vector 整組用 head 的值。各 cell 彼此獨立，呼叫順序不影響結果。
+    """
+    w_hi = max((len(str(r.cycle_hi)) for r in sequenced), default=1)
+    w_lo = max((len(str(r.cycle_lo)) for r in sequenced), default=1)
+    w_polar = max((len(str(r.force_val)) for r in sequenced), default=1)
+    scalars: list[tuple[str, PowerRail]] = []
+    # {第一維: {第二維（1 維為 None）: [(成員, head), ...]}}
+    loops: dict[str, dict[str | None, list[tuple[str, PowerRail]]]] = {}
+    seen: set[str] = set()
+    for r in sequenced:
+        if r.group_base is None:
+            scalars.append((_c_member(r, params), r))
+        elif r.group_base not in seen:
+            seen.add(r.group_base)
+            axes = _loop_axes(r, params)
+            cols = axes[1][1] if len(axes) > 1 else None
+            member = internal_sig(r.group_base) + _subscript(*(v for v, _ in axes))
+            loops.setdefault(axes[0][1], {}).setdefault(cols, []).append((member, r))
+
+    def calls(items: list[tuple[str, PowerRail]], indent: str) -> list[str]:
+        width = max((len(m) for m, _ in items), default=0) + 1
+        return [f"{indent}pwrcell_Init(&{var_name}.{(m + ',').ljust(width)} "
+                f"{str(r.cycle_hi).rjust(w_hi)}, {str(r.cycle_lo).rjust(w_lo)}, "
+                f"{str(r.force_val).rjust(w_polar)});" for m, r in items]
+
+    def loop(var: str, bound: str, indent: str, body: list[str], count: int) -> list[str]:
+        head = f"{indent}for (UINT8 {var} = 0; {var} < {bound}; {var}++)"
+        if count == 1:
+            return [head, *body]
+        return [head, f"{indent}{{", *body, f"{indent}}}"]
+
+    out = calls(scalars, "    ")
+    for rows, by_cols in loops.items():
+        count = sum(len(items) for items in by_cols.values())
+        body = calls(by_cols.pop(None, []), "        ")
+        for cols, items in by_cols.items():
+            body += loop("c", cols, "        ", calls(items, "            "), len(items))
+        if out:
+            out.append("")
+        out += loop("r", rows, "    ", body, count)
+    return out
 
 
 def _c_resize_notes(node_order: list[PowerRail]) -> list[str]:
@@ -496,26 +533,55 @@ def _c_resize_notes(node_order: list[PowerRail]) -> list[str]:
 
 
 def _c_size_macro_block(node_order: list[PowerRail], params) -> list[str]:
-    """依各 vector 匯出時的大小，輸出初始化與 GPIO 表要用的展開巨集。"""
-    cells = repeat = pins = grid_rows = grid_cols = 0
+    """依各 vector 匯出時的大小，輸出 GPIO 表要用的展開巨集。"""
+    pins = grid_rows = grid_cols = 0
     for r in node_order:
         if r.group_base is None or r.bit_index != 0 or not r.dim_params:
             continue
         sizes = [eval_width(d, params) for d in r.dim_params]
-        if r.has_pseqcell:
-            cells = max(cells, sizes[-1])
-            if len(sizes) > 1:
-                repeat = max(repeat, sizes[0])
         if r.seq_type in ("output", "input"):
             if len(sizes) > 1:
                 grid_rows, grid_cols = max(grid_rows, sizes[0]), max(grid_cols, sizes[1])
             else:
                 pins = max(pins, sizes[0])
-    body = size_macro_lines(cells=cells, repeat=repeat, pins=pins,
-                            grid_rows=grid_rows, grid_cols=grid_cols)
+    body = size_macro_lines(pins=pins, grid_rows=grid_rows, grid_cols=grid_cols)
     if not body:
         return []
     return [*_c_banner_title_block(" Array Size Helpers"), *body, ""]
+
+
+def _add_section_titles(header: str, guard: str, names: list[str]) -> str:
+    """舊版面的 .h 補上缺少的區塊（比照 pwrcell.h）：只插入，原有內容不動。
+
+    沒有本工具 include guard 的檔案不碰。
+    """
+    opening = re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b[^\n]*\n"
+                        rf"[ \t]*#[ \t]*define[ \t]+{guard}\b[^\n]*\n", header)
+    if not opening:
+        return header
+    newline = "\r\n" if "\r\n" in header else "\n"
+    body = opening.end()
+    first = body + re.match(r"(?:[ \t]*\r?\n)*", header[body:]).end()  # guard 後第一個非空行
+    inserts: dict[int, str] = {}
+
+    def add(title: str, anchor: str, *, default: int | None = None, extra: str = "") -> None:
+        if re.search(rf"(?m)^//[ \t]*{title}\b", header):
+            return
+        found = re.compile(anchor, re.M).search(header, body)
+        at, tail = (found.start(), "") if found else (default, extra)
+        if at is not None:
+            banner = "".join(line + newline for line in _c_banner_title_block(f" {title}"))
+            inserts[at] = inserts.get(at, "") + banner + tail
+
+    add("Include File", r'^#include "_user\.h"', default=first,
+        extra='#include "_user.h"' + newline * 2)
+    add("Definitions", r"^(?:// Fill in each pin|/{60}\r?\n// (?:Output|Input) Pins"
+                       r"|[ \t]*(?://|/\*)?[ \t]*#[ \t]*define[ \t]+[io]_)")
+    add("Function Declaration", r"^(?:// Added by re-export\r?\n)?[ \t]*(?://)?[ \t]*"
+                                rf"void[ \t]+(?:{'|'.join(names)})[ \t]*\(")
+    for at in sorted(inserts, reverse=True):
+        header = header[:at] + inserts[at] + header[at:]
+    return header
 
 
 def generate_c_header(
@@ -525,7 +591,7 @@ def generate_c_header(
 ) -> tuple[str | None, int, int]:
     """與 .c 同名的 .h：腳位定義（值留空由使用者填，留空時 .c 一定編不過）與函式宣告。
 
-    existing 為目前的 .h 內容：只補還沒有的定義與宣告（註解掉的也算有），原內容不動。
+    existing 為目前的 .h 內容：只補還沒有的定義與宣告（註解掉的也算有）及區塊標題，原內容不動。
     回傳 (新內容, 補上的腳位數, 補上的宣告數)；沒有要補的時候內容為 None。
     """
     name = _header_name(output_filename)
@@ -547,30 +613,33 @@ def generate_c_header(
 
     if existing is None:
         lines = _c_file_banner(name)
+        # 區塊順序比照 src/reference/pwrcell.h
         lines += [f"#ifndef {guard}", f"#define {guard}", "",
+                  *_c_banner_title_block(" Include File"), '#include "_user.h"', "",
+                  *_c_banner_title_block(" Definitions"),
                   "// Fill in each pin, e.g. `#define o_X PB9`. Re-export only adds missing names;",
                   "// comment a line out if the project already defines that name.", ""]
         for title, pins in sections:
-            lines += _c_banner_title_block(title)
-            lines += [f"#define {pin.ljust(width)}" for pin in pins]
-            lines.append("")
+            lines += [f"//{title}", *(f"#define {pin.ljust(width)}" for pin in pins), ""]
         lines += [*_c_banner_title_block(" Function Declaration"), *functions, ""]
         lines.append(f"#endif  //{guard}")
         return "\n".join(lines) + "\n", count, len(functions)
 
-    if not count and not functions:
-        return None, 0, 0
-    newline = "\r\n" if "\r\n" in existing else "\n"
-    defines = (f"#define {pin.ljust(width)}" for _, pins in sections for pin in pins)
-    block = ["// Added by re-export", *defines, *functions, ""]
-    at = len(existing)
-    ends = [m.start() for m in re.finditer(r"(?m)^[ \t]*#[ \t]*endif", existing)]
-    if ends and re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b", existing):
-        at = ends[-1]  # 放在 include guard 裡面
-    head = existing[:at]
-    if head and not head.endswith("\n"):
-        head += newline
-    return head + newline.join(block) + newline + existing[at:], count, len(functions)
+    text = existing
+    if count or functions:
+        newline = "\r\n" if "\r\n" in existing else "\n"
+        defines = (f"#define {pin.ljust(width)}" for _, pins in sections for pin in pins)
+        block = ["// Added by re-export", *defines, *functions, ""]
+        at = len(existing)
+        ends = [m.start() for m in re.finditer(r"(?m)^[ \t]*#[ \t]*endif", existing)]
+        if ends and re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b", existing):
+            at = ends[-1]  # 放在 include guard 裡面
+        head = existing[:at]
+        if head and not head.endswith("\n"):
+            head += newline
+        text = head + newline.join(block) + newline + existing[at:]
+    text = _add_section_titles(text, guard, names)
+    return (None if text == existing else text), count, len(functions)
 
 
 def generate_c(
@@ -648,31 +717,7 @@ def generate_c(
     lines.append(f"}}{type_name};")
     lines.append("")
 
-    # Static initializer：帶維度參數的 vector 整組一行，個數由巨集依參數展開
-    entries: list[tuple[str, str]] = []
-    w_chi = max((len(str(r.cycle_hi)) for r in sequenced), default=1)
-    w_clo = max((len(str(r.cycle_lo)) for r in sequenced), default=1)
-    w_polar = max((len(str(getattr(r, "force_val", 0))) for r in sequenced), default=1)
-    initialized: set[str] = set()
-    for r in sequenced:
-        if r.group_base is not None and r.dim_params:
-            if r.group_base not in initialized:
-                initialized.add(r.group_base)
-                entries.append((internal_sig(r.group_base), _c_vector_init(r)))
-            continue
-        hi_c = str(r.cycle_hi).rjust(w_chi)
-        lo_c = str(r.cycle_lo).rjust(w_clo)
-        polar = str(getattr(r, "force_val", 0)).rjust(w_polar)
-        entries.append((
-            _c_member(r, config.parameters),
-            f"{{ .hi = {{.cycle = {hi_c}}}, .lo = {{.cycle = {lo_c}}}, .force = {{.polar = {polar}}} }}",
-        ))
-    lines.append(f"{type_name} {var_name} = {{")
-    w_init = max((len(m) for m, _ in entries), default=0)
-    for i, (m, value) in enumerate(entries):
-        comma = "," if i < len(entries) - 1 else ""
-        lines.append(f"    .{m.ljust(w_init)} = {value}{comma}")
-    lines.append("};")
+    lines.append(f"{type_name} {var_name};")
     lines.append("")
 
     # Init function
@@ -686,22 +731,7 @@ def generate_c(
     ))
     lines.append(f"void {prefix}_Init(void)")
     lines.append("{")
-    # 純量逐行（只依純量成員名對齊）；vector 群組在第一個元素的位置收成一個（巢狀）for 迴圈。
-    w_init_call = max((len(_c_member(r, config.parameters))
-                       for r in sequenced if r.group_base is None), default=0)
-    init_emitted: set[str] = set()
-    for r in sequenced:
-        if r.group_base is None:
-            m = _c_member(r, config.parameters)
-            lines.append(f"    pwrcell_Init(&{var_name}.{m.ljust(w_init_call)});")
-        elif r.group_base not in init_emitted:
-            init_emitted.add(r.group_base)
-            axes = _loop_axes(r, config.parameters)
-            sub = _subscript(*(v for v, _ in axes))
-            base = internal_sig(r.group_base)
-            _emit_loop(lines, "    ", axes,
-                       lambda pad: lines.append(f"{pad}pwrcell_Init(&{var_name}.{base}{sub});"),
-                       braces=False)
+    lines.extend(_c_init_cell_lines(var_name, sequenced, config.parameters))
     if time_fields:
         lines.append("")
         lines.extend(_c_time_init_lines(var_name, time_fields))

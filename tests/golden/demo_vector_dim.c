@@ -28,23 +28,14 @@
 ////////////////////////////////////////////////////////////
 // Array Size Helpers                                     //
 ////////////////////////////////////////////////////////////
-#define PWRSEQ_CELL(h_, l_, p_)        { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
-#define PWRSEQ_CELLS(n_, h_, l_, p_)   PWRSEQ_CELLS_I(n_, h_, l_, p_)
-#define PWRSEQ_CELLS_I(n_, h_, l_, p_) PWRSEQ_CELLS_##n_(h_, l_, p_)
-#define PWRSEQ_CELLS_1(h_, l_, p_)     PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_CELLS_2(h_, l_, p_)     PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_REPEAT(n_, ...)         PWRSEQ_REPEAT_I(n_, __VA_ARGS__)
-#define PWRSEQ_REPEAT_I(n_, ...)       PWRSEQ_REPEAT_##n_(__VA_ARGS__)
-#define PWRSEQ_REPEAT_1(...)           { __VA_ARGS__ }
-#define PWRSEQ_REPEAT_2(...)           PWRSEQ_REPEAT_1(__VA_ARGS__), { __VA_ARGS__ }
-#define PWRSEQ_ROW(n_, b_, r_)         PWRSEQ_ROW_I(n_, b_, r_)
-#define PWRSEQ_ROW_I(n_, b_, r_)       PWRSEQ_ROW_##n_(b_, r_)
-#define PWRSEQ_ROW_1(b_, r_)           &b_##_##r_##_0
-#define PWRSEQ_ROW_2(b_, r_)           PWRSEQ_ROW_1(b_, r_), &b_##_##r_##_1
-#define PWRSEQ_GRID(nr_, nc_, b_)      PWRSEQ_GRID_I(nr_, nc_, b_)
-#define PWRSEQ_GRID_I(nr_, nc_, b_)    PWRSEQ_GRID_##nr_(nc_, b_)
-#define PWRSEQ_GRID_1(nc_, b_)         { PWRSEQ_ROW(nc_, b_, 0) }
-#define PWRSEQ_GRID_2(nc_, b_)         PWRSEQ_GRID_1(nc_, b_), { PWRSEQ_ROW(nc_, b_, 1) }
+#define PWRSEQ_ROW(n_, b_, r_)      PWRSEQ_ROW_I(n_, b_, r_)
+#define PWRSEQ_ROW_I(n_, b_, r_)    PWRSEQ_ROW_##n_(b_, r_)
+#define PWRSEQ_ROW_1(b_, r_)        &b_##_##r_##_0
+#define PWRSEQ_ROW_2(b_, r_)        PWRSEQ_ROW_1(b_, r_), &b_##_##r_##_1
+#define PWRSEQ_GRID(nr_, nc_, b_)   PWRSEQ_GRID_I(nr_, nc_, b_)
+#define PWRSEQ_GRID_I(nr_, nc_, b_) PWRSEQ_GRID_##nr_(nc_, b_)
+#define PWRSEQ_GRID_1(nc_, b_)      { PWRSEQ_ROW(nc_, b_, 0) }
+#define PWRSEQ_GRID_2(nc_, b_)      PWRSEQ_GRID_1(nc_, b_), { PWRSEQ_ROW(nc_, b_, 1) }
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //
@@ -63,10 +54,7 @@ typedef struct
     }time;
 }_pwrseq_vec_dim_var;
 
-_pwrseq_vec_dim_var pwrseq_vec_dim_var = {
-    .bus = { PWRSEQ_REPEAT(NR, PWRSEQ_CELLS(NC, 8, 4, 0)) },
-    .out = { PWRSEQ_REPEAT(NR, PWRSEQ_CELLS(NC, 8, 4, 0)) }
-};
+_pwrseq_vec_dim_var pwrseq_vec_dim_var;
 
 ////////////////////////////////////////////////////////////
 // pwrseq_vec_dim_Init()                                  //
@@ -80,11 +68,13 @@ _pwrseq_vec_dim_var pwrseq_vec_dim_var = {
 void pwrseq_vec_dim_Init(void)
 {
     for (UINT8 r = 0; r < NR; r++)
+    {
         for (UINT8 c = 0; c < NC; c++)
-            pwrcell_Init(&pwrseq_vec_dim_var.bus[r][c]);
-    for (UINT8 r = 0; r < NR; r++)
-        for (UINT8 c = 0; c < NC; c++)
-            pwrcell_Init(&pwrseq_vec_dim_var.out[r][c]);
+        {
+            pwrcell_Init(&pwrseq_vec_dim_var.bus[r][c], 8, 4, 0);
+            pwrcell_Init(&pwrseq_vec_dim_var.out[r][c], 8, 4, 0);
+        }
+    }
 
     pwrseq_vec_dim_var.time_isr.t_1us = 0;
     pwrseq_vec_dim_var.time.t_1us     = 0;

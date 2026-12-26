@@ -4,6 +4,8 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from codegen import generate_c, generate_c_header
@@ -43,6 +45,24 @@ def test_new_header_lists_every_pin_left_empty():
     assert "#ifndef X15_PSEQ_H\n#define X15_PSEQ_H\n" in header
     assert header.rstrip().endswith("#endif  //X15_PSEQ_H")
     assert "WIRE" not in header.upper()
+
+
+def test_new_header_follows_the_pwrcell_layout():
+    header = generate_c_header(_cfg(), "x15_pseq.c")[0]
+    reference = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "src", "reference", "pwrcell.h")
+    with open(reference, encoding="utf-8") as f:
+        layout = f.read()
+
+    def sections(text: str) -> list[str]:
+        return re.findall(r"(?m)^/{60}\n// (.+?) *//\n/{60}$", text)
+
+    assert sections(header) == sections(layout)
+    assert sections(header) == ["Include File", "Definitions", "Function Declaration"]
+    assert '// Include File                                           //\n' + "/" * 60 + '\n#include "_user.h"\n\n' in header
+    definitions = header.split("// Definitions")[1].split("// Function Declaration")[0]
+    assert "\n// Output Pins\n#define o_EN" in definitions
+    assert "\n// Input Pins\n#define i_PG" in definitions
 
 
 def test_source_includes_its_header_after_the_user_header():
@@ -115,6 +135,69 @@ def test_merge_appends_at_the_end_of_a_header_without_our_guard():
     merged, pins, _ = generate_c_header(_cfg(), "x15_pseq.c", "#ifdef X\n#define o_EN PB9\n#endif\n")
     assert pins == 5
     assert merged.startswith("#ifdef X\n#define o_EN PB9\n#endif\n")
+
+
+def _banner(title: str) -> str:
+    bar = "/" * 60
+    return f"{bar}\n// {title.ljust(55)}//\n{bar}\n"
+
+
+def _old_layout(tail: str) -> str:
+    """加入區塊標題之前匯出的 .h。"""
+    return ("#ifndef X15_PSEQ_H\n#define X15_PSEQ_H\n\n"
+            "// Fill in each pin, e.g. `#define o_X PB9`. Re-export only adds missing names;\n"
+            "// comment a line out if the project already defines that name.\n\n"
+            + _banner("Output Pins")
+            + "#define o_EN      PB9\n#define o_BUS_0_0\n#define o_BUS_0_1\n"
+              "#define o_BUS_1_0\n#define o_BUS_1_1\n\n"
+            + _banner("Input Pins") + "#define i_PG\n\n" + tail + "\n#endif  //X15_PSEQ_H\n")
+
+
+_DECLARATIONS = ("void x15_pseq_Init(void);\nvoid x15_pseq_timer_1us_ISR(void);\n"
+                 "void x15_pseq_mainLoop(void);\n")
+_INCLUDE = _banner("Include File") + '#include "_user.h"\n\n' + _banner("Definitions")
+
+
+def _upgraded(old: str, above_declarations: str) -> str:
+    out = old.replace("// Fill in", _INCLUDE + "// Fill in")
+    return out.replace(above_declarations, _banner("Function Declaration") + above_declarations, 1)
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_re_export_adds_the_missing_section_titles_and_nothing_else(eol):
+    old = _old_layout("// Added by re-export\n" + _DECLARATIONS)
+    expected = _upgraded(old, "// Added by re-export")
+
+    merged, pins, functions = generate_c_header(_cfg(), "x15_pseq.c", old.replace("\n", eol))
+
+    assert (pins, functions) == (0, 0)
+    assert merged == expected.replace("\n", eol)
+    assert generate_c_header(_cfg(), "x15_pseq.c", merged) == (None, 0, 0)
+
+
+def test_titles_are_added_around_declarations_appended_in_the_same_export():
+    merged, pins, functions = generate_c_header(_cfg(), "x15_pseq.c", _old_layout(""))
+
+    assert (pins, functions) == (0, 3)
+    assert merged.count(_banner("Function Declaration")
+                        + "// Added by re-export\nvoid x15_pseq_Init(void);\n") == 1
+    assert _INCLUDE + "// Fill in" in merged
+
+
+def test_header_without_our_guard_gets_no_titles():
+    foreign = "#define o_EN PB9\n"
+    merged = generate_c_header(_cfg(), "x15_pseq.c", foreign)[0]
+    assert "/" * 60 not in merged
+
+
+def test_export_reports_a_title_only_update(tmp_path):
+    header = tmp_path / "x15_pseq.h"
+    header.write_bytes(_old_layout(_DECLARATIONS).encode())
+
+    result = export(_cfg(), "c", str(tmp_path / "x15_pseq.c"))
+
+    assert result.summary.endswith("x15_pseq.h (added section titles)")
+    assert header.read_bytes().decode() == _upgraded(_old_layout(_DECLARATIONS), "void x15_pseq_Init")
 
 
 def test_export_writes_the_header_and_keeps_foreign_bytes_on_re_export(tmp_path):

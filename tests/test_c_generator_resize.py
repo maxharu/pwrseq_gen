@@ -1,4 +1,4 @@
-"""改小維度 `#define` 即可重新編譯：宣告、初始化、GPIO 表、迴圈都引用參數。
+"""改小維度 `#define` 即可重新編譯：宣告、GPIO 表、迴圈（含 `_Init`）都引用參數。
 
 用 pcpp（純 Python 的 C 前置處理器）實際展開產出的 .c 檢查巨集結果；它不做編譯。
 超出目前大小的讀取（腳位與 struct 成員）固定為 0。
@@ -46,31 +46,6 @@ def _table_pins(expanded: str, base: str) -> list[list[str]]:
     return [re.findall(r"& ?(\w+)", row) for row in rows]
 
 
-def _init_rows(expanded: str, base: str) -> list[int]:
-    """初始化區塊中該成員每一列的 cell 個數；1 維回傳一列。"""
-    start = expanded.index(f".{base} ")
-    start = expanded.index("{", start)
-    depth = 0
-    for end in range(start, len(expanded)):
-        depth += {"{": 1, "}": -1}.get(expanded[end], 0)
-        if depth == 0:
-            break
-    body = expanded[start + 1:end]
-    level, rows, current = 0, [], 0
-    two_dim = re.match(r" ?\{ ?\{", body) is not None
-    for i, ch in enumerate(body):
-        if ch == "{":
-            level += 1
-        elif ch == "}":
-            level -= 1
-            if two_dim and level == 0:
-                rows.append(current)
-                current = 0
-        elif body.startswith(".hi", i):
-            current += 1
-    return rows if two_dim else [current]
-
-
 def _owner(take: dict | None, use: str = "level", name: str = "BUS[0]") -> PowerRail:
     """純量輸出 OUT：Hi 條件引用 BUS 的元素。"""
     kwargs = {"depends_on_hi": [name], "depends_on_hi_groups": [[name]],
@@ -97,7 +72,6 @@ def test_declarations_and_loops_reference_the_parameters():
     assert re.search(r"UINT8 +wire *\[NR\]\[NC\];", out)
     assert re.search(r"bus_gpio +\[NR\]\[NC\] = \{ PWRSEQ_GRID\(NR, NC, o_BUS\) +\};", out)
     assert re.search(r"sense_gpio *\[NR\] += \{ PWRSEQ_PINS\(NR, i_SENSE\) +\};", out)
-    assert re.search(r"\.bus\s+= \{ PWRSEQ_REPEAT\(NR, PWRSEQ_CELLS\(NC, 8, 4, 0\)\) \}", out)
     assert "for (UINT8 r = 0; r < NR; r++)" in out
 
 
@@ -106,11 +80,9 @@ def test_expansion_at_the_exported_size_lists_every_element():
     text = _expand(_gen(_two_dim_rails(sizes), sizes))
 
     assert "PWRSEQ_" not in text
-    assert _init_rows(text, "bus") == [3, 3]
     assert _table_pins(text, "bus") == [["o_BUS_0_0", "o_BUS_0_1", "o_BUS_0_2"],
                                         ["o_BUS_1_0", "o_BUS_1_1", "o_BUS_1_2"]]
     assert _table_pins(text, "sense") == [["i_SENSE_0", "i_SENSE_1"]]
-    assert ".cycle = 8" in text and ".cycle = 4" in text and ".polar = 0" in text
 
 
 def test_lowering_the_second_dimension_keeps_the_pin_names():
@@ -118,7 +90,6 @@ def test_lowering_the_second_dimension_keeps_the_pin_names():
     text = _expand(_gen(_two_dim_rails(sizes), sizes), NC=2)
 
     assert "PWRSEQ_" not in text
-    assert _init_rows(text, "bus") == [2, 2, 2]
     assert _table_pins(text, "bus") == [["o_BUS_0_0", "o_BUS_0_1"], ["o_BUS_1_0", "o_BUS_1_1"],
                                         ["o_BUS_2_0", "o_BUS_2_1"]]
 
@@ -128,7 +99,6 @@ def test_lowering_the_first_dimension_drops_rows():
     text = _expand(_gen(_two_dim_rails(sizes), sizes), NR=1)
 
     assert "PWRSEQ_" not in text
-    assert _init_rows(text, "bus") == [4]
     assert _table_pins(text, "bus") == [["o_BUS_0_0", "o_BUS_0_1", "o_BUS_0_2", "o_BUS_0_3"]]
     assert _table_pins(text, "sense") == [["i_SENSE_0"]]
 
@@ -139,20 +109,19 @@ def test_one_dimension_vector_follows_its_parameter():
     for n in (1, 3, 4):
         text = _expand(code, N=n)
         assert "PWRSEQ_" not in text
-        assert _init_rows(text, "bus") == [n]
         assert _table_pins(text, "bus") == [[f"o_BUS_{i}" for i in range(n)]]
 
 
 def test_size_outside_the_exported_range_leaves_an_unknown_macro():
     sizes = {"N": 2}
     code = _gen(dim_group("BUS", "output", ["N"], sizes), sizes)
-    assert "PWRSEQ_CELLS_0" in _expand(code, N=0)
-    assert "PWRSEQ_CELLS_3" in _expand(code, N=3)
+    assert "PWRSEQ_PINS_0" in _expand(code, N=0)
+    assert "PWRSEQ_PINS_3" in _expand(code, N=3)
 
 
 def test_scalar_only_config_has_no_size_macros():
     cfg = PowerSeqConfig(rails=[PowerRail("OUT", "output")], parameters=[Parameter("N", 2)])
-    assert "PWRSEQ_CELL" not in generate_c(cfg, "pwrseq_cap.c")
+    assert "Array Size Helpers" not in generate_c(cfg, "pwrseq_cap.c")
 
 
 def test_header_warns_what_lowering_changes():

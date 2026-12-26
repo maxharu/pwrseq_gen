@@ -1,4 +1,4 @@
-//********************************************************//
+////////////////////////////////////////////////////////////
 //     pwrcell.c                                          //
 //                                                        //
 //     Supermicro Computer Confidential                   //
@@ -6,26 +6,29 @@
 //     Copyright (c) 2026 by Supermicro Computer          //
 //     All rights reserved                                //
 //                                                        //
-//********************************************************//
+////////////////////////////////////////////////////////////
 #ifndef PWRCELL_C
 #define PWRCELL_C
 
-//********************************************************//
+////////////////////////////////////////////////////////////
 // Include File                                           //
-//********************************************************//
+////////////////////////////////////////////////////////////
 #include "_user.h"
 
-//********************************************************//
+////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //
-//********************************************************//
-void pwrcell_Init(pwrcell_t* info)
+////////////////////////////////////////////////////////////
+void pwrcell_Init(pwrcell_t* info, const UINT8 cycle_hi, const UINT8 cycle_lo, const UINT8 polar)
 {
+    info->hi.cycle        = cycle_hi;
     info->hi.condition    = 0;
     info->hi.permit       = 0;
     info->hi.cnt          = 0;
+    info->lo.cycle        = cycle_lo;
     info->lo.condition    = 0;
     info->lo.permit       = 0;
     info->lo.cnt          = 0;
+    info->force.polar     = polar;
     info->force.condition = 0;
 }
 

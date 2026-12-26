@@ -186,7 +186,10 @@ templates/               Excel／Draw.io／時序圖範本與資產
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`，大小一律用維度參數名，不展開成數字）
   並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「腳位指標表（`volatile uint32_t* const base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
-  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊與 GPIO 表以巨集依參數展開），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+  迴圈」；條件賦值收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+- **C 的初始化**：結構變數宣告不帶初值；`cycle_hi`／`cycle_lo`／`polar` 由 `xxx_Init()` 呼叫
+  `pwrcell_Init(&cell, cycle_hi, cycle_lo, polar)` 傳入（`src/reference/pwrcell.h` 的 `cycle`、`polar` 因此不是 `const`），
+  所以 `xxx_Init()` 必須在 `xxx_mainLoop()` 之前呼叫。純量逐行；vector 依第一維併成一個迴圈，2 維在內層跑第二維。
 - **C 的腳位寫法**：output 腳位叫 `o_NAME`、input 叫 `i_NAME`（名稱轉大寫；已帶同樣前綴就不重複；1 維向量元素
   `o_NAME_i`、2 維 `o_NAME_row_col`），定義成
   腳位資料暫存器（Nuvoton M2354：`#define o_VAUX_EN PB9`）。產出的 C 直接讀寫（`i_X`、`o_X = 1;`），`pwrcell_handle` 傳
@@ -194,13 +197,15 @@ templates/               Excel／Draw.io／時序圖範本與資產
   （`GPIO_SetMode`）仍由韌體負責。兩個訊號會產生同一個腳位名（`EN` 與 `o_EN` 兩個 output）時 `validate()` 會擋。
 - **同名 `.h`**：匯出 `x.c` 時同資料夾產生 `x.h`（`.c` 會 include 它），列出所有 `o_`／`i_` 腳位（定義值留空，由使用者填
   腳位 `PB9` 或專案既有的名稱），以及 `x_Init`／`x_timer_*_ISR`／`x_mainLoop` 的宣告供其他檔案呼叫。
-  重新匯出**只補缺的定義與宣告**到檔尾，已寫的內容一個位元組都不動（編碼與換行保留）；
+  新建的 `.h` 版面比照 `src/reference/pwrcell.h`：Include File（`_user.h`）／Definitions（腳位）／Function Declaration。
+  重新匯出**只插入缺的東西**：缺的定義與宣告補到檔尾，舊版面缺的區塊標題（含 `#include "_user.h"`）插到對應位置；
+  已寫的內容一個位元組都不動（編碼與換行保留）。沒有本工具 include guard 的檔案不補標題；
   註解掉的定義視為已處理（專案已定義同名腳位時用）；刪掉的訊號、改名前的舊定義會留著。留空的腳位只要有用到就
   一定編不過（`.c` 的純量讀取寫成 `(i_X)`，空定義變 `()`）；沒有任何條件引用的純量 input 不會報錯。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。
-  **C 調整維度**：陣列宣告、static 初始化、GPIO 表與迴圈都引用維度參數，所以不重新匯出、直接把 `#define <參數>`
+  **C 調整維度**：陣列宣告、GPIO 表與迴圈（含 `_Init`）都引用維度參數，所以不重新匯出、直接把 `#define <參數>`
   改小即可重新編譯（只能寫純數字，1 到匯出時的值；展開巨集只產生到匯出時的大小，要加大請重新匯出）。
   腳位名帶下標（2 維 `o_BASE_row_col`），調小任一維都不用改腳位定義。
   超出目前大小的讀取固定為 0（腳位與條件欄位），範圍歸約只算到目前大小（範圍內沒有元素時 OR＝0、AND＝1）。

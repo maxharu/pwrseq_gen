@@ -1,4 +1,4 @@
-"""C 匯出中依維度參數展開的巨集：初始化與 GPIO 表引用參數名，改小 `#define` 即可重新編譯。
+"""C 匯出中依維度參數展開的巨集：GPIO 表引用參數名，改小 `#define` 即可重新編譯。
 
 前置處理器不能做算術，所以每個大小各有一個巨集，只產生到匯出時的大小；超出範圍會留下未定義的名稱
 而編譯失敗。每個進入點分兩層轉呼叫，讓參數名先展開成數字，第二層才能用 `##` 串接。
@@ -27,24 +27,12 @@ def _series(name: str, params: str, previous: str, first: str, step, count: int)
     return lines
 
 
-def size_macro_lines(*, cells: int, repeat: int, pins: int, grid_rows: int, grid_cols: int) -> list[str]:
+def size_macro_lines(*, pins: int, grid_rows: int, grid_cols: int) -> list[str]:
     """各家族需要的最大個數（0＝用不到，不輸出）。
 
-    cells／repeat：pwrcell 初始值重複次數與 2 維的列數；pins：1 維腳位個數；
-    grid_rows／grid_cols：2 維 GPIO 表的兩個大小，腳位名為 `base_row_col`。
+    pins：1 維腳位個數；grid_rows／grid_cols：2 維 GPIO 表的兩個大小，腳位名為 `base_row_col`。
     """
     lines: list[str] = []
-    if cells:
-        lines.append("#define PWRSEQ_CELL(h_, l_, p_) "
-                     "{ .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }")
-        args = "h_, l_, p_"
-        lines += _dispatch("PWRSEQ_CELLS", "n_", args, args)
-        cell = f"PWRSEQ_CELL({args})"
-        lines += _series("PWRSEQ_CELLS", args, args, cell, lambda k: cell, cells)
-    if repeat:
-        lines += _dispatch("PWRSEQ_REPEAT", "n_", "...", "__VA_ARGS__")
-        row = "{ __VA_ARGS__ }"
-        lines += _series("PWRSEQ_REPEAT", "...", "__VA_ARGS__", row, lambda k: row, repeat)
     if pins:
         lines.append("#define PWRSEQ_PIN(b_, i_) &b_##_##i_")
         lines += _dispatch("PWRSEQ_PINS", "n_", "b_", "b_")

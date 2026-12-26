@@ -27,16 +27,11 @@
 ////////////////////////////////////////////////////////////
 // Array Size Helpers                                     //
 ////////////////////////////////////////////////////////////
-#define PWRSEQ_CELL(h_, l_, p_)        { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
-#define PWRSEQ_CELLS(n_, h_, l_, p_)   PWRSEQ_CELLS_I(n_, h_, l_, p_)
-#define PWRSEQ_CELLS_I(n_, h_, l_, p_) PWRSEQ_CELLS_##n_(h_, l_, p_)
-#define PWRSEQ_CELLS_1(h_, l_, p_)     PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_CELLS_2(h_, l_, p_)     PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
-#define PWRSEQ_PIN(b_, i_)             &b_##_##i_
-#define PWRSEQ_PINS(n_, b_)            PWRSEQ_PINS_I(n_, b_)
-#define PWRSEQ_PINS_I(n_, b_)          PWRSEQ_PINS_##n_(b_)
-#define PWRSEQ_PINS_1(b_)              PWRSEQ_PIN(b_, 0)
-#define PWRSEQ_PINS_2(b_)              PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
+#define PWRSEQ_PIN(b_, i_)    &b_##_##i_
+#define PWRSEQ_PINS(n_, b_)   PWRSEQ_PINS_I(n_, b_)
+#define PWRSEQ_PINS_I(n_, b_) PWRSEQ_PINS_##n_(b_)
+#define PWRSEQ_PINS_1(b_)     PWRSEQ_PIN(b_, 0)
+#define PWRSEQ_PINS_2(b_)     PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //
@@ -54,9 +49,7 @@ typedef struct
     }time;
 }_pwrseq_vec_var;
 
-_pwrseq_vec_var pwrseq_vec_var = {
-    .vout = { PWRSEQ_CELLS(N, 8, 4, 0) }
-};
+_pwrseq_vec_var pwrseq_vec_var;
 
 ////////////////////////////////////////////////////////////
 // pwrseq_vec_Init()                                      //
@@ -70,7 +63,7 @@ _pwrseq_vec_var pwrseq_vec_var = {
 void pwrseq_vec_Init(void)
 {
     for (UINT8 r = 0; r < N; r++)
-        pwrcell_Init(&pwrseq_vec_var.vout[r]);
+        pwrcell_Init(&pwrseq_vec_var.vout[r], 8, 4, 0);
 
     pwrseq_vec_var.time_isr.t_1us = 0;
     pwrseq_vec_var.time.t_1us     = 0;

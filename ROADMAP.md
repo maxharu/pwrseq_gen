@@ -1112,3 +1112,30 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 測試：新增 `tests/test_c_header.py`。golden：三個 `.c` 多一行 include、純量讀取多一層括號。
 - 未驗證：本機沒有 C 編譯器，空定義「一定編不過」是依 C 語法推論，只以 `pcpp` 確認展開結果。
 - 後續：使用者要在其他檔案呼叫 `_Init`／ISR／`_mainLoop`，`.h` 加上函式宣告（**推翻**上面「函式宣告不放」）；重新匯出同樣只補缺的。
+
+**Step 11：cycle／polar 改由 `_Init()` 傳入（已完成）**
+
+動機：使用者不需要在宣告時建立初值，一律在 `_Init()` 初始化，產出的 C 較簡潔。
+
+已決定：
+- `pwrcell_Init(info, cycle_hi, cycle_lo, polar)`；`pwrcell_t` 的 `cycle`、`polar` 不再是 `const`（**推翻** Step 7「`pwrcell.h` 不變」與 static 初始化區塊）。取捨：失去 `const` 保護，且 `_Init()` 必須在 `_mainLoop()` 之前呼叫。
+- 結構變數只宣告；`PWRSEQ_CELL`／`CELLS`／`REPEAT` 巨集移除，GPIO 表的巨集不變。
+- `_Init()` 純量逐行；vector 依第一維併成一個迴圈，2 維在內層依第二維再分（**推翻** Step 6「迴圈放在該群組第一個元素原本出現的位置」；各 cell 獨立，順序不影響結果）。
+
+落地結果：
+- 測試：新增 `tests/test_c_generator_init.py`。golden：三個 `.c` 重新產生（移除初值區塊與巨集、`pwrcell_Init` 帶參數、同維迴圈合併），其他 golden 零變動。
+- 韌體端的 `pwrcell.c`／`.h` 要跟著 `src/reference/` 更新。
+- 未驗證：本機沒有 C 編譯器，需以韌體工具鏈實際編譯。
+
+**Step 12：`.h` 版面比照 `pwrcell.h`（已完成）**
+
+- 新建的 `.h` 分成 Include File（`#include "_user.h"`）、Definitions（腳位，內含 `// Output Pins`／`// Input Pins`）、Function Declaration。
+- 只調版面：維度 `#define` 與 `typedef struct` 仍留在 `.c`（使用者決定；`.h` 重新匯出只補缺項，型別放在 `.h` 會無法跟著訊號更新）。
+- 既有的 `.h` 不改寫版面；要新版面需刪掉後重新匯出（已填的腳位值要自己搬）。
+- `src/reference/pwrcell.c`／`.h` 的分隔線改為 `//////`（使用者修改）。
+
+**Step 13：重新匯出補上舊 `.h` 缺少的區塊（已完成）**
+
+- 舊版面的 `.h` 在重新匯出時插入缺少的 `Include File`（含 `#include "_user.h"`）、`Definitions`、`Function Declaration`（**推翻** Step 12「既有的 `.h` 不改寫版面」）。
+- 只插入、不改既有內容：舊的 `Output Pins`／`Input Pins` 大標題保留。沒有本工具 include guard 的檔案不碰。
+- 缺哪個補哪個，所以使用者刪掉的區塊標題也會補回。

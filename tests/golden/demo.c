@@ -49,20 +49,7 @@ typedef struct
     }time;
 }_pwrseq_demo_var;
 
-_pwrseq_demo_var pwrseq_demo_var = {
-    .pch_p0v85a_en = { .hi = {.cycle = 5}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pch_p1v25a_en = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pch_p1v8a_en  = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pch_p3v3a_en  = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pvnnaon_en    = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pvccio_en     = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pvcc1v8_en    = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .rsmrst_n      = { .hi = {.cycle = 3}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .psu_en        = { .hi = {.cycle = 4}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pvccdd2_en    = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .imvp_vr_en    = { .hi = {.cycle = 2}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .pch_pwrok     = { .hi = {.cycle = 3}, .lo = {.cycle = 4}, .force = {.polar = 0} }
-};
+_pwrseq_demo_var pwrseq_demo_var;
 
 ////////////////////////////////////////////////////////////
 // pwrseq_demo_Init()                                     //
@@ -75,18 +62,18 @@ _pwrseq_demo_var pwrseq_demo_var = {
 ////////////////////////////////////////////////////////////
 void pwrseq_demo_Init(void)
 {
-    pwrcell_Init(&pwrseq_demo_var.pch_p0v85a_en);
-    pwrcell_Init(&pwrseq_demo_var.pch_p1v25a_en);
-    pwrcell_Init(&pwrseq_demo_var.pch_p1v8a_en );
-    pwrcell_Init(&pwrseq_demo_var.pch_p3v3a_en );
-    pwrcell_Init(&pwrseq_demo_var.pvnnaon_en   );
-    pwrcell_Init(&pwrseq_demo_var.pvccio_en    );
-    pwrcell_Init(&pwrseq_demo_var.pvcc1v8_en   );
-    pwrcell_Init(&pwrseq_demo_var.rsmrst_n     );
-    pwrcell_Init(&pwrseq_demo_var.psu_en       );
-    pwrcell_Init(&pwrseq_demo_var.pvccdd2_en   );
-    pwrcell_Init(&pwrseq_demo_var.imvp_vr_en   );
-    pwrcell_Init(&pwrseq_demo_var.pch_pwrok    );
+    pwrcell_Init(&pwrseq_demo_var.pch_p0v85a_en, 5, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pch_p1v25a_en, 2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pch_p1v8a_en,  2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pch_p3v3a_en,  2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pvnnaon_en,    2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pvccio_en,     2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pvcc1v8_en,    2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.rsmrst_n,      3, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.psu_en,        4, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pvccdd2_en,    2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.imvp_vr_en,    2, 4, 0);
+    pwrcell_Init(&pwrseq_demo_var.pch_pwrok,     3, 4, 0);
 
     pwrseq_demo_var.time_isr.t_1us  = 0;
     pwrseq_demo_var.time.t_1us      = 0;

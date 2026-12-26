@@ -71,7 +71,7 @@ def _update_c_header(cfg: PowerSeqConfig, c_path: str) -> str:
     else:
         with open(path, "wb") as f:
             f.write(text.encode("utf-8", "surrogateescape"))
-        state = f"added {added}"
+        state = f"added {added or 'section titles'}"
     return f"{os.path.basename(path)} ({state})"
 
 
