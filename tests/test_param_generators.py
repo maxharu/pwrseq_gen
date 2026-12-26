@@ -99,7 +99,7 @@ class TestCParameterDefine:
     def test_body_uses_parameter_names(self):
         out = generate_c(_param_config())
         # 2 維陣列大小取 dim_params 的參數名（C generator Step 4），不展開成數字
-        assert "pwrcell_t vout[NUM_CPU][NUM_CPU_MEM];" in out
+        assert "pwrcell_t vout[NUM_CPU_MAX][NUM_CPU_MEM_MAX];" in out
         assert "pwrcell_t vout[6];" not in out
         # 條件以 head 為準、整組一個巢狀 for 迴圈，上界為參數名
         assert "for (UINT8 r = 0; r < NUM_CPU; r++)" in out

@@ -18,16 +18,27 @@
 ////////////////////////////////////////////////////////////
 // Parameter Define                                       //
 ////////////////////////////////////////////////////////////
-#define NR 2
-#define NC 2
+#define NR_MAX 2
+#define NC_MAX 2
+#define NR     2
+#define NC     2
+
+// Lower a dimension above (1..*_MAX); arrays stay at the exported size.
+// Pin reads beyond the current size return 0: check [r+1] references and active-low signals.
+#if NR < 1 || NR > NR_MAX
+#error "NR must be 1..NR_MAX"
+#endif
+#if NC < 1 || NC > NC_MAX
+#error "NC must be 1..NC_MAX"
+#endif
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //
 ////////////////////////////////////////////////////////////
 typedef struct
 {
-    pwrcell_t bus[NR][NC];
-    pwrcell_t out[NR][NC];
+    pwrcell_t bus[NR_MAX][NC_MAX];
+    pwrcell_t out[NR_MAX][NC_MAX];
     struct
     {
         UINT8 t_1us:1;
@@ -80,11 +91,11 @@ void pwrseq_vec_dim_timer_1us_ISR(void)
 // GPIO Reference Table                                   //
 ////////////////////////////////////////////////////////////
 typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;
-static const pwrseq_gpio_ref_t bus_gpio[NR][NC] = {
+static const pwrseq_gpio_ref_t bus_gpio[NR_MAX][NC_MAX] = {
     { { BUS_0_PORT, BUS_0_BIT }, { BUS_1_PORT, BUS_1_BIT } },
     { { BUS_2_PORT, BUS_2_BIT }, { BUS_3_PORT, BUS_3_BIT } }
 };
-static const pwrseq_gpio_ref_t out_gpio[NR][NC] = {
+static const pwrseq_gpio_ref_t out_gpio[NR_MAX][NC_MAX] = {
     { { OUT_0_PORT, OUT_0_BIT }, { OUT_1_PORT, OUT_1_BIT } },
     { { OUT_2_PORT, OUT_2_BIT }, { OUT_3_PORT, OUT_3_BIT } }
 };
@@ -96,9 +107,9 @@ static UINT8 pwrseq_or_bus_level(UINT8 row_start, UINT8 row_n, UINT8 col_start, 
 {
     UINT8 r, c;
 
-    for (r = row_start; r < row_start + row_n; r++)
+    for (r = row_start; r < row_start + row_n && r < NR; r++)
     {
-        for (c = col_start; c < col_start + col_n; c++)
+        for (c = col_start; c < col_start + col_n && c < NC; c++)
         {
             if (oemgpio_DI_Get(bus_gpio[r][c].port, bus_gpio[r][c].pin)) return 1;
         }

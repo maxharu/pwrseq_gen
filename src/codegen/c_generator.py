@@ -35,6 +35,11 @@ def _dims(rail: PowerRail, params) -> list[str]:
     return list(rail.dim_params) or [str(eval_width(rail.width_expr, params))]
 
 
+def _decl_dims(rail: PowerRail, params) -> list[str]:
+    """陣列宣告的各軸大小：匯出時的上限 `<參數>_MAX`，使用者改小 `<參數>` 時初始化與 GPIO 表都不用動。"""
+    return [f"{d}_MAX" for d in rail.dim_params] or _dims(rail, params)
+
+
 def _c_member(rail: PowerRail, params) -> str:
     """rail 在 C 結構裡的引用名（甲案）：群組 bit → 陣列索引；非群組 → 成員名。
 
@@ -61,7 +66,7 @@ def _has_struct_member(rail: PowerRail) -> bool:
 def _decl_name(rail: PowerRail, params) -> str:
     """結構成員宣告名：群組 head → `base[N]`（2 維 `base[NR][NC]`），其餘 → 成員名。"""
     if rail.group_base is not None:
-        return internal_sig(rail.group_base) + _subscript(*_dims(rail, params))
+        return internal_sig(rail.group_base) + _subscript(*_decl_dims(rail, params))
     return internal_sig(rail.name)
 
 
@@ -133,12 +138,15 @@ def _elem_read(var_name: str, name_to_rail: dict[str, PowerRail], base: str, use
     return f"{var_name}.{member}{sub}.{use}.condition"
 
 
-def _reduce_helper_lines(name: str, op: str, elem: str, ndim: int) -> list[str]:
+def _reduce_helper_lines(name: str, op: str, elem: str, ndim: int, limits: list[str]) -> list[str]:
     """All 歸約的 static 輔助函式：對元素逐一取 and／or。
 
     1 維：`(row_start, row_n)` 走 [row_start, row_start+row_n)；2 維：矩形視窗 `(row_start, row_n, col_start, col_n)`，
-    內部以 `[r][c]` 巢狀迴圈（elem 為該下標的讀法）。
+    內部以 `[r][c]` 巢狀迴圈（elem 為該下標的讀法）。limits 為各軸目前大小的參數名，改小後超出的元素不計
+    （整段超出時 and＝1、or＝0）。
     """
+    row_stop = f" && r < {limits[0]}" if limits else ""
+    col_stop = f" && c < {limits[1]}" if len(limits) > 1 else ""
     if op == "and":
         test, tail = f"if (!({elem})) return 0;", "return 1;"
     else:
@@ -149,7 +157,7 @@ def _reduce_helper_lines(name: str, op: str, elem: str, ndim: int) -> list[str]:
             "{",
             "    UINT8 r;",
             "",
-            "    for (r = row_start; r < row_start + row_n; r++)",
+            f"    for (r = row_start; r < row_start + row_n{row_stop}; r++)",
             "    {",
             f"        {test}",
             "    }",
@@ -161,9 +169,9 @@ def _reduce_helper_lines(name: str, op: str, elem: str, ndim: int) -> list[str]:
         "{",
         "    UINT8 r, c;",
         "",
-        "    for (r = row_start; r < row_start + row_n; r++)",
+        f"    for (r = row_start; r < row_start + row_n{row_stop}; r++)",
         "    {",
-        "        for (c = col_start; c < col_start + col_n; c++)",
+        f"        for (c = col_start; c < col_start + col_n{col_stop}; c++)",
         "        {",
         f"            {test}",
         "        }",
@@ -178,18 +186,20 @@ class _CCond(CondVisitor):
 
     準位一律讀回 GPIO（output 也是），只有 use=hi/lo/force 才讀 pwrcell 的條件欄位。
     row_c／col_c：vector 元素迴圈中 gv_row／gv_col 的 C 運算式（純量為 None）。
+    bounds：迴圈變數 → 其上限（參數名或數字），用來判斷索引是否可能超出被引用陣列的目前大小。
     helpers：All 歸約用到的 static 輔助函式（名 → 函式本文），由呼叫端在 mainLoop 前輸出。
     """
 
     def __init__(self, var_name: str, name_to_rail: dict[str, PowerRail] | None = None, *,
                  params=None, row_c: str | None = None, col_c: str | None = None,
-                 helpers: dict[str, list[str]] | None = None):
+                 helpers: dict[str, list[str]] | None = None, bounds: dict[str, str] | None = None):
         self.var_name = var_name
         self.name_to_rail = name_to_rail or {}
         self.params = params or []
         self.row_c = row_c
         self.col_c = col_c
         self.helpers = helpers if helpers is not None else {}
+        self.bounds = bounds or {}
 
     def const(self, value: int) -> str:
         return "1" if value else "0"
@@ -199,7 +209,12 @@ class _CCond(CondVisitor):
         rail = self.name_to_rail.get(name)
         if rail is not None and rail.seq_type == "internal":
             return f"{self.var_name}.{_c_member(rail, self.params)}"
-        return f"oemgpio_DI_Get({_gpio_macro(name)})"
+        read = f"oemgpio_DI_Get({_gpio_macro(name)})"
+        if rail is None or not rail.dim_params:
+            return read
+        # 直接寫元素名（固定腳位巨集）：依它在匯出大小下的 row／col 判斷是否仍在範圍內
+        index = unflatten(rail.bit_index, rail.dim_params, self.params)
+        return self._guarded(rail.dim_params, read, [(str(i), None) for i in index if i is not None])
 
     def cond(self, name: str, kind: str) -> str:
         # vector bit 的 .condition 要走陣列索引（base[r]／base[r][c]），與結構宣告一致
@@ -247,8 +262,32 @@ class _CCond(CondVisitor):
         if name not in self.helpers:
             sub = "[r]" if node.ref_ndim == 1 else "[r][c]"
             elem = _elem_read(self.var_name, self.name_to_rail, node.base, node.use, sub)
-            self.helpers[name] = _reduce_helper_lines(name, op, elem, node.ref_ndim)
+            self.helpers[name] = _reduce_helper_lines(name, op, elem, node.ref_ndim, self._limits(node))
         return f"{name}({', '.join(args)})"
+
+    def _limits(self, node: TakeRef) -> list[str]:
+        """被引用 vector 各軸的大小參數名（無維度資訊 → 空）。"""
+        head = self.name_to_rail.get(node.base)
+        return list(head.dim_params) if head is not None else []
+
+    def _guarded(self, sizes: list[str], expr: str, terms: list[tuple[str, str | None]]) -> str:
+        """索引可能超出目前大小時加上範圍條件，超出即為 0。terms 為各軸 (索引式, 迴圈變數)。
+
+        0，以及上限就是該軸參數的「迴圈變數（或減常數）」一定在範圍內，不加。
+        """
+        guards = []
+        for (idx, loop_var), size in zip(terms, sizes):
+            in_loop = loop_var and re.fullmatch(rf"{loop_var}(\s*-\s*\d+)?", idx)
+            if idx == "0" or (in_loop and self.bounds.get(loop_var, size) == size):
+                continue
+            guards.append(f"{size} > {idx}" if idx.isdigit() else f"{idx} < {size}")
+        return f"({' && '.join(guards)} && {expr})" if guards else expr
+
+    def _element(self, node: TakeRef, terms: list[tuple[str, str | None]]) -> str:
+        """單一元素讀取。只有讀腳位需要保護：struct 內超出目前大小的元素沒被寫過，本來就是 0。"""
+        read = _elem_read(self.var_name, self.name_to_rail, node.base, node.use,
+                          _subscript(*(idx for idx, _ in terms)))
+        return self._guarded(self._limits(node), read, terms) if read.startswith("oemgpio_") else read
 
     def take_ref(self, node: TakeRef) -> str:
         """維度 vector 的 take 引用葉：單一元素直接索引，All 歸約走輔助函式（連續區間／矩形視窗）。"""
@@ -258,7 +297,7 @@ class _CCond(CondVisitor):
                 count = self._count(node.row_size, row.lower, row.upper)
                 return self._reduce(node, row.op, [str(row.lower), count])
             idx = self._index(row, "gv_row", self.row_c)
-            return _elem_read(self.var_name, self.name_to_rail, node.base, node.use, _subscript(idx))
+            return self._element(node, [(idx, self.row_c)])
 
         row, col = node.row, node.col
         if row.kind == ALL and col.kind == ALL:
@@ -270,18 +309,18 @@ class _CCond(CondVisitor):
         row_term = self._index(row, "gv_row", self.row_c)
         if col.kind == ALL:  # row 單點 + col 範圍 → 同一列內的視窗
             count = self._count(node.col_size, col.lower, col.upper)
-            return self._reduce(node, col.op, [row_term, "1", str(col.lower), count])
+            call = self._reduce(node, col.op, [row_term, "1", str(col.lower), count])
+            return self._guarded(self._limits(node), call, [(row_term, self.row_c)])
         col_term = self._index(col, "gv_col", self.col_c)
-        return _elem_read(self.var_name, self.name_to_rail, node.base, node.use,
-                          _subscript(row_term, col_term))
+        return self._element(node, [(row_term, self.row_c), (col_term, self.col_c)])
 
 
 def _loop_renderer(r: PowerRail, var_name: str, name_to_rail: dict[str, PowerRail],
                    params, helpers: dict[str, list[str]]) -> _CCond:
     """vector 元素迴圈內的渲染器：gv_row／gv_col 以迴圈變數代入（1 維 `r`；2 維 `r`／`c`）。"""
-    if len(r.dim_params) >= 2:
-        return _CCond(var_name, name_to_rail, params=params, row_c="r", col_c="c", helpers=helpers)
-    return _CCond(var_name, name_to_rail, params=params, row_c="r", helpers=helpers)
+    col_c = "c" if len(r.dim_params) >= 2 else None
+    return _CCond(var_name, name_to_rail, params=params, row_c="r", col_c=col_c, helpers=helpers,
+                  bounds=dict(_loop_axes(r, params)))
 
 
 def _slice_pred(rail: PowerRail, sg: SliceGroup, renderer: _CCond, params) -> str | None:
@@ -466,10 +505,23 @@ def generate_c(
     params = getattr(config, "parameters", None) or []
     if params:
         lines.extend(_c_banner_title_block(" Parameter Define"))
-        w_pname = max(len(p.name) for p in params)
-        for p in params:
-            lines.append(f"#define {p.name.ljust(w_pname)} {p.value}")
+        used = {d for r in node_order if r.group_base is not None for d in r.dim_params}
+        sized = [p.name for p in params if p.name in used]
+        defines = [(f"{p.name}_MAX", p.value) for p in params if p.name in used]
+        defines += [(p.name, p.value) for p in params]
+        w_pname = max(len(name) for name, _ in defines)
+        for name, value in defines:
+            lines.append(f"#define {name.ljust(w_pname)} {value}")
         lines.append("")
+        if sized:
+            lines.append("// Lower a dimension above (1..*_MAX); arrays stay at the exported size.")
+            lines.append("// Pin reads beyond the current size return 0: check [r+1] references "
+                         "and active-low signals.")
+            for name in sized:
+                lines.append(f"#if {name} < 1 || {name} > {name}_MAX")
+                lines.append(f'#error "{name} must be 1..{name}_MAX"')
+                lines.append("#endif")
+            lines.append("")
     lines.extend(_c_banner_title_block(" Global Veriables Declare"))
     lines.append("typedef struct")
     lines.append("{")
@@ -587,15 +639,16 @@ def generate_c(
         for base, bits in vector_groups:
             tbl = f"{internal_sig(base)}_gpio"
             dims = _dims(bits[0], config.parameters)
+            decl = _subscript(*_decl_dims(bits[0], config.parameters))
             entries = [f"{{ {_gpio_macro(b.name)}_PORT, {_gpio_macro(b.name)}_BIT }}" for b in bits]
             if len(dims) < 2:
-                lines.append(f"static const pwrseq_gpio_ref_t {tbl}{_subscript(*dims)} = "
+                lines.append(f"static const pwrseq_gpio_ref_t {tbl}{decl} = "
                              f"{{ {', '.join(entries)} }};")
                 continue
             # 2 維：row-major 排成二維，一個 row 一行。
             m = eval_width(dims[1], config.parameters)
             rows = [f"    {{ {', '.join(entries[i:i + m])} }}" for i in range(0, len(entries), m)]
-            lines.append(f"static const pwrseq_gpio_ref_t {tbl}{_subscript(*dims)} = {{")
+            lines.append(f"static const pwrseq_gpio_ref_t {tbl}{decl} = {{")
             lines.append(",\n".join(rows))
             lines.append("};")
         lines.append("")

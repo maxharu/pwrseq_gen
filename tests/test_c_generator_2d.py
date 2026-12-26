@@ -46,7 +46,7 @@ def _line_index(out: str, needle: str) -> int:
 class TestTwoDimDeclarations:
     def test_struct_member_is_two_dimensional_with_parameter_names(self):
         out = _gen(_vv())
-        assert "pwrcell_t vv[NR][NC];" in out
+        assert "pwrcell_t vv[NR_MAX][NC_MAX];" in out
         assert "vv[6]" not in out
 
     def test_static_initializer_uses_row_col(self):
@@ -76,7 +76,7 @@ class TestTwoDimDeclarations:
     def test_gpio_table_is_two_dimensional_one_row_per_line(self):
         out = _gen(_vv())
         table = (
-            "static const pwrseq_gpio_ref_t vv_gpio[NR][NC] = {\n"
+            "static const pwrseq_gpio_ref_t vv_gpio[NR_MAX][NC_MAX] = {\n"
             "    { { VV_0_PORT, VV_0_BIT }, { VV_1_PORT, VV_1_BIT }, { VV_2_PORT, VV_2_BIT } },\n"
             "    { { VV_3_PORT, VV_3_BIT }, { VV_4_PORT, VV_4_BIT }, { VV_5_PORT, VV_5_BIT } }\n"
             "};"
@@ -85,7 +85,7 @@ class TestTwoDimDeclarations:
 
     def test_internal_vector_is_two_dimensional_uint8(self):
         out = _gen(_vv("internal", base="W"))
-        assert "UINT8 w[NR][NC];" in out
+        assert "UINT8 w[NR_MAX][NC_MAX];" in out
 
 
 # ---- 迴圈 ----
@@ -117,7 +117,7 @@ class TestTwoDimLoops:
         for rail in vv:
             rail.cell_enable = False
         out = _gen(vv)
-        assert "static const pwrseq_gpio_ref_t nv_gpio[NR][NC] = {" in out
+        assert "static const pwrseq_gpio_ref_t nv_gpio[NR_MAX][NC_MAX] = {" in out
         assert "oemgpio_DO_High(nv_gpio[r][c].port, nv_gpio[r][c].pin)" in out
         assert "oemgpio_DO_Low(nv_gpio[r][c].port, nv_gpio[r][c].pin)" in out
         assert "pwrcell_t nv" not in out
@@ -155,4 +155,4 @@ class TestTwoDimReferences:
         owner[0].depends_on_hi_take_groups = [[form_to_take(REL_ROW, 0)]]
         out = _gen(bus + owner)
         assert "bus_gpio[r].port" in out
-        assert re.search(r"pwrcell_t bus\[NR\]\s*;", out)  # 成員宣告會依最長名稱補空白對齊
+        assert re.search(r"pwrcell_t bus\[NR_MAX\]\s*;", out)  # 成員宣告會依最長名稱補空白對齊

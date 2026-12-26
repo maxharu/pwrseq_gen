@@ -18,14 +18,21 @@
 ////////////////////////////////////////////////////////////
 // Parameter Define                                       //
 ////////////////////////////////////////////////////////////
-#define N 2
+#define N_MAX 2
+#define N     2
+
+// Lower a dimension above (1..*_MAX); arrays stay at the exported size.
+// Pin reads beyond the current size return 0: check [r+1] references and active-low signals.
+#if N < 1 || N > N_MAX
+#error "N must be 1..N_MAX"
+#endif
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //
 ////////////////////////////////////////////////////////////
 typedef struct
 {
-    pwrcell_t vout[N];
+    pwrcell_t vout[N_MAX];
     struct
     {
         UINT8 t_1us:1;
@@ -68,7 +75,7 @@ void pwrseq_vec_timer_1us_ISR(void)
 // GPIO Reference Table                                   //
 ////////////////////////////////////////////////////////////
 typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;
-static const pwrseq_gpio_ref_t vout_gpio[N] = { { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };
+static const pwrseq_gpio_ref_t vout_gpio[N_MAX] = { { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };
 
 void pwrseq_vec_mainLoop(void)
 {

@@ -125,7 +125,7 @@ class TestDimVectorLoops:
         rails += _elems("W", "internal", 2, head_kw=dict(depends_on_hi_groups=[["EN"]]))
         rails.append(PowerRail("OUT", "output", depends_on_hi=["EN"]))
         out = _gen(_dim_cfg(rails))
-        assert "UINT8 w[N];" in out
+        assert "UINT8 w[N_MAX];" in out
         assert "for (UINT8 r = 0; r < N; r++)" in out
         assert f"{VAR}.w[r] = (oemgpio_DI_Get(EN));" in out
 
@@ -134,7 +134,7 @@ class TestDimVectorLoops:
         rails += _elems("NV", "output", 2, head_kw=dict(depends_on_hi_groups=[["EN"]]),
                         cell_enable=False)
         out = _gen(_dim_cfg(rails))
-        assert "static const pwrseq_gpio_ref_t nv_gpio[N] = " in out
+        assert "static const pwrseq_gpio_ref_t nv_gpio[N_MAX] = " in out
         assert "for (UINT8 r = 0; r < N; r++)" in out
         drive = [ln for ln in out.splitlines() if "oemgpio_DO_High(nv_gpio[r].port, nv_gpio[r].pin)" in ln]
         assert len(drive) == 1

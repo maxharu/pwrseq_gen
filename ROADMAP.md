@@ -1053,3 +1053,20 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 **每步驗證**
 
 先紅測試 → 最小實作 → `ci.bat` 全綠 → golden 差異逐處說明（Step 1 只允許 `demo_vector.c` 變動；`demo.c` 與其他 golden 零變動；Step 2 的跨後端越界行為變動逐處說明）→ README／ROADMAP 同步 → 本地 commit（分支 `feat/node-editor-title`；不 push、不開 PR）。
+
+**Step 7：改 `#define` 即可調整維度大小（已完成）**
+
+動機：static 初始化逐元素列出（Step 5 的決定），把 `#define` 改小會讓初始化超出陣列、改大則新元素沒有初值與腳位，實際上無法不重新匯出就調整。
+
+已決定（grilling）：
+- 用在向量維度上的參數多輸出 `<參數>_MAX`（匯出當下的值）；陣列與 GPIO 表以 `_MAX` 宣告，迴圈、歸約用 `<參數>`。static 初始化與 `pwrcell.h` 不變（Step 5 的決定仍成立）。
+- `<參數>` 小於 1 或大於 MAX → `#error`。
+- 超出目前大小的腳位讀取為 0；範圍歸約只算目前大小（沒有元素時 OR＝0、AND＝1）；固定 row 超出時整個視窗結果為 0。
+- 只改 C 後端；沒有開關，所有帶維度參數的 C 匯出都套用。
+
+落地結果：
+- `c_generator.py`：`_decl_dims`（宣告用 `_MAX`）；歸約 helper 迴圈加上限；`_CCond._guarded` 對可能超出大小的腳位讀取加範圍條件（固定索引、`gv_row+k`、直接寫元素名、迴圈上限與被引用陣列用不同參數）。struct 成員讀取不加：超出大小的元素沒被寫過，static 初值即 0。
+- 一併修掉既有錯誤（獨立 commit）：Step 6 的 1D 歸約 helper 迴圈已從 `row_start` 起算，下標卻寫 `[row_start + r]`，起點大於 0 時讀超出陣列；改為 `[r]`。
+- 測試：新增 `tests/test_c_generator_max.py`；`test_c_generator_2d.py`／`test_c_generator_signals.py`／`test_param_generators.py`／`test_vector_generators.py` 的宣告斷言改為 `_MAX`。
+- golden：`demo_vector.c`、`demo_vector_dim.c` 重新產生（`_MAX`／`#if` 區塊、宣告、歸約迴圈上限），逐行審查；`demo.c` 零變動。
+- 未驗證：本機沒有 C 編譯器，產出的 C 沒有編譯過；需以韌體工具鏈在 MAX 與調小後各編一次。
