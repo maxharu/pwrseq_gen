@@ -159,7 +159,7 @@ src/
     timing_export.py         匯出共用選項／edge helper
     timing_scenario_io.py    scenario JSON I/O / merge
     schemdraw_export.py      Schemdraw 時序圖
-  codegen/                 verilog_generator.py / c_generator.py
+  codegen/                 verilog_generator.py / c_generator.py / c_size_macros.py
   drawio/                  Draw.io 匯出（cell_export / geometry / options）
   excel/                   Excel 匯入／匯出與版面
     vba/                     VBA 嵌入（COM 需 Excel／zip 注入不需）
