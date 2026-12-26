@@ -65,7 +65,7 @@ class TestGenerateC:
             PowerRail("B", depends_on_lo=["A"]),
         ])
         out = generate_c(cfg, output_filename="power.c")
-        assert "power_var.b.lo.condition    = (o_A);" in out
+        assert "power_var.b.lo.condition    = ((o_A));" in out
 
     def test_timer_isr(self):
         cfg = PowerSeqConfig(
@@ -108,4 +108,4 @@ class TestGenerateC:
             PowerRail("C", depends_on_hi=["__HIGH__"], depends_on_hi_groups=[["A", "B"]]),
         ])
         out = generate_c(cfg, output_filename="power.c")
-        assert "i_A & i_B" in out
+        assert "(i_A) & (i_B)" in out

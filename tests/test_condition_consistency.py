@@ -109,7 +109,7 @@ def _want_c(leaf, name_to_rail, inv):
     else:
         rail = name_to_rail.get(leaf[1])
         prefix = "o" if rail is not None and rail.seq_type == "output" else "i"
-        base = f"{prefix}_{safe_name(leaf[1]).upper()}"
+        base = f"({prefix}_{safe_name(leaf[1]).upper()})"
     return f"!{base}" if inv else base
 
 

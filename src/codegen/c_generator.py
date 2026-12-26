@@ -19,7 +19,7 @@ from core.config_models import PowerRail, PowerSeqConfig, SliceGroup, eval_width
 from core.group_logic import c_intra_expr
 from core.naming import internal_sig, pin_macro, safe_name
 from core.take_expr import ALL, SAME
-from core.vector_lower import unflatten
+from core.vector_lower import rail_pin_macro, unflatten
 
 
 def _subscript(*terms: object) -> str:
@@ -205,7 +205,8 @@ class _CCond(CondVisitor):
                 self.var_name, self.name_to_rail, rail.group_base, "level", sub))
         if rail is not None and rail.seq_type == "internal":
             return f"{self.var_name}.{_c_member(rail, self.params)}"
-        return pin_macro(name, rail.seq_type if rail is not None else "input")
+        # 括號：.h 裡的腳位留空時變成 `()`，一定是語法錯誤（`!X & Y` 否則會默默編成常數 0）
+        return f"({pin_macro(name, rail.seq_type if rail is not None else 'input')})"
 
     def cond(self, name: str, kind: str) -> str:
         # vector bit 的 .condition 要走陣列索引（base[r]／base[r][c]），與結構宣告一致
@@ -407,6 +408,18 @@ def _c_banner_text(text: str = "") -> str:
     return f"//{text.ljust(_C_BANNER_INNER)}//"
 
 
+def _c_file_banner(filename: str) -> list[str]:
+    """檔頭：檔名與版權宣告。"""
+    texts = [f"     {filename}", "", "     Supermicro Computer Confidential", "",
+             f"     Copyright (c) {datetime.now().year} by Supermicro Computer", "     All rights reserved", ""]
+    return [_c_banner_sep(), *(_c_banner_text(t) for t in texts), _c_banner_sep()]
+
+
+def _header_name(output_filename: str | None) -> str:
+    """與 .c 同名的 .h 檔名。"""
+    return os.path.splitext(os.path.basename(output_filename or "power.c"))[0] + ".h"
+
+
 def _c_banner_title_block(title: str) -> list[str]:
     """Include File / Global Veriables Declare 等三行區塊。"""
     return [_c_banner_sep(), _c_banner_text(title), _c_banner_sep()]
@@ -500,6 +513,54 @@ def _c_size_macro_block(node_order: list[PowerRail], params) -> list[str]:
     return [*_c_banner_title_block(" Array Size Helpers"), *body, ""]
 
 
+def generate_c_header(
+    config: PowerSeqConfig,
+    output_filename: str | None = None,
+    existing: str | None = None,
+) -> tuple[str | None, int]:
+    """與 .c 同名的腳位定義檔，定義值留空由使用者填（留空時 .c 一定編不過）。
+
+    existing 為目前的 .h 內容：只補還沒有的定義（註解掉的也算有），原內容不動。
+    回傳 (新內容, 補上的腳位數)；沒有要補的時候內容為 None。
+    """
+    name = _header_name(output_filename)
+    guard = _filename_to_c_names(output_filename or "power.c")[0][:-2] + "_H"
+    defined = set(re.findall(r"(?m)^[ \t]*(?://|/\*)?[ \t]*#[ \t]*define[ \t]+(\w+)", existing or ""))
+    sections = []
+    for title, seq_type in ((" Output Pins", "output"), (" Input Pins", "input")):
+        pins = [rail_pin_macro(r, config.parameters) for r in config.rails if r.seq_type == seq_type]
+        pins = [pin for pin in pins if pin not in defined]
+        if pins:
+            sections.append((title, pins))
+    count = sum(len(pins) for _, pins in sections)
+    width = max((len(pin) for _, pins in sections for pin in pins), default=0)
+
+    if existing is None:
+        lines = _c_file_banner(name)
+        lines += [f"#ifndef {guard}", f"#define {guard}", "",
+                  "// Fill in each pin, e.g. `#define o_X PB9`. Re-export only adds missing names;",
+                  "// comment a line out if the project already defines that name.", ""]
+        for title, pins in sections:
+            lines += _c_banner_title_block(title)
+            lines += [f"#define {pin.ljust(width)}" for pin in pins]
+            lines.append("")
+        lines.append(f"#endif  //{guard}")
+        return "\n".join(lines) + "\n", count
+
+    if not count:
+        return None, 0
+    newline = "\r\n" if "\r\n" in existing else "\n"
+    block = ["// Added by re-export", *(f"#define {pin.ljust(width)}" for _, pins in sections for pin in pins), ""]
+    at = len(existing)
+    ends = [m.start() for m in re.finditer(r"(?m)^[ \t]*#[ \t]*endif", existing)]
+    if ends and re.search(rf"(?m)^[ \t]*#[ \t]*ifndef[ \t]+{guard}\b", existing):
+        at = ends[-1]  # 放在 include guard 裡面
+    head = existing[:at]
+    if head and not head.endswith("\n"):
+        head += newline
+    return head + newline.join(block) + newline + existing[at:], count
+
+
 def generate_c(
     config: PowerSeqConfig,
     output_filename: str | None = None,
@@ -526,23 +587,15 @@ def generate_c(
     sequenced = [r for r in node_order if r.has_pseqcell]
     time_fields = _collect_used_time_fields(config, sequenced)
 
-    year = datetime.now().year
     lines: list[str] = []
 
-    lines.append(_c_banner_sep())
-    lines.append(_c_banner_text(f"     {prefix}.c"))
-    lines.append(_c_banner_text(""))
-    lines.append(_c_banner_text("     Supermicro Computer Confidential"))
-    lines.append(_c_banner_text(""))
-    lines.append(_c_banner_text(f"     Copyright (c) {year} by Supermicro Computer"))
-    lines.append(_c_banner_text("     All rights reserved"))
-    lines.append(_c_banner_text(""))
-    lines.append(_c_banner_sep())
+    lines.extend(_c_file_banner(f"{prefix}.c"))
     lines.append(f"#ifndef {guard}")
     lines.append(f"#define {guard}")
     lines.append("")
     lines.extend(_c_banner_title_block(" Include File"))
     lines.append(f'#include "{include_file}"')
+    lines.append(f'#include "{_header_name(output_filename)}"')  # 腳位定義
     lines.append("")
     params = getattr(config, "parameters", None) or []
     if params:

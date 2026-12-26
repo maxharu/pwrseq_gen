@@ -188,10 +188,14 @@ templates/               Excel／Draw.io／時序圖範本與資產
   並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「腳位指標表（`volatile uint32_t* const base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
   迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊與 GPIO 表以巨集依參數展開），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
 - **C 的腳位寫法**：output 腳位叫 `o_NAME`、input 叫 `i_NAME`（名稱轉大寫；已帶同樣前綴就不重複；1 維向量元素
-  `o_NAME_i`、2 維 `o_NAME_row_col`），由韌體 header 定義成
+  `o_NAME_i`、2 維 `o_NAME_row_col`），定義成
   腳位資料暫存器（Nuvoton M2354：`#define o_VAUX_EN PB9`）。產出的 C 直接讀寫（`i_X`、`o_X = 1;`），`pwrcell_handle` 傳
   `&o_X`（`src/reference/pwrcell.c` 的參數是 `volatile uint32_t* pin`）。只適用晶片本身的 GPIO；腳位方向的初始化
   （`GPIO_SetMode`）仍由韌體負責。兩個訊號會產生同一個腳位名（`EN` 與 `o_EN` 兩個 output）時 `validate()` 會擋。
+- **同名 `.h`**：匯出 `x.c` 時同資料夾產生 `x.h`（`.c` 會 include 它），列出所有 `o_`／`i_` 腳位、定義值留空，由使用者填
+  腳位（`PB9`）或專案既有的名稱。重新匯出**只補缺的定義**到檔尾，已寫的內容一個位元組都不動（編碼與換行保留）；
+  註解掉的定義視為已處理（專案已定義同名腳位時用）；刪掉的訊號、改名前的舊定義會留著。留空的腳位只要有用到就
+  一定編不過（`.c` 的純量讀取寫成 `(i_X)`，空定義變 `()`）；沒有任何條件引用的純量 input 不會報錯。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。

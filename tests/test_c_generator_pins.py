@@ -30,10 +30,10 @@ def test_scalar_pins_are_read_and_written_directly():
         _cond_on("LED", "output", "PG", cell_enable=False),
     ])
 
-    assert "= (i_PG);" in out
-    assert "= (o_EN);" in out  # 讀回自己的 output 腳位
+    assert "= ((i_PG));" in out
+    assert "= ((o_EN));" in out  # 讀回自己的 output 腳位
     assert re.search(r"pwrcell_handle\(&pwrseq_pin_var\.en +, [\w.]+, [\w.]+, &o_EN +\);", out)
-    assert "if ((i_PG)) o_LED = 1; else o_LED = 0;" in out
+    assert "if (((i_PG))) o_LED = 1; else o_LED = 0;" in out
     for gone in ("oemgpio", "_PORT", "_BIT", "GPIO_T"):
         assert gone not in out
 
@@ -46,9 +46,9 @@ def test_prefix_already_in_the_name_is_not_repeated():
         _cond_on("X", "output", "o_Mismatch"),
     ])
 
-    assert "= (i_PB6_ADC);" in out
+    assert "= ((i_PB6_ADC));" in out
     assert "&o_EROT_EN" in out
-    assert "= (i_O_MISMATCH);" in out
+    assert "= ((i_O_MISMATCH));" in out
     assert "i_I_" not in out and "o_O_" not in out
 
 

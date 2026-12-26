@@ -56,7 +56,7 @@ class TestInternalScalar:
     def test_struct_member_and_assignment_emitted(self):
         out = _gen(self._cfg(out_first=False))
         assert re.search(r"    UINT8 +w *;", out)
-        assert f"{VAR}.w = (i_A);" in out
+        assert f"{VAR}.w = ((i_A));" in out
 
     def test_output_reads_internal_as_variable_not_gpio(self):
         out = _gen(self._cfg(out_first=False))
@@ -66,7 +66,7 @@ class TestInternalScalar:
     def test_assignments_follow_rails_order_without_sorting(self):
         # OUT 先宣告、讀取 W；W 後寫入 → 依 rails 順序寫，讀到上一拍的值（預期，不排序）。
         out = _gen(self._cfg(out_first=True))
-        assert _line_index(out, ".out.hi.condition") < _line_index(out, "w = (i_A);")
+        assert _line_index(out, ".out.hi.condition") < _line_index(out, "w = ((i_A));")
 
 
 # ---- no-cell output（純量） ----
@@ -128,7 +128,7 @@ class TestDimVectorLoops:
         out = _gen(_dim_cfg(rails))
         assert re.search(r"UINT8 +w *\[N\];", out)
         assert "for (UINT8 r = 0; r < N; r++)" in out
-        assert f"{VAR}.w[r] = (i_EN);" in out
+        assert f"{VAR}.w[r] = ((i_EN));" in out
 
     def test_no_cell_vector_drives_through_gpio_table_loop(self):
         rails = [PowerRail("EN", seq_type="input")]

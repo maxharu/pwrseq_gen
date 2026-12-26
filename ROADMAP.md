@@ -1098,3 +1098,16 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 展開巨集：每列改呼叫 `PWRSEQ_ROW(nc, base, row)`，取代原本每個 (row, col 大小) 各一個的 `PWRSEQ_ROW<r>_<nc>`。
 - 撞名檢查用同一個命名規則（`core.vector_lower.rail_pin_macro`）。改小會重新編號的警告註解移除。
 - golden：只有 `demo_vector_dim.c` 變動（展開巨集、移除警告註解）。
+
+**Step 10：匯出 C 時產生同名 `.h` 腳位定義檔（已完成）**
+
+已決定（grilling）：
+- `.h` 只放腳位定義（Output／Input 兩區、依節點順序），維度 `#define` 與函式宣告不放；`.c` 在 `_user.h` 之後 include 它。
+- 未填的定義值**留空**（使用者決定；不用 `TODO_` 佔位），靠編譯錯誤提醒。
+- 空定義在 `(!i_A & i_B)` 會變 `(! & i_B)`（合法 C、恆 0），所以 `.c` 的純量腳位讀取一律加括號 `(i_A)`。
+- 重新匯出只補不改；註解掉的定義視為已處理；刪掉的訊號定義保留。C 預覽只顯示 `.c`。
+
+落地結果：
+- `codegen.generate_c_header`（公開介面新增，純函式）；讀寫檔在 `pipeline.export`，以 bytes + `surrogateescape` 保留使用者的編碼與換行。
+- 測試：新增 `tests/test_c_header.py`。golden：三個 `.c` 多一行 include、純量讀取多一層括號。
+- 未驗證：本機沒有 C 編譯器，空定義「一定編不過」是依 C 語法推論，只以 `pcpp` 確認展開結果。

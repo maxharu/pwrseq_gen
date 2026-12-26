@@ -335,7 +335,7 @@ def test_c_generator_emits_internal():
     ])
     out = generate_c(cfg)
     assert re.search(r"UINT8 +w *;", out)
-    assert "w = (i_A);" in out
+    assert "w = ((i_A));" in out
 
 
 def test_excel_import_rejects_internal():

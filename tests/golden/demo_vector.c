@@ -14,6 +14,7 @@
 // Include File                                           //
 ////////////////////////////////////////////////////////////
 #include "_user.h"
+#include "pwrseq_vec.h"
 
 ////////////////////////////////////////////////////////////
 // Parameter Define                                       //
@@ -100,7 +101,7 @@ UINT32 IRQ = m_oemsys_getIrq();
     // Power cell handlers begin ////////////////////////////////////////////////////
     for (UINT8 r = 0; r < N; r++)
     {
-        pwrseq_vec_var.vout[r].hi.condition    = (i_EN);
+        pwrseq_vec_var.vout[r].hi.condition    = ((i_EN));
         pwrseq_vec_var.vout[r].lo.condition    = 0;
         pwrseq_vec_var.vout[r].force.condition = 0;
     }
