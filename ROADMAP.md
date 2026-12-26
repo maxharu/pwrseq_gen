@@ -1091,3 +1091,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 新增撞名檢查：兩個訊號產生同一個腳位名時擋下匯出（`check_generated_identifier_collisions`）。
 - 測試：新增 `tests/test_c_generator_pins.py`。golden：三個 `.c` 重新產生（腳位讀寫、指標表、移除 typedef），其他 golden 零變動。
 - 未驗證：本機沒有 C 編譯器，也沒有韌體端的 `pwrcell.c`（repo 內只有參考版）；需以韌體工具鏈實際編譯。
+
+**Step 9：2 維腳位名改 `base_row_col`（已完成）**
+
+- 2 維向量的腳位名由流水號 `o_BASE_k` 改為 `o_BASE_row_col`（**推翻** Step 4「維持流水號」與 Step 7「依 col 大小重新編號」）；調小任一維都不用改腳位定義。1 維與純量不變。
+- 展開巨集：每列改呼叫 `PWRSEQ_ROW(nc, base, row)`，取代原本每個 (row, col 大小) 各一個的 `PWRSEQ_ROW<r>_<nc>`。
+- 撞名檢查用同一個命名規則（`core.vector_lower.rail_pin_macro`）。改小會重新編號的警告註解移除。
+- golden：只有 `demo_vector_dim.c` 變動（展開巨集、移除警告註解）。

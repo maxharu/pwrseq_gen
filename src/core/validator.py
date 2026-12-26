@@ -8,9 +8,9 @@ import re
 
 from core.cond_ir import AnyGroup, Group, Not, TakeRef, resolve_condition
 from core.config_models import PowerSeqConfig, eval_width, pulse_verilog_name, rail_index
-from core.naming import internal_sig, pin_macro, safe_name
+from core.naming import internal_sig, safe_name
 from core.take_expr import ALL, SAME, SPECIFIC, take_from_dict
-from core.vector_lower import branch_source, elem_label, take_out_of_range, unflatten
+from core.vector_lower import branch_source, elem_label, rail_pin_macro, take_out_of_range, unflatten
 
 _PARAM_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -109,7 +109,7 @@ def check_generated_identifier_collisions(config: PowerSeqConfig) -> list[str]:
     for r in config.rails:
         if r.seq_type not in ("output", "input"):
             continue
-        macro = pin_macro(r.name, r.seq_type)
+        macro = rail_pin_macro(r, config.parameters)
         first = pins.setdefault(macro, r.name)
         if internal_sig(first) != internal_sig(r.name):  # 同名與大小寫撞名已由其他檢查回報
             errors.append(f"'{r.name}' and '{first}' both generate C pin name '{macro}'")

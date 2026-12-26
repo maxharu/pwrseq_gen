@@ -4,7 +4,7 @@
 - 2 維：結構成員、static 初始化、`pwrcell_Init`、`pwrcell_handle`、GPIO 表、條件迴圈、no-cell 驅動、
   take 讀取、slice 述詞全部以 `[row][col]` 表示；迴圈為巢狀 `for (r…) for (c…)`。
 - 陣列大小與迴圈上限取 `dim_params` 的參數名（`[NR][NC]`、`r < N`），不展開成數字。
-- GPIO 巨集名維持流水號（`o_VV_0…`），表依 row-major 排成二維。
+- 腳位巨集名帶 row／col（`o_VV_0_1`），表依 row-major 排成二維。
 """
 import os
 import re

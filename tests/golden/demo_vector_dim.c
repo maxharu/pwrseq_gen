@@ -23,7 +23,6 @@
 
 // A dimension above may be lowered (plain number, 1 up to the exported value).
 // Reads beyond the current size return 0: check [r+1] references and active-low signals.
-// Lowering the 2nd dimension renumbers the 2-D pin names (NAME_0, NAME_1, ...): update _user.h.
 
 ////////////////////////////////////////////////////////////
 // Array Size Helpers                                     //
@@ -37,19 +36,14 @@
 #define PWRSEQ_REPEAT_I(n_, ...)       PWRSEQ_REPEAT_##n_(__VA_ARGS__)
 #define PWRSEQ_REPEAT_1(...)           { __VA_ARGS__ }
 #define PWRSEQ_REPEAT_2(...)           PWRSEQ_REPEAT_1(__VA_ARGS__), { __VA_ARGS__ }
-#define PWRSEQ_PIN(b_, i_)             &b_##_##i_
-#define PWRSEQ_PINS(n_, b_)            PWRSEQ_PINS_I(n_, b_)
-#define PWRSEQ_PINS_I(n_, b_)          PWRSEQ_PINS_##n_(b_)
-#define PWRSEQ_PINS_1(b_)              PWRSEQ_PIN(b_, 0)
-#define PWRSEQ_PINS_2(b_)              PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
+#define PWRSEQ_ROW(n_, b_, r_)         PWRSEQ_ROW_I(n_, b_, r_)
+#define PWRSEQ_ROW_I(n_, b_, r_)       PWRSEQ_ROW_##n_(b_, r_)
+#define PWRSEQ_ROW_1(b_, r_)           &b_##_##r_##_0
+#define PWRSEQ_ROW_2(b_, r_)           PWRSEQ_ROW_1(b_, r_), &b_##_##r_##_1
 #define PWRSEQ_GRID(nr_, nc_, b_)      PWRSEQ_GRID_I(nr_, nc_, b_)
 #define PWRSEQ_GRID_I(nr_, nc_, b_)    PWRSEQ_GRID_##nr_(nc_, b_)
-#define PWRSEQ_GRID_1(nc_, b_)         { PWRSEQ_PINS(nc_, b_) }
-#define PWRSEQ_GRID_2(nc_, b_)         PWRSEQ_GRID_1(nc_, b_), { PWRSEQ_ROW1(nc_, b_) }
-#define PWRSEQ_ROW1(nc_, b_)           PWRSEQ_ROW1_I(nc_, b_)
-#define PWRSEQ_ROW1_I(nc_, b_)         PWRSEQ_ROW1_##nc_(b_)
-#define PWRSEQ_ROW1_1(b_)              PWRSEQ_PIN(b_, 1)
-#define PWRSEQ_ROW1_2(b_)              PWRSEQ_PIN(b_, 2), PWRSEQ_PIN(b_, 3)
+#define PWRSEQ_GRID_1(nc_, b_)         { PWRSEQ_ROW(nc_, b_, 0) }
+#define PWRSEQ_GRID_2(nc_, b_)         PWRSEQ_GRID_1(nc_, b_), { PWRSEQ_ROW(nc_, b_, 1) }
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //

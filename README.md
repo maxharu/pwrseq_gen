@@ -187,7 +187,8 @@ templates/               Excel／Draw.io／時序圖範本與資產
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`，大小一律用維度參數名，不展開成數字）
   並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「腳位指標表（`volatile uint32_t* const base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
   迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊與 GPIO 表以巨集依參數展開），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
-- **C 的腳位寫法**：output 腳位叫 `o_NAME`、input 叫 `i_NAME`（名稱轉大寫；已帶同樣前綴就不重複），由韌體 header 定義成
+- **C 的腳位寫法**：output 腳位叫 `o_NAME`、input 叫 `i_NAME`（名稱轉大寫；已帶同樣前綴就不重複；1 維向量元素
+  `o_NAME_i`、2 維 `o_NAME_row_col`），由韌體 header 定義成
   腳位資料暫存器（Nuvoton M2354：`#define o_VAUX_EN PB9`）。產出的 C 直接讀寫（`i_X`、`o_X = 1;`），`pwrcell_handle` 傳
   `&o_X`（`src/reference/pwrcell.c` 的參數是 `volatile uint32_t* pin`）。只適用晶片本身的 GPIO；腳位方向的初始化
   （`GPIO_SetMode`）仍由韌體負責。兩個訊號會產生同一個腳位名（`EN` 與 `o_EN` 兩個 output）時 `validate()` 會擋。
@@ -196,7 +197,7 @@ templates/               Excel／Draw.io／時序圖範本與資產
   公式期如 `"NUM_CPU*2"`）。
   **C 調整維度**：陣列宣告、static 初始化、GPIO 表與迴圈都引用維度參數，所以不重新匯出、直接把 `#define <參數>`
   改小即可重新編譯（只能寫純數字，1 到匯出時的值；展開巨集只產生到匯出時的大小，要加大請重新匯出）。
-  調小第 2 維會讓 2 維腳位依目前大小重新編號（`o_BASE_0`、`o_BASE_1`…），`_user.h` 要一起改。
+  腳位名帶下標（2 維 `o_BASE_row_col`），調小任一維都不用改腳位定義。
   超出目前大小的讀取固定為 0（腳位與條件欄位），範圍歸約只算到目前大小（範圍內沒有元素時 OR＝0、AND＝1）。
   改小前請檢查 `[r+1]` 這類相對引用（最後一顆會讀到 0，可能卡住上電流程）與 active-low 訊號（讀到 0 等於有效）。
   只影響 C，Verilog／Draw.io／模擬不變。

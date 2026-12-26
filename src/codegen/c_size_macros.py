@@ -30,8 +30,8 @@ def _series(name: str, params: str, previous: str, first: str, step, count: int)
 def size_macro_lines(*, cells: int, repeat: int, pins: int, grid_rows: int, grid_cols: int) -> list[str]:
     """各家族需要的最大個數（0＝用不到，不輸出）。
 
-    cells／repeat：pwrcell 初始值重複次數與 2 維的列數；pins：1 維腳位個數（含 2 維的 col）；
-    grid_rows／grid_cols：2 維 GPIO 表，腳位依目前的 col 大小重新編號（row*col_size + col）。
+    cells／repeat：pwrcell 初始值重複次數與 2 維的列數；pins：1 維腳位個數；
+    grid_rows／grid_cols：2 維 GPIO 表的兩個大小，腳位名為 `base_row_col`。
     """
     lines: list[str] = []
     if cells:
@@ -51,13 +51,12 @@ def size_macro_lines(*, cells: int, repeat: int, pins: int, grid_rows: int, grid
         lines += _series("PWRSEQ_PINS", "b_", "b_", "PWRSEQ_PIN(b_, 0)",
                          lambda k: f"PWRSEQ_PIN(b_, {k - 1})", pins)
     if grid_rows:
+        row_args = "b_, r_"
+        lines += _dispatch("PWRSEQ_ROW", "n_", row_args, row_args)
+        lines += _series("PWRSEQ_ROW", row_args, row_args, "&b_##_##r_##_0",
+                         lambda k: f"&b_##_##r_##_{k - 1}", grid_cols)
         args = "nc_, b_"
         lines += _dispatch("PWRSEQ_GRID", "nr_", args, args)
-        lines += _series("PWRSEQ_GRID", args, args, "{ PWRSEQ_PINS(nc_, b_) }",
-                         lambda k: f"{{ PWRSEQ_ROW{k - 1}(nc_, b_) }}", grid_rows)
-        for r in range(1, grid_rows):
-            lines += _dispatch(f"PWRSEQ_ROW{r}", "nc_", "b_", "b_")
-            for nc in range(1, grid_cols + 1):
-                pins_in_row = ", ".join(f"PWRSEQ_PIN(b_, {r * nc + c})" for c in range(nc))
-                lines.append(f"#define PWRSEQ_ROW{r}_{nc}(b_) {pins_in_row}")
+        lines += _series("PWRSEQ_GRID", args, args, "{ PWRSEQ_ROW(nc_, b_, 0) }",
+                         lambda k: f"{{ PWRSEQ_ROW(nc_, b_, {k - 1}) }}", grid_rows)
     return _align_bodies(lines)

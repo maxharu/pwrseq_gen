@@ -200,7 +200,7 @@ class _CCond(CondVisitor):
         # internal 沒有 GPIO，準位即其 struct 成員的值（上一拍寫入，見 ROADMAP 已知差異）。
         rail = self.name_to_rail.get(name)
         if rail is not None and rail.dim_params:
-            # 走 GPIO 表而不是固定腳位巨集：2 維改小 col 後腳位會重新編號
+            # 走 GPIO 表：與 take 的元素讀取同一路徑
             return self._by_name(rail, lambda sub: _elem_read(
                 self.var_name, self.name_to_rail, rail.group_base, "level", sub))
         if rail is not None and rail.seq_type == "internal":
@@ -466,20 +466,15 @@ def _c_vector_init(head: PowerRail) -> str:
     return f"{{ PWRSEQ_REPEAT({rows}, PWRSEQ_CELLS({cols}, {values})) }}"
 
 
-def _c_resize_notes(node_order: list[PowerRail], include_file: str) -> list[str]:
+def _c_resize_notes(node_order: list[PowerRail]) -> list[str]:
     """改小維度前要知道的事；沒有維度向量就不輸出。"""
-    vectors = [r for r in node_order if r.group_base is not None and r.dim_params]
-    if not vectors:
+    if not any(r.group_base is not None and r.dim_params for r in node_order):
         return []
-    lines = [
+    return [
         "// A dimension above may be lowered (plain number, 1 up to the exported value).",
         "// Reads beyond the current size return 0: check [r+1] references and active-low signals.",
+        "",
     ]
-    if any(len(r.dim_params) > 1 and r.seq_type in ("output", "input") for r in vectors):
-        lines.append("// Lowering the 2nd dimension renumbers the 2-D pin names (NAME_0, NAME_1, ...):"
-                     f" update {include_file}.")
-    lines.append("")
-    return lines
 
 
 def _c_size_macro_block(node_order: list[PowerRail], params) -> list[str]:
@@ -494,9 +489,10 @@ def _c_size_macro_block(node_order: list[PowerRail], params) -> list[str]:
             if len(sizes) > 1:
                 repeat = max(repeat, sizes[0])
         if r.seq_type in ("output", "input"):
-            pins = max(pins, sizes[-1])
             if len(sizes) > 1:
                 grid_rows, grid_cols = max(grid_rows, sizes[0]), max(grid_cols, sizes[1])
+            else:
+                pins = max(pins, sizes[0])
     body = size_macro_lines(cells=cells, repeat=repeat, pins=pins,
                             grid_rows=grid_rows, grid_cols=grid_cols)
     if not body:
@@ -555,7 +551,7 @@ def generate_c(
         for p in params:
             lines.append(f"#define {p.name.ljust(w_pname)} {p.value}")
         lines.append("")
-        lines.extend(_c_resize_notes(node_order, include_file))
+        lines.extend(_c_resize_notes(node_order))
     lines.extend(_c_size_macro_block(node_order, params))
     lines.extend(_c_banner_title_block(" Global Veriables Declare"))
     lines.append("typedef struct")
@@ -691,16 +687,8 @@ def generate_c(
             if macro_init:
                 lines.append(f"{head}{{ {macro_init.ljust(w_init)} }};")
                 continue
-            entries = [f"&{pin_macro(b.name, b.seq_type)}" for b in bits]
-            if len(dims) < 2:
-                lines.append(f"{head}{{ {', '.join(entries)} }};")
-                continue
-            # 2 維：row-major 排成二維，一個 row 一行。
-            m = eval_width(dims[1], config.parameters)
-            rows = [f"    {{ {', '.join(entries[i:i + m])} }}" for i in range(0, len(entries), m)]
-            lines.append(f"{head}{{")
-            lines.append(",\n".join(rows))
-            lines.append("};")
+            entries = [f"&{pin_macro(b.name, b.seq_type)}" for b in bits]  # 無維度參數＝1 維
+            lines.append(f"{head}{{ {', '.join(entries)} }};")
         lines.append("")
 
     # mainLoop（All 歸約的輔助函式於渲染完畢後插在此行之前，見下方）

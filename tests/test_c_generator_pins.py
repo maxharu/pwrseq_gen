@@ -58,6 +58,14 @@ def test_two_signals_sharing_one_pin_name_are_rejected():
     assert errors == ["'o_EN' and 'EN' both generate C pin name 'o_EN'"]
 
 
+def test_two_dimensional_pin_names_are_checked_by_row_and_col():
+    sizes = {"NR": 2, "NC": 2}
+    bus = dim_group("BUS", "output", ["NR", "NC"], sizes)
+    cfg = dim_config(bus + [PowerRail("BUS_1_1", "output")], sizes)
+    assert check_generated_identifier_collisions(cfg) == [
+        "'BUS_1_1' and 'BUS[3]' both generate C pin name 'o_BUS_1_1'"]
+
+
 def test_vector_tables_hold_pin_register_pointers():
     sizes = {"N": 2}
     bus = dim_group("BUS", "output", ["N"], sizes)

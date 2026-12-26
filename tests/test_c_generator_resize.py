@@ -107,18 +107,20 @@ def test_expansion_at_the_exported_size_lists_every_element():
 
     assert "PWRSEQ_" not in text
     assert _init_rows(text, "bus") == [3, 3]
-    assert _table_pins(text, "bus") == [["o_BUS_0", "o_BUS_1", "o_BUS_2"], ["o_BUS_3", "o_BUS_4", "o_BUS_5"]]
+    assert _table_pins(text, "bus") == [["o_BUS_0_0", "o_BUS_0_1", "o_BUS_0_2"],
+                                        ["o_BUS_1_0", "o_BUS_1_1", "o_BUS_1_2"]]
     assert _table_pins(text, "sense") == [["i_SENSE_0", "i_SENSE_1"]]
     assert ".cycle = 8" in text and ".cycle = 4" in text and ".polar = 0" in text
 
 
-def test_lowering_the_second_dimension_renumbers_the_pins():
+def test_lowering_the_second_dimension_keeps_the_pin_names():
     sizes = {"NR": 3, "NC": 4}
     text = _expand(_gen(_two_dim_rails(sizes), sizes), NC=2)
 
     assert "PWRSEQ_" not in text
     assert _init_rows(text, "bus") == [2, 2, 2]
-    assert _table_pins(text, "bus") == [["o_BUS_0", "o_BUS_1"], ["o_BUS_2", "o_BUS_3"], ["o_BUS_4", "o_BUS_5"]]
+    assert _table_pins(text, "bus") == [["o_BUS_0_0", "o_BUS_0_1"], ["o_BUS_1_0", "o_BUS_1_1"],
+                                        ["o_BUS_2_0", "o_BUS_2_1"]]
 
 
 def test_lowering_the_first_dimension_drops_rows():
@@ -127,7 +129,7 @@ def test_lowering_the_first_dimension_drops_rows():
 
     assert "PWRSEQ_" not in text
     assert _init_rows(text, "bus") == [4]
-    assert _table_pins(text, "bus") == [["o_BUS_0", "o_BUS_1", "o_BUS_2", "o_BUS_3"]]
+    assert _table_pins(text, "bus") == [["o_BUS_0_0", "o_BUS_0_1", "o_BUS_0_2", "o_BUS_0_3"]]
     assert _table_pins(text, "sense") == [["i_SENSE_0"]]
 
 
@@ -157,10 +159,7 @@ def test_header_warns_what_lowering_changes():
     sizes = {"NR": 2, "NC": 2}
     out = _gen(dim_group("BUS", "output", ["NR", "NC"], sizes), sizes)
     assert "active-low" in out
-    assert "renumbers" in out and "_user.h" in out
-
-    one_dim = _gen(dim_group("BUS", "output", ["N"], {"N": 2}), {"N": 2})
-    assert "renumbers" not in one_dim
+    assert "renumbers" not in out  # 2 維腳位名帶 row／col，改小不會重新編號
 
 
 def test_range_reduction_stops_at_the_current_size():
@@ -230,7 +229,7 @@ def test_loop_variable_is_guarded_when_owner_and_base_use_different_sizes():
 
 
 def test_element_named_directly_follows_its_row_and_col():
-    # 條件直接寫 BUS[3]（不經 take）：2x2 的 [1][1]，改走 GPIO 表才能跟著重新編號
+    # 條件直接寫 BUS[3]（不經 take）：2x2 的 [1][1]，走 GPIO 表並加上範圍條件
     sizes = {"NR": 2, "NC": 2}
     rails = dim_group("BUS", "output", ["NR", "NC"], sizes)
     rails.append(_owner(None, name="BUS[3]"))
