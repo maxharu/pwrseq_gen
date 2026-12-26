@@ -45,6 +45,24 @@ def test_new_header_lists_every_pin_left_empty():
     assert "WIRE" not in header.upper()
 
 
+def test_new_header_follows_the_pwrcell_layout():
+    header = generate_c_header(_cfg(), "x15_pseq.c")[0]
+    reference = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "src", "reference", "pwrcell.h")
+    with open(reference, encoding="utf-8") as f:
+        layout = f.read()
+
+    def sections(text: str) -> list[str]:
+        return re.findall(r"(?m)^/{60}\n// (.+?) *//\n/{60}$", text)
+
+    assert sections(header) == sections(layout)
+    assert sections(header) == ["Include File", "Definitions", "Function Declaration"]
+    assert '// Include File                                           //\n' + "/" * 60 + '\n#include "_user.h"\n\n' in header
+    definitions = header.split("// Definitions")[1].split("// Function Declaration")[0]
+    assert "\n// Output Pins\n#define o_EN" in definitions
+    assert "\n// Input Pins\n#define i_PG" in definitions
+
+
 def test_source_includes_its_header_after_the_user_header():
     out = generate_c(_cfg(), "out/x15_pseq.c")
     assert '#include "_user.h"\n#include "x15_pseq.h"\n' in out

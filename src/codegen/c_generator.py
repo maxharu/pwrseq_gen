@@ -579,13 +579,14 @@ def generate_c_header(
 
     if existing is None:
         lines = _c_file_banner(name)
+        # 區塊順序比照 src/reference/pwrcell.h
         lines += [f"#ifndef {guard}", f"#define {guard}", "",
+                  *_c_banner_title_block(" Include File"), '#include "_user.h"', "",
+                  *_c_banner_title_block(" Definitions"),
                   "// Fill in each pin, e.g. `#define o_X PB9`. Re-export only adds missing names;",
                   "// comment a line out if the project already defines that name.", ""]
         for title, pins in sections:
-            lines += _c_banner_title_block(title)
-            lines += [f"#define {pin.ljust(width)}" for pin in pins]
-            lines.append("")
+            lines += [f"//{title}", *(f"#define {pin.ljust(width)}" for pin in pins), ""]
         lines += [*_c_banner_title_block(" Function Declaration"), *functions, ""]
         lines.append(f"#endif  //{guard}")
         return "\n".join(lines) + "\n", count, len(functions)

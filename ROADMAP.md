@@ -1126,3 +1126,10 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 - 測試：新增 `tests/test_c_generator_init.py`。golden：三個 `.c` 重新產生（移除初值區塊與巨集、`pwrcell_Init` 帶參數、同維迴圈合併），其他 golden 零變動。
 - 韌體端的 `pwrcell.c`／`.h` 要跟著 `src/reference/` 更新。
 - 未驗證：本機沒有 C 編譯器，需以韌體工具鏈實際編譯。
+
+**Step 12：`.h` 版面比照 `pwrcell.h`（已完成）**
+
+- 新建的 `.h` 分成 Include File（`#include "_user.h"`）、Definitions（腳位，內含 `// Output Pins`／`// Input Pins`）、Function Declaration。
+- 只調版面：維度 `#define` 與 `typedef struct` 仍留在 `.c`（使用者決定；`.h` 重新匯出只補缺項，型別放在 `.h` 會無法跟著訊號更新）。
+- 既有的 `.h` 不改寫版面；要新版面需刪掉後重新匯出（已填的腳位值要自己搬）。
+- `src/reference/pwrcell.c`／`.h` 的分隔線改為 `//////`（使用者修改）。
