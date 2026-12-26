@@ -255,6 +255,6 @@ def test_c_generator_emits_no_cell_output():
         PowerRail("NC", seq_type="output", cell_enable=False, depends_on_hi=["A"]),
     ])
     out = generate_c(cfg)
-    assert "oemgpio_DO_High(NC)" in out
-    assert "oemgpio_DO_Low(NC)" in out
+    assert "o_NC = 1;" in out
+    assert "o_NC = 0;" in out
 

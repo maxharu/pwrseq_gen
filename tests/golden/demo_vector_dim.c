@@ -1,4 +1,4 @@
-//********************************************************//
+////////////////////////////////////////////////////////////
 //     pwrseq_vec_dim.c                                   //
 //                                                        //
 //     Supermicro Computer Confidential                   //
@@ -6,24 +6,49 @@
 //     Copyright (c) 2026 by Supermicro Computer          //
 //     All rights reserved                                //
 //                                                        //
-//********************************************************//
+////////////////////////////////////////////////////////////
 #ifndef PWRSEQ_VEC_DIM_C
 #define PWRSEQ_VEC_DIM_C
 
-//********************************************************//
+////////////////////////////////////////////////////////////
 // Include File                                           //
-//********************************************************//
+////////////////////////////////////////////////////////////
 #include "_user.h"
+#include "pwrseq_vec_dim.h"
 
-//********************************************************//
+////////////////////////////////////////////////////////////
 // Parameter Define                                       //
-//********************************************************//
+////////////////////////////////////////////////////////////
 #define NR 2
 #define NC 2
 
-//********************************************************//
+// A dimension above may be lowered (plain number, 1 up to the exported value).
+// Reads beyond the current size return 0: check [r+1] references and active-low signals.
+
+////////////////////////////////////////////////////////////
+// Array Size Helpers                                     //
+////////////////////////////////////////////////////////////
+#define PWRSEQ_CELL(h_, l_, p_)        { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
+#define PWRSEQ_CELLS(n_, h_, l_, p_)   PWRSEQ_CELLS_I(n_, h_, l_, p_)
+#define PWRSEQ_CELLS_I(n_, h_, l_, p_) PWRSEQ_CELLS_##n_(h_, l_, p_)
+#define PWRSEQ_CELLS_1(h_, l_, p_)     PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_CELLS_2(h_, l_, p_)     PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_REPEAT(n_, ...)         PWRSEQ_REPEAT_I(n_, __VA_ARGS__)
+#define PWRSEQ_REPEAT_I(n_, ...)       PWRSEQ_REPEAT_##n_(__VA_ARGS__)
+#define PWRSEQ_REPEAT_1(...)           { __VA_ARGS__ }
+#define PWRSEQ_REPEAT_2(...)           PWRSEQ_REPEAT_1(__VA_ARGS__), { __VA_ARGS__ }
+#define PWRSEQ_ROW(n_, b_, r_)         PWRSEQ_ROW_I(n_, b_, r_)
+#define PWRSEQ_ROW_I(n_, b_, r_)       PWRSEQ_ROW_##n_(b_, r_)
+#define PWRSEQ_ROW_1(b_, r_)           &b_##_##r_##_0
+#define PWRSEQ_ROW_2(b_, r_)           PWRSEQ_ROW_1(b_, r_), &b_##_##r_##_1
+#define PWRSEQ_GRID(nr_, nc_, b_)      PWRSEQ_GRID_I(nr_, nc_, b_)
+#define PWRSEQ_GRID_I(nr_, nc_, b_)    PWRSEQ_GRID_##nr_(nc_, b_)
+#define PWRSEQ_GRID_1(nc_, b_)         { PWRSEQ_ROW(nc_, b_, 0) }
+#define PWRSEQ_GRID_2(nc_, b_)         PWRSEQ_GRID_1(nc_, b_), { PWRSEQ_ROW(nc_, b_, 1) }
+
+////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //
-//********************************************************//
+////////////////////////////////////////////////////////////
 typedef struct
 {
     pwrcell_t bus[NR][NC];
@@ -39,17 +64,11 @@ typedef struct
 }_pwrseq_vec_dim_var;
 
 _pwrseq_vec_dim_var pwrseq_vec_dim_var = {
-    .bus[0][0] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .bus[0][1] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .bus[1][0] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .bus[1][1] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .out[0][0] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .out[0][1] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .out[1][0] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .out[1][1] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} }
+    .bus = { PWRSEQ_REPEAT(NR, PWRSEQ_CELLS(NC, 8, 4, 0)) },
+    .out = { PWRSEQ_REPEAT(NR, PWRSEQ_CELLS(NC, 8, 4, 0)) }
 };
 
-//********************************************************//
+////////////////////////////////////////////////////////////
 // pwrseq_vec_dim_Init()                                  //
 //                                                        //
 // Description: Variable Initialization                   //
@@ -57,7 +76,7 @@ _pwrseq_vec_dim_var pwrseq_vec_dim_var = {
 // Input:     None                                        //
 //                                                        //
 // Return:    None                                        //
-//********************************************************//
+////////////////////////////////////////////////////////////
 void pwrseq_vec_dim_Init(void)
 {
     for (UINT8 r = 0; r < NR; r++)
@@ -76,31 +95,24 @@ void pwrseq_vec_dim_timer_1us_ISR(void)
     pwrseq_vec_dim_var.time_isr.t_1us = 1;
 }
 
-//********************************************************//
+////////////////////////////////////////////////////////////
 // GPIO Reference Table                                   //
-//********************************************************//
-typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;
-static const pwrseq_gpio_ref_t bus_gpio[NR][NC] = {
-    { { BUS_0_PORT, BUS_0_BIT }, { BUS_1_PORT, BUS_1_BIT } },
-    { { BUS_2_PORT, BUS_2_BIT }, { BUS_3_PORT, BUS_3_BIT } }
-};
-static const pwrseq_gpio_ref_t out_gpio[NR][NC] = {
-    { { OUT_0_PORT, OUT_0_BIT }, { OUT_1_PORT, OUT_1_BIT } },
-    { { OUT_2_PORT, OUT_2_BIT }, { OUT_3_PORT, OUT_3_BIT } }
-};
+////////////////////////////////////////////////////////////
+static volatile uint32_t* const bus_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, o_BUS) };
+static volatile uint32_t* const out_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, o_OUT) };
 
-//********************************************************//
+////////////////////////////////////////////////////////////
 // Take Reduction Helpers                                 //
-//********************************************************//
+////////////////////////////////////////////////////////////
 static UINT8 pwrseq_or_bus_level(UINT8 row_start, UINT8 row_n, UINT8 col_start, UINT8 col_n)
 {
     UINT8 r, c;
 
-    for (r = row_start; r < row_start + row_n; r++)
+    for (r = row_start; r < row_start + row_n && r < NR; r++)
     {
-        for (c = col_start; c < col_start + col_n; c++)
+        for (c = col_start; c < col_start + col_n && c < NC; c++)
         {
-            if (oemgpio_DI_Get(bus_gpio[r][c].port, bus_gpio[r][c].pin)) return 1;
+            if (*bus_gpio[r][c]) return 1;
         }
     }
     return 0;
@@ -159,10 +171,10 @@ UINT32 IRQ = m_oemsys_getIrq();
 
     for (UINT8 r = 0; r < NR; r++)
         for (UINT8 c = 0; c < NC; c++)
-            pwrcell_handle(&pwrseq_vec_dim_var.bus[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, bus_gpio[r][c].port, bus_gpio[r][c].pin);
+            pwrcell_handle(&pwrseq_vec_dim_var.bus[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, bus_gpio[r][c]);
     for (UINT8 r = 0; r < NR; r++)
         for (UINT8 c = 0; c < NC; c++)
-            pwrcell_handle(&pwrseq_vec_dim_var.out[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, out_gpio[r][c].port, out_gpio[r][c].pin);
+            pwrcell_handle(&pwrseq_vec_dim_var.out[r][c], pwrseq_vec_dim_var.time.t_1us, pwrseq_vec_dim_var.time.t_1us, out_gpio[r][c]);
     // Power cell handlers end //////////////////////////////////////////////////////
 
     pwrseq_vec_dim_var.time.t_1us = 0;

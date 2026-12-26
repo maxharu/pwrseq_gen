@@ -717,6 +717,7 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （與 output 一致），分頁內 Mode 列保留；純量、legacy 向量、dimensioned slice 三條路徑一致。
   `tests/test_qt_shell.py::test_input_conditions_have_no_outer_frame_and_cond_tabs`（3 支參數化，紅→綠）。
   （後續：input 分頁標題再由 `Hi Cond`／`Lo Cond` 簡化為 `Hi`／`Lo`，見下一項。）
+- **內層條件分頁改為資料夾式（已完成）**：output 與 input 的 Hi／Lo／Force 分頁原本只靠 Qt 預設樣式與 palette，選中與未選中只差一點點，加上文字同為語意色，看不出目前在哪一頁。現在 `condition_tab_stylesheet(dark)`（`theme.py`）以 QSS 套用資料夾式：選中分頁底色與面板相同（`palette(window)`）、底部無線、與面板接成一體；未選中分頁較矮 5 px（`margin-top`）、底色 `#e8e8e8`（淺色）／`#1a1a1a`（深色，比面板暗；深色的按鈕色 `#303030` 比面板亮，不能直接用 palette）；邊框用 `palette(mid)`。文字仍為語意色（Hi 綠、Lo 紅、Force 琥珀），`color_condition_tabs` 照常設定 `tabTextColor`。樣式在建立分頁與切換主題時套用（與語意色同一處）。外層 `nodeEditorTabs`（`Properties`／`Conditions`）同樣套用（`apply_semantic_colors`，無語意色）。`tests/test_qt_shell.py`：`test_condition_tabs_use_folder_style_per_theme`、`test_input_condition_tabs_use_folder_style_per_theme`、`test_outer_node_tabs_use_folder_style_per_theme`（紅→綠）；既有語意色測試維持綠色。離屏截圖確認淺色與深色的選中接縫與文字顏色。
 - **Condition 分頁保持選擇（已完成）**：切換 Edit group 會讓 Hi／Lo／Force 分頁跳回 `Hi`（input 亦同）。現 output（`ScalarConditionEditor`）與 input（`InputWaveEditor`）各自以 _current_kind／_current_side 連續記錄使用者選的分頁，於 Edit group 切換、row 重新指派、Slice 軸變更與節點切換時還原；
   目標沒有該分頁（internal／未啟用 cell 只有 `Hi`）時暫顯第一個分頁但不覆寫記憶。input 分頁標題同時改為 `Hi`／`Lo`（與 output 一致；Excel 的 `|Hi Cond` 後綴與 use 下拉不受影響）。
   `tests/test_qt_shell.py::test_output_slice_keeps_condition_tab_when_editing_group、`test_output_vector_nodes_share_remembered_condition_tab`、`test_input_slice_keeps_side_tab_when_editing_group`、`test_input_nodes_share_remembered_side_tab`、`test_output_and_input_remember_condition_tabs_independently`（紅→綠）。
@@ -1052,3 +1053,62 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 **每步驗證**
 
 先紅測試 → 最小實作 → `ci.bat` 全綠 → golden 差異逐處說明（Step 1 只允許 `demo_vector.c` 變動；`demo.c` 與其他 golden 零變動；Step 2 的跨後端越界行為變動逐處說明）→ README／ROADMAP 同步 → 本地 commit（分支 `feat/node-editor-title`；不 push、不開 PR）。
+
+**Step 7：改 `#define` 即可調整維度大小（已完成）**
+
+動機：static 初始化與 GPIO 表逐元素列出（Step 5 的決定），改 `#define` 不會跟著變，無法不重新匯出就調整。
+
+先做過一版「陣列維持匯出大小（`<參數>_MAX`）、只讓迴圈跟著 `<參數>`」，使用者認為 `_MAX` 多餘且初始化／GPIO 表仍未引用參數，push 前改為下述做法（**推翻** Step 5「static 初始化維持逐元素列出」）。
+
+已決定（grilling）：
+- 陣列宣告、static 初始化、GPIO 表、迴圈都引用維度參數；不另外做錯誤檢查。
+- 只支援調小。展開巨集只產生到匯出時的大小（`codegen/c_size_macros.py`）；同一家族的巨集由各參數共用，所以把較小的參數調大到不超過較大者時，不保證編譯失敗。
+- 2 維腳位依目前的 col 大小重新編號（`row*col_size + col`），`_user.h` 要一起改；條件直接寫元素名依匯出時的 row／col 解讀，改走 GPIO 表。
+- 超出目前大小的讀取為 0（腳位與 struct 成員）；範圍歸約只算目前大小（沒有元素時 OR＝0、AND＝1）；固定 row 超出時整個視窗結果為 0。
+- 只改 C 後端；`pwrcell.h` 不變；沒有維度參數的向量與純量輸出不變。
+- 版面：結構宣告的型別、名稱、`[大小]` 各佔一欄；GPIO 表的表名、`[大小]`、`=`、`};` 對齊；展開巨集的內容從同一欄開始。
+
+落地結果：
+- 初始化整組一行（`PWRSEQ_CELLS`／`PWRSEQ_REPEAT`，整組共用 head 的 cycle／polar）；GPIO 表用 `PWRSEQ_PINS`／`PWRSEQ_GRID`。前置處理器不能算 `row*NC+c`，故每個 (row, col 大小) 各有一個 `PWRSEQ_ROW<r>_<nc>`。
+- `_CCond._guarded` 對可能超出大小的讀取加範圍條件（固定索引、`gv_row+k`、直接寫元素名、迴圈上限與被引用陣列用不同參數）。
+- 一併修掉既有錯誤（獨立 commit）：Step 6 的 1D 歸約 helper 迴圈已從 `row_start` 起算，下標卻寫 `[row_start + r]`，起點大於 0 時讀超出陣列；改為 `[r]`。
+- 測試：新增 `tests/test_c_generator_resize.py`，以 `pcpp`（新增開發相依）展開產出的 `.c`，檢查各種大小的初值個數與腳位名。
+- golden：`demo_vector.c`、`demo_vector_dim.c` 重新產生（巨集區塊、初始化、GPIO 表、歸約迴圈上限），逐行審查；`demo.c` 零變動。
+- 未驗證：本機沒有 C 編譯器，`pcpp` 只驗證巨集展開；型別與語法需以韌體工具鏈在原大小與調小後各編一次。
+
+**Step 8：腳位改單一 token 寫法（已完成）**
+
+動機：Nuvoton M2354 韌體可用 `#define o_X PB9` 直接讀寫腳位，不需要 `_PORT`／`_BIT` 兩個定義。
+
+已決定（grilling）：
+- 直接取代舊的 port／pin 寫法，不做匯出選項（**推翻**前面各步的 `oemgpio_*(port, pin)`、`_PORT`／`_BIT`、`pwrseq_gpio_ref_t`；舊版從 git 取回）。
+- 腳位名依類型加前綴：output → `o_`、input → `i_`，internal 沒有腳位；名稱已帶同樣前綴不重複（`core.naming.pin_macro`）。
+- 直接讀寫（`i_X`、`o_X = 1;`、`*base_gpio[r]`）；GPIO 表是 `volatile uint32_t* const`。
+- `src/reference/pwrcell.c`／`.h` 的 `pwrcell_handle` 改收一個 `volatile uint32_t* pin`，並移除 `.h` 多出的 `t_force`（原本與 `.c` 不一致）。
+- `UINT8`、`m_oemsys_*`、struct 成員與表名不變；Verilog／Draw.io／Excel／模擬不變。
+
+落地結果：
+- 新增撞名檢查：兩個訊號產生同一個腳位名時擋下匯出（`check_generated_identifier_collisions`）。
+- 測試：新增 `tests/test_c_generator_pins.py`。golden：三個 `.c` 重新產生（腳位讀寫、指標表、移除 typedef），其他 golden 零變動。
+- 未驗證：本機沒有 C 編譯器，也沒有韌體端的 `pwrcell.c`（repo 內只有參考版）；需以韌體工具鏈實際編譯。
+
+**Step 9：2 維腳位名改 `base_row_col`（已完成）**
+
+- 2 維向量的腳位名由流水號 `o_BASE_k` 改為 `o_BASE_row_col`（**推翻** Step 4「維持流水號」與 Step 7「依 col 大小重新編號」）；調小任一維都不用改腳位定義。1 維與純量不變。
+- 展開巨集：每列改呼叫 `PWRSEQ_ROW(nc, base, row)`，取代原本每個 (row, col 大小) 各一個的 `PWRSEQ_ROW<r>_<nc>`。
+- 撞名檢查用同一個命名規則（`core.vector_lower.rail_pin_macro`）。改小會重新編號的警告註解移除。
+- golden：只有 `demo_vector_dim.c` 變動（展開巨集、移除警告註解）。
+
+**Step 10：匯出 C 時產生同名 `.h` 腳位定義檔（已完成）**
+
+已決定（grilling）：
+- `.h` 只放腳位定義（Output／Input 兩區、依節點順序），維度 `#define` 與函式宣告不放；`.c` 在 `_user.h` 之後 include 它。
+- 未填的定義值**留空**（使用者決定；不用 `TODO_` 佔位），靠編譯錯誤提醒。
+- 空定義在 `(!i_A & i_B)` 會變 `(! & i_B)`（合法 C、恆 0），所以 `.c` 的純量腳位讀取一律加括號 `(i_A)`。
+- 重新匯出只補不改；註解掉的定義視為已處理；刪掉的訊號定義保留。C 預覽只顯示 `.c`。
+
+落地結果：
+- `codegen.generate_c_header`（公開介面新增，純函式）；讀寫檔在 `pipeline.export`，以 bytes + `surrogateescape` 保留使用者的編碼與換行。
+- 測試：新增 `tests/test_c_header.py`。golden：三個 `.c` 多一行 include、純量讀取多一層括號。
+- 未驗證：本機沒有 C 編譯器，空定義「一定編不過」是依 C 語法推論，只以 `pcpp` 確認展開結果。
+- 後續：使用者要在其他檔案呼叫 `_Init`／ISR／`_mainLoop`，`.h` 加上函式宣告（**推翻**上面「函式宣告不放」）；重新匯出同樣只補缺的。

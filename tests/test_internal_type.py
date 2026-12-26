@@ -3,6 +3,7 @@
 分段：資料模型 → validator → Verilog → Sim → Draw.io → 守門（C/Excel）。
 """
 import os
+import re
 import sys
 
 import pytest
@@ -333,8 +334,8 @@ def test_c_generator_emits_internal():
         PowerRail("OUT", depends_on_hi=["W"], depends_on_lo=["__LOW__"]),
     ])
     out = generate_c(cfg)
-    assert "UINT8 w;" in out
-    assert "w = (oemgpio_DI_Get(A));" in out
+    assert re.search(r"UINT8 +w *;", out)
+    assert "w = ((i_A));" in out
 
 
 def test_excel_import_rejects_internal():

@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from codegen import generate_c, generate_verilog
+from codegen import generate_c, generate_c_header, generate_verilog
 from core.config_models import PowerSeqConfig, build_timing_scenario
 from core.validator import validate
 from drawio import generate_drawio
@@ -51,7 +51,28 @@ def _export_verilog(cfg: PowerSeqConfig, path: str, opts) -> str:
 
 def _export_c(cfg: PowerSeqConfig, path: str, opts) -> str:
     _write_text(path, generate_c(cfg, output_filename=path))
-    return f"Generated C: {os.path.basename(path)}"
+    return f"Generated C: {os.path.basename(path)}, {_update_c_header(cfg, path)}"
+
+
+def _update_c_header(cfg: PowerSeqConfig, c_path: str) -> str:
+    """寫出或補齊同名 .h。使用者填的內容不動：讀寫 bytes，不轉編碼（可能是 CP950）也不轉換行。"""
+    path = os.path.splitext(c_path)[0] + ".h"
+    existing = None
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            existing = f.read().decode("utf-8", "surrogateescape")
+    text, pins, functions = generate_c_header(cfg, output_filename=c_path, existing=existing)
+    added = ", ".join(f"{n} {what}" for n, what in ((pins, "pins"), (functions, "functions")) if n)
+    if existing is None:
+        _write_text(path, text)
+        state = f"new, {added}"
+    elif text is None:
+        state = "unchanged"
+    else:
+        with open(path, "wb") as f:
+            f.write(text.encode("utf-8", "surrogateescape"))
+        state = f"added {added}"
+    return f"{os.path.basename(path)} ({state})"
 
 
 def _export_drawio(cfg: PowerSeqConfig, path: str, opts) -> str:

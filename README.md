@@ -19,7 +19,7 @@
   關閉後該 output 變成**純組合輸出埠**——只有 Hi 條件（無 Lo／Force／debounce／Power Cell），語意同 internal，但**仍是模組
   output 埠 `oXXX`**。Verilog 產生 `wire` + 組合 `assign`（向量走 generate-for）再 `assign oXXX = <組合值>`；被引用時以
   **準位**取用；Sim 每步組合求值並納入 WaveDrom／Schemdraw 波形（含依賴箭頭）；Draw.io 畫成 gate-only block 但以 output
-  樣式呈現；**C 產生器每拍以 `if (...) oemgpio_DO_High/Low` 直接驅動腳位（向量走 GPIO 表 + `for`）；Excel 匯入尚未支援，遇 no-cell output 會拋 `NotImplementedError`**。用途：PERST_N／CPU_PRSNT
+  樣式呈現；**C 產生器每拍以 `if (...) o_NAME = 1; else o_NAME = 0;` 直接驅動腳位（向量走 GPIO 表 + `for`）；Excel 匯入尚未支援，遇 no-cell output 會拋 `NotImplementedError`**。用途：PERST_N／CPU_PRSNT
   這類「序列狀態的組合輸出腳位」原本只能用 internal 表達（不出埠），現在可直接產生成埠。
 - **識別子撞名檢查**：`validate()` 除了名稱重複與 `FOO[2]`／`FOO_2` 撞名，也擋「後端實際會產生的識別子」撞名：有 cell 的 output 會衍生 `<名>_hi`／`_lo`／`_force`、有 Debounce 的 input 會衍生 `<名>_deb`（例如 output `VCCD_HV_EN` 搭配 internal `vccd_hv_en_hi` 會讓 Verilog 重複宣告同一條 wire）；wire／C 成員一律轉小寫，所以只差大小寫（`VCCD_HV_EN` 與 `vccd_hv_en`）也會撞；input 取名 `Rst`／`Clk_Core`／pulse 名會撞固定埠，output／internal 取名 `time`／`time_isr` 會撞 C 的固定成員。只在名稱實際會被產生時才報錯（no-cell output、沒開 Debounce 的 input 不衍生這些名稱）；向量以 base 名計算。
 - **全域維度（dimensions）**：parameter 面板直接以「**維度個數 [0/1/2]**」下拉宣告維度——選了 N 就長出 N 列
@@ -159,7 +159,7 @@ src/
     timing_export.py         匯出共用選項／edge helper
     timing_scenario_io.py    scenario JSON I/O / merge
     schemdraw_export.py      Schemdraw 時序圖
-  codegen/                 verilog_generator.py / c_generator.py
+  codegen/                 verilog_generator.py / c_generator.py / c_size_macros.py
   drawio/                  Draw.io 匯出（cell_export / geometry / options）
   excel/                   Excel 匯入／匯出與版面
     vba/                     VBA 嵌入（COM 需 Excel／zip 注入不需）
@@ -185,12 +185,28 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **Vector 節點**：同一群組的元素以扁平 `PowerRail` 加群組 metadata（`group_base` / `bit_index` / `width_expr`）表示，canonical 名 `base[i]`；`config_models._expand_vector_dict` 依 `eval_width(width_expr, parameters)` 展開（舊的 `VectorNode` 類別已於 Vector 參照語意重構中移除）。config 以**扁平 rails + 群組 metadata** 保存：`to_dict` 把同群組收合成一筆（保留 `width_expr` 字串與 `dim_params`）、`from_dict` 展開。Verilog 把群組收合成一條 bus
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`，大小一律用維度參數名，不展開成數字）
-  並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
-  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊仍逐元素列出），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+  並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「腳位指標表（`volatile uint32_t* const base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
+  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊與 GPIO 表以巨集依參數展開），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+- **C 的腳位寫法**：output 腳位叫 `o_NAME`、input 叫 `i_NAME`（名稱轉大寫；已帶同樣前綴就不重複；1 維向量元素
+  `o_NAME_i`、2 維 `o_NAME_row_col`），定義成
+  腳位資料暫存器（Nuvoton M2354：`#define o_VAUX_EN PB9`）。產出的 C 直接讀寫（`i_X`、`o_X = 1;`），`pwrcell_handle` 傳
+  `&o_X`（`src/reference/pwrcell.c` 的參數是 `volatile uint32_t* pin`）。只適用晶片本身的 GPIO；腳位方向的初始化
+  （`GPIO_SetMode`）仍由韌體負責。兩個訊號會產生同一個腳位名（`EN` 與 `o_EN` 兩個 output）時 `validate()` 會擋。
+- **同名 `.h`**：匯出 `x.c` 時同資料夾產生 `x.h`（`.c` 會 include 它），列出所有 `o_`／`i_` 腳位（定義值留空，由使用者填
+  腳位 `PB9` 或專案既有的名稱），以及 `x_Init`／`x_timer_*_ISR`／`x_mainLoop` 的宣告供其他檔案呼叫。
+  重新匯出**只補缺的定義與宣告**到檔尾，已寫的內容一個位元組都不動（編碼與換行保留）；
+  註解掉的定義視為已處理（專案已定義同名腳位時用）；刪掉的訊號、改名前的舊定義會留著。留空的腳位只要有用到就
+  一定編不過（`.c` 的純量讀取寫成 `(i_X)`，空定義變 `()`）；沒有任何條件引用的純量 input 不會報錯。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。
-  **已知限制（parameter 覆寫）**：Verilog 的 `parameter` 可在實例化時覆寫，C 的 `#define` 則在產生時固定；validator 與
+  **C 調整維度**：陣列宣告、static 初始化、GPIO 表與迴圈都引用維度參數，所以不重新匯出、直接把 `#define <參數>`
+  改小即可重新編譯（只能寫純數字，1 到匯出時的值；展開巨集只產生到匯出時的大小，要加大請重新匯出）。
+  腳位名帶下標（2 維 `o_BASE_row_col`），調小任一維都不用改腳位定義。
+  超出目前大小的讀取固定為 0（腳位與條件欄位），範圍歸約只算到目前大小（範圍內沒有元素時 OR＝0、AND＝1）。
+  改小前請檢查 `[r+1]` 這類相對引用（最後一顆會讀到 0，可能卡住上電流程）與 active-low 訊號（讀到 0 等於有效）。
+  只影響 C，Verilog／Draw.io／模擬不變。
+  **已知限制（parameter 覆寫）**：Verilog 的 `parameter` 可在實例化時覆寫；validator 與
   所有範圍檢查只看專案內宣告的值。All 歸約的範圍（如 `[NUM_CPU-1:1]`）以 parameter 運算式輸出，若實例化時把 parameter
   覆寫成比宣告值小的數（例如 `NUM_CPU` 覆寫成 1，範圍變成 `[0:1]` 而反向），工具不會警告，模擬器／合成器可能報錯或行為不符預期。
   請讓宣告值維持實際會用到的最小值，或在條件中自行加上 `NUM_CPU >= 2` 之類的保護（目前不支援以 parameter 做條件分支）。

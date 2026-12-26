@@ -27,7 +27,7 @@ sys.path.insert(0, SRC)
 EXEMPT_TARGETS = {"core"}
 
 EXPECTED_API = {
-    "codegen": ["generate_c", "generate_verilog"],
+    "codegen": ["generate_c", "generate_c_header", "generate_verilog"],
     "drawio": ["DrawioExportOptions", "generate_drawio"],
     "pipeline": ["ExportResult", "export"],
     "excel": [

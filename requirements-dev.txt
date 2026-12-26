@@ -2,3 +2,4 @@
 -r requirements.txt
 pytest>=7.0.0
 ruff>=0.17.0
+pcpp>=1.30

@@ -4,7 +4,7 @@
 - 2 維：結構成員、static 初始化、`pwrcell_Init`、`pwrcell_handle`、GPIO 表、條件迴圈、no-cell 驅動、
   take 讀取、slice 述詞全部以 `[row][col]` 表示；迴圈為巢狀 `for (r…) for (c…)`。
 - 陣列大小與迴圈上限取 `dim_params` 的參數名（`[NR][NC]`、`r < N`），不展開成數字。
-- GPIO 巨集名維持流水號（`VV_0_PORT…`），表依 row-major 排成二維。
+- 腳位巨集名帶 row／col（`o_VV_0_1`），表依 row-major 排成二維。
 """
 import os
 import re
@@ -51,9 +51,8 @@ class TestTwoDimDeclarations:
 
     def test_static_initializer_uses_row_col(self):
         out = _gen(_vv())
-        assert ".vv[0][0]" in out
-        assert ".vv[1][2]" in out
-        assert ".vv[5]" not in out
+        assert "{ PWRSEQ_REPEAT(NR, PWRSEQ_CELLS(NC, " in out
+        assert ".vv[0][0]" not in out  # 不再逐元素列出（展開內容見 test_c_generator_resize.py）
 
     def test_init_uses_nested_for_loop(self):
         init = _init_body(_gen(_vv()))
@@ -75,13 +74,7 @@ class TestTwoDimDeclarations:
 
     def test_gpio_table_is_two_dimensional_one_row_per_line(self):
         out = _gen(_vv())
-        table = (
-            "static const pwrseq_gpio_ref_t vv_gpio[NR][NC] = {\n"
-            "    { { VV_0_PORT, VV_0_BIT }, { VV_1_PORT, VV_1_BIT }, { VV_2_PORT, VV_2_BIT } },\n"
-            "    { { VV_3_PORT, VV_3_BIT }, { VV_4_PORT, VV_4_BIT }, { VV_5_PORT, VV_5_BIT } }\n"
-            "};"
-        )
-        assert table in out
+        assert "static volatile uint32_t* const vv_gpio[NR][NC] = { PWRSEQ_GRID(NR, NC, o_VV) };" in out
 
     def test_internal_vector_is_two_dimensional_uint8(self):
         out = _gen(_vv("internal", base="W"))
@@ -100,7 +93,7 @@ class TestTwoDimLoops:
     def test_handle_loop_passes_row_col_and_gpio_table_entry(self):
         out = _gen(_vv())
         assert (f"pwrcell_handle(&{VAR}.vv[r][c], ") in out
-        assert "vv_gpio[r][c].port, vv_gpio[r][c].pin" in out
+        assert ", vv_gpio[r][c]);" in out
 
     def test_no_flat_index_left_in_output(self):
         out = _gen(_vv(cond=ConditionConfig(depends_on_hi_groups=[["__HIGH__"]])))
@@ -117,9 +110,9 @@ class TestTwoDimLoops:
         for rail in vv:
             rail.cell_enable = False
         out = _gen(vv)
-        assert "static const pwrseq_gpio_ref_t nv_gpio[NR][NC] = {" in out
-        assert "oemgpio_DO_High(nv_gpio[r][c].port, nv_gpio[r][c].pin)" in out
-        assert "oemgpio_DO_Low(nv_gpio[r][c].port, nv_gpio[r][c].pin)" in out
+        assert "static volatile uint32_t* const nv_gpio[NR][NC] = {" in out
+        assert "*nv_gpio[r][c] = 1;" in out
+        assert "*nv_gpio[r][c] = 0;" in out
         assert "pwrcell_t nv" not in out
 
 
@@ -144,7 +137,7 @@ class TestTwoDimReferences:
         owner[0].depends_on_hi_use_groups = [["level"]]
         owner[0].depends_on_hi_take_groups = [[form_to_take(ROWOFF_SPEC_COL, -1, 1)]]
         out = _gen(_vv(base="BUS") + owner)
-        assert "bus_gpio[r-1][1].port" in out
+        assert "*bus_gpio[r-1][1]" in out
 
     def test_two_dim_owner_reading_one_dim_base_uses_row_loop_variable(self):
         bus = dim_group("BUS", "output", ["NR"], SIZES)
@@ -154,5 +147,5 @@ class TestTwoDimReferences:
         owner[0].depends_on_hi_use_groups = [["level"]]
         owner[0].depends_on_hi_take_groups = [[form_to_take(REL_ROW, 0)]]
         out = _gen(bus + owner)
-        assert "bus_gpio[r].port" in out
+        assert "*bus_gpio[r]" in out
         assert re.search(r"pwrcell_t bus\[NR\]\s*;", out)  # 成員宣告會依最長名稱補空白對齊

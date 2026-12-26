@@ -70,12 +70,12 @@ EXPECTED_VERILOG_ASSIGNS = [
 
 
 EXPECTED_C_CONDITIONS = [
-    "synth_var.mixed .hi.condition    = !((!oemgpio_DI_Get(IN_DEB) ^ synth_var.base.hi.condition))"
-    " | (0) | !((oemgpio_DI_Get(IN_RAW) | !synth_var.base.force.condition | 1));",
+    "synth_var.mixed .hi.condition    = !((!(i_IN_DEB) ^ synth_var.base.hi.condition))"
+    " | (0) | !(((i_IN_RAW) | !synth_var.base.force.condition | 1));",
     "synth_var.mixed .lo.condition    = (synth_var.base.lo.condition) | !(0)"
-    " | (oemgpio_DI_Get(IN_RAW));",
-    "synth_var.mixed .force.condition = (synth_var.base.force.condition | oemgpio_DI_Get(IN_DEB));",
-    "synth_var.legacy.hi.condition    = (!synth_var.base.lo.condition & oemgpio_DI_Get(IN_RAW));",
+    " | ((i_IN_RAW));",
+    "synth_var.mixed .force.condition = (synth_var.base.force.condition | (i_IN_DEB));",
+    "synth_var.legacy.hi.condition    = (!synth_var.base.lo.condition & (i_IN_RAW));",
     "synth_var.legacy.lo.condition    = 0;",
     "synth_var.legacy.force.condition = 0;",
     "synth_var.bare  .hi.condition    = 1;",

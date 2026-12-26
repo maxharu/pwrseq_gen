@@ -68,7 +68,7 @@ class TestSingleElement:
         rails = _vec("BUS", "output", ["N"], [4])
         rails.append(_scalar_owner(form_to_take(ABS_ROW, 2)))
         out = _gen(_cfg(rails, {"N": 4}))
-        assert "oemgpio_DI_Get(bus_gpio[2].port, bus_gpio[2].pin)" in out
+        assert "*bus_gpio[2]" in out
 
     def test_cond_use_reads_element_condition_member(self):
         rails = _vec("BUS", "output", ["N"], [4])
@@ -121,17 +121,23 @@ class TestAllReduceHelper:
 
     def test_cell_level_helper_reads_gpio_table_per_element(self):
         out = _gen(self._cfg_all("or"))
-        assert "oemgpio_DI_Get(bus_gpio[row_start + r].port, bus_gpio[row_start + r].pin)" in out
+        assert "*bus_gpio[r]" in out
 
     def test_internal_level_helper_reads_struct_member_per_element(self):
         out = _gen(self._cfg_all("or", base_internal=True))
-        assert f"if ({VAR}.bus[row_start + r]) return 1;" in out
+        assert f"if ({VAR}.bus[r]) return 1;" in out
 
     def test_and_helper_returns_zero_on_first_false(self):
         out = _gen(self._cfg_all("and"))
-        assert ("if (!(oemgpio_DI_Get(bus_gpio[row_start + r].port, bus_gpio[row_start + r].pin))) "
+        assert ("if (!(*bus_gpio[r])) "
                 "return 0;") in out
         assert "    return 1;\n}" in out
+
+    def test_lower_bound_does_not_offset_the_index_twice(self):
+        # r 已從 row_start 起算，下標再加 row_start 會越界
+        out = _gen(self._cfg_all("or", lower=1))
+        assert "for (r = row_start; r < row_start + row_n" in out
+        assert "[row_start + r]" not in out
 
     def test_helper_shared_by_two_owners(self):
         rails = _vec("BUS", "output", ["N"], [4])
@@ -167,7 +173,7 @@ class TestTwoDim:
         out = _gen(_cfg(rails + owner, {"NR": 2, "NC": 2}))
         assert ("static UINT8 pwrseq_or_bus_level"
                 "(UINT8 row_start, UINT8 row_n, UINT8 col_start, UINT8 col_n)") in out
-        assert "oemgpio_DI_Get(bus_gpio[r][c].port, bus_gpio[r][c].pin)" in out
+        assert "*bus_gpio[r][c]" in out
         assert "[row_start + r]" not in out
 
     def test_scalar_owner_fixed_row_all_col_calls_window_helper(self):
@@ -191,7 +197,7 @@ class TestTwoDim:
         owner[0].depends_on_hi_use_groups = [["level"]]
         owner[0].depends_on_hi_take_groups = [[form_to_take(ROWOFF_COLOFF, 0, 0)]]
         out = _gen(_cfg(rails + owner, {"NR": 2, "NC": 2}))
-        assert "bus_gpio[r][c].port" in out
+        assert "*bus_gpio[r][c]" in out
         assert "(i / 2)" not in out
 
     def test_scalar_relative_index_without_loop_is_rejected(self):

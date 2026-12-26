@@ -22,6 +22,7 @@ from core.cond_ir import (
     TakeRef,
     resolve_condition,
 )
+from core.naming import pin_macro
 from core.param_expr import eval_width
 from core.take_expr import ALL, SAME
 
@@ -211,6 +212,14 @@ def unflatten(bit_index: int, dim_params: list[str], params) -> tuple[int, int |
         m = eval_width(dim_params[1], params)
         return (bit_index // m, bit_index % m)
     return (bit_index, None)
+
+
+def rail_pin_macro(rail, params) -> str:
+    """rail 的腳位巨集名；2 維向量元素為 `o_BASE_row_col`（改小第 2 維不會重新編號）。"""
+    if rail.group_base is not None and len(rail.dim_params) >= 2:
+        row, col = unflatten(rail.bit_index, rail.dim_params, params)
+        return f"{pin_macro(rail.group_base, rail.seq_type)}_{row}_{col}"
+    return pin_macro(rail.name, rail.seq_type)
 
 
 def elem_label(base: str, bit_index: int, dim_params: list[str], params) -> str:

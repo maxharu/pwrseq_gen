@@ -30,7 +30,7 @@ void pwrcell_Init(pwrcell_t* info)
 }
 
 
-void pwrcell_handle(pwrcell_t* info, const UINT8 t_hi, const UINT8 t_lo, GPIO_T* port, UINT32 pin)
+void pwrcell_handle(pwrcell_t* info, const UINT8 t_hi, const UINT8 t_lo, volatile uint32_t* pin)
 {
     if (info->force.condition)
     {
@@ -39,12 +39,12 @@ void pwrcell_handle(pwrcell_t* info, const UINT8 t_hi, const UINT8 t_lo, GPIO_T*
         info->hi.cnt       = 0;
         info->lo.cnt       = 0;
         
-        if (info->force.polar) oemgpio_DO_High(port, pin);
-        else                   oemgpio_DO_Low (port, pin);
+        if (info->force.polar) *pin = 1;
+        else                   *pin = 0;
     }
     else
     {
-        if (oemgpio_DI_Get(port, pin))  //Output is high
+        if (*pin)                       //Output is high
         {
             info->hi.permit = 0;
             info->hi.cnt    = 0;
@@ -62,7 +62,7 @@ void pwrcell_handle(pwrcell_t* info, const UINT8 t_hi, const UINT8 t_lo, GPIO_T*
             
             if (info->lo.permit && info->lo.condition && (info->lo.cnt >= info->lo.cycle)) 
             {
-                oemgpio_DO_Low(port, pin);
+                *pin = 0;
             }
         }
         else                            //Output is low
@@ -83,7 +83,7 @@ void pwrcell_handle(pwrcell_t* info, const UINT8 t_hi, const UINT8 t_lo, GPIO_T*
             
             if (info->hi.permit && info->hi.condition && (info->hi.cnt >= info->hi.cycle)) 
             {
-                oemgpio_DO_High(port, pin);
+                *pin = 1;
             }
         }
     }
