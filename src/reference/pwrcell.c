@@ -20,9 +20,9 @@
 ////////////////////////////////////////////////////////////
 void pwrcell_Init(pwrcell_t* info, const UINT8 cycle_hi, const UINT8 cycle_lo, const UINT8 polar)
 {
-    info->hi.cycle    = cycle_hi;
-    info->lo.cycle    = cycle_lo;
-    info->force.polar = polar;
+    info->hi.cycle        = cycle_hi;
+    info->lo.cycle        = cycle_lo;
+    info->force.polar     = polar;
     info->hi.condition    = 0;
     info->hi.permit       = 0;
     info->hi.cnt          = 0;

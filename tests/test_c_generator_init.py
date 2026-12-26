@@ -3,6 +3,7 @@
 純量逐行；vector 依第一維併成一個迴圈，2 維在內層依第二維再分。
 """
 import os
+import re
 import sys
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -84,6 +85,5 @@ def test_reference_pwrcell_accepts_the_values():
     assert f"{signature};" in header
     assert signature in source
     assert "const UINT8 cycle;" not in header and "const UINT8 polar;" not in header
-    for line in ("info->hi.cycle    = cycle_hi;", "info->lo.cycle    = cycle_lo;",
-                 "info->force.polar = polar;"):
-        assert line in source
+    for field, value in (("hi.cycle", "cycle_hi"), ("lo.cycle", "cycle_lo"), ("force.polar", "polar")):
+        assert re.search(rf"info->{re.escape(field)} += {value};", source)
