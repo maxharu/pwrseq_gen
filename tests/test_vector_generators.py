@@ -74,7 +74,7 @@ class TestCVectorArray:
 
     def test_array_declaration_replaces_per_bit_members(self):
         out = generate_c(_vector_config())
-        assert "pwrcell_t vout[N_MAX];" in out
+        assert "pwrcell_t vout[N];" in out
         # 不再有逐 bit 的成員名
         assert "pwrcell_t vout_0" not in out
         assert "pwrcell_t vout_1" not in out
@@ -87,8 +87,7 @@ class TestCVectorArray:
         assert "typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;" in out
         # 每個 vector base 一張 GPIO 表，用 header 既有的 _PORT / _BIT 符號
         assert (
-            "static const pwrseq_gpio_ref_t vout_gpio[N_MAX] = "
-            "{ { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };"
+            "static const pwrseq_gpio_ref_t vout_gpio[N] = { PWRSEQ_PINS(N, VOUT) };"
         ) in out
         # for 迴圈取代 N 行離散 handle；GPIO 由表索引取代單一 macro
         assert "for (UINT8 r = 0; r < N; r++)" in out

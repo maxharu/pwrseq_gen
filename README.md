@@ -14,7 +14,7 @@
   不進模組埠、嚴格 module 內部。條件具完整表達力（可引用 input／output 準位或 output 的 Hi／Lo／Force、take 歸約、slice），
   也可引用另一個 internal；被引用時一律以**準位**取用（如 input）。用途：先把複雜運算式算到一個 internal，再用現有的
   row 全 AND／OR 歸約（`&internal`）接進 output 條件。Verilog 產生 `wire` + 單一 `assign`、Sim 每步組合求值、Draw.io
-  畫成 gate-only block（準位形紫色網名）；**C 產生器**以 `UINT8` 成員（向量為 `UINT8 base[N_MAX]`，2 維 `base[NR_MAX][NC_MAX]`）保存，依 rails 順序寫入（不排序，見 ROADMAP「已知差異」）；**Excel 匯入尚未支援，遇 internal 會拋 `NotImplementedError`**。
+  畫成 gate-only block（準位形紫色網名）；**C 產生器**以 `UINT8` 成員（向量為 `UINT8 base[N]`，2 維 `base[NR][NC]`）保存，依 rails 順序寫入（不排序，見 ROADMAP「已知差異」）；**Excel 匯入尚未支援，遇 internal 會拋 `NotImplementedError`**。
 - **No-cell output（純組合輸出埠）**：output 節點的 Timing 區有 **Enable Cell** 開關（與 input 的 Enable Debounce 對齊），
   關閉後該 output 變成**純組合輸出埠**——只有 Hi 條件（無 Lo／Force／debounce／Power Cell），語意同 internal，但**仍是模組
   output 埠 `oXXX`**。Verilog 產生 `wire` + 組合 `assign`（向量走 generate-for）再 `assign oXXX = <組合值>`；被引用時以
@@ -185,15 +185,16 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **Vector 節點**：同一群組的元素以扁平 `PowerRail` 加群組 metadata（`group_base` / `bit_index` / `width_expr`）表示，canonical 名 `base[i]`；`config_models._expand_vector_dict` 依 `eval_width(width_expr, parameters)` 展開（舊的 `VectorNode` 類別已於 Vector 參照語意重構中移除）。config 以**扁平 rails + 群組 metadata** 保存：`to_dict` 把同群組收合成一筆（保留 `width_expr` 字串與 `dim_params`）、`from_dict` 展開。Verilog 把群組收合成一條 bus
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`，大小一律用維度參數名，不展開成數字）
-  並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N_MAX]`，2 維 `[NR_MAX][NC_MAX]`）+ `for`
-  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊仍逐元素列出），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+  並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「GPIO 表（`pwrseq_gpio_ref_t base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
+  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊與 GPIO 表以巨集依參數展開），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。
-  **C 調整維度**：用在向量維度上的 parameter 會多輸出 `<參數>_MAX`（匯出當下的值）。陣列與 GPIO 表以 `<參數>_MAX` 宣告、
-  迴圈用 `<參數>`，所以不重新匯出、直接把 `#define <參數>` 改成 1～MAX 即可重新編譯；超出範圍會 `#error`，要加大超過 MAX 仍須重新匯出。
-  調小後，超出目前大小的腳位讀取固定為 0，範圍歸約只算到目前大小（範圍內沒有元素時 OR＝0、AND＝1）。改小前請檢查
-  `[r+1]` 這類相對引用（最後一顆會讀到 0，可能卡住上電流程）與 active-low 訊號（讀到 0 等於有效）。
+  **C 調整維度**：陣列宣告、static 初始化、GPIO 表與迴圈都引用維度參數，所以不重新匯出、直接把 `#define <參數>`
+  改小即可重新編譯（只能寫純數字，1 到匯出時的值；展開巨集只產生到匯出時的大小，要加大請重新匯出）。
+  調小第 2 維會讓 2 維腳位依目前大小重新編號（`BASE_0`、`BASE_1`…），`_user.h` 要一起改。
+  超出目前大小的讀取固定為 0（腳位與條件欄位），範圍歸約只算到目前大小（範圍內沒有元素時 OR＝0、AND＝1）。
+  改小前請檢查 `[r+1]` 這類相對引用（最後一顆會讀到 0，可能卡住上電流程）與 active-low 訊號（讀到 0 等於有效）。
   只影響 C，Verilog／Draw.io／模擬不變。
   **已知限制（parameter 覆寫）**：Verilog 的 `parameter` 可在實例化時覆寫；validator 與
   所有範圍檢查只看專案內宣告的值。All 歸約的範圍（如 `[NUM_CPU-1:1]`）以 parameter 運算式輸出，若實例化時把 parameter

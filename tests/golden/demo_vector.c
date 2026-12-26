@@ -18,21 +18,31 @@
 ////////////////////////////////////////////////////////////
 // Parameter Define                                       //
 ////////////////////////////////////////////////////////////
-#define N_MAX 2
-#define N     2
+#define N 2
 
-// Lower a dimension above (1..*_MAX); arrays stay at the exported size.
-// Pin reads beyond the current size return 0: check [r+1] references and active-low signals.
-#if N < 1 || N > N_MAX
-#error "N must be 1..N_MAX"
-#endif
+// A dimension above may be lowered (plain number, 1 up to the exported value).
+// Reads beyond the current size return 0: check [r+1] references and active-low signals.
+
+////////////////////////////////////////////////////////////
+// Array Size Helpers                                     //
+////////////////////////////////////////////////////////////
+#define PWRSEQ_CELL(h_, l_, p_) { .hi = {.cycle = h_}, .lo = {.cycle = l_}, .force = {.polar = p_} }
+#define PWRSEQ_CELLS(n_, h_, l_, p_) PWRSEQ_CELLS_I(n_, h_, l_, p_)
+#define PWRSEQ_CELLS_I(n_, h_, l_, p_) PWRSEQ_CELLS_##n_(h_, l_, p_)
+#define PWRSEQ_CELLS_1(h_, l_, p_) PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_CELLS_2(h_, l_, p_) PWRSEQ_CELLS_1(h_, l_, p_), PWRSEQ_CELL(h_, l_, p_)
+#define PWRSEQ_PIN(b_, i_) { b_##_##i_##_PORT, b_##_##i_##_BIT }
+#define PWRSEQ_PINS(n_, b_) PWRSEQ_PINS_I(n_, b_)
+#define PWRSEQ_PINS_I(n_, b_) PWRSEQ_PINS_##n_(b_)
+#define PWRSEQ_PINS_1(b_) PWRSEQ_PIN(b_, 0)
+#define PWRSEQ_PINS_2(b_) PWRSEQ_PINS_1(b_), PWRSEQ_PIN(b_, 1)
 
 ////////////////////////////////////////////////////////////
 // Global Veriables Declare                               //
 ////////////////////////////////////////////////////////////
 typedef struct
 {
-    pwrcell_t vout[N_MAX];
+    pwrcell_t vout[N];
     struct
     {
         UINT8 t_1us:1;
@@ -44,8 +54,7 @@ typedef struct
 }_pwrseq_vec_var;
 
 _pwrseq_vec_var pwrseq_vec_var = {
-    .vout[0] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} },
-    .vout[1] = { .hi = {.cycle = 8}, .lo = {.cycle = 4}, .force = {.polar = 0} }
+    .vout = { PWRSEQ_CELLS(N, 8, 4, 0) }
 };
 
 ////////////////////////////////////////////////////////////
@@ -75,7 +84,7 @@ void pwrseq_vec_timer_1us_ISR(void)
 // GPIO Reference Table                                   //
 ////////////////////////////////////////////////////////////
 typedef struct { GPIO_T* port; UINT32 pin; } pwrseq_gpio_ref_t;
-static const pwrseq_gpio_ref_t vout_gpio[N_MAX] = { { VOUT_0_PORT, VOUT_0_BIT }, { VOUT_1_PORT, VOUT_1_BIT } };
+static const pwrseq_gpio_ref_t vout_gpio[N] = { PWRSEQ_PINS(N, VOUT) };
 
 void pwrseq_vec_mainLoop(void)
 {

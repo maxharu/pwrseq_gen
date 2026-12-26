@@ -9,6 +9,7 @@ import os
 import re
 from datetime import datetime
 
+from codegen.c_size_macros import size_macro_lines
 from core.cond_ir import (
     CondVisitor,
     TakeRef,
@@ -33,11 +34,6 @@ def _subscript(*terms: object) -> str:
 def _dims(rail: PowerRail, params) -> list[str]:
     """C 陣列各軸的大小：取 dim_params 的參數名；無維度資訊的群組退回 width_expr 的數值。"""
     return list(rail.dim_params) or [str(eval_width(rail.width_expr, params))]
-
-
-def _decl_dims(rail: PowerRail, params) -> list[str]:
-    """陣列宣告的各軸大小：匯出時的上限 `<參數>_MAX`，使用者改小 `<參數>` 時初始化與 GPIO 表都不用動。"""
-    return [f"{d}_MAX" for d in rail.dim_params] or _dims(rail, params)
 
 
 def _c_member(rail: PowerRail, params) -> str:
@@ -66,7 +62,7 @@ def _has_struct_member(rail: PowerRail) -> bool:
 def _decl_name(rail: PowerRail, params) -> str:
     """結構成員宣告名：群組 head → `base[N]`（2 維 `base[NR][NC]`），其餘 → 成員名。"""
     if rail.group_base is not None:
-        return internal_sig(rail.group_base) + _subscript(*_decl_dims(rail, params))
+        return internal_sig(rail.group_base) + _subscript(*_dims(rail, params))
     return internal_sig(rail.name)
 
 
@@ -207,20 +203,27 @@ class _CCond(CondVisitor):
     def level(self, name: str) -> str:
         # internal 沒有 GPIO，準位即其 struct 成員的值（上一拍寫入，見 ROADMAP 已知差異）。
         rail = self.name_to_rail.get(name)
+        if rail is not None and rail.dim_params:
+            # 走 GPIO 表而不是固定腳位巨集：2 維改小 col 後腳位會重新編號
+            return self._by_name(rail, lambda sub: _elem_read(
+                self.var_name, self.name_to_rail, rail.group_base, "level", sub))
         if rail is not None and rail.seq_type == "internal":
             return f"{self.var_name}.{_c_member(rail, self.params)}"
-        read = f"oemgpio_DI_Get({_gpio_macro(name)})"
-        if rail is None or not rail.dim_params:
-            return read
-        # 直接寫元素名（固定腳位巨集）：依它在匯出大小下的 row／col 判斷是否仍在範圍內
-        index = unflatten(rail.bit_index, rail.dim_params, self.params)
-        return self._guarded(rail.dim_params, read, [(str(i), None) for i in index if i is not None])
+        return f"oemgpio_DI_Get({_gpio_macro(name)})"
 
     def cond(self, name: str, kind: str) -> str:
         # vector bit 的 .condition 要走陣列索引（base[r]／base[r][c]），與結構宣告一致
         rail = self.name_to_rail.get(name)
+        if rail is not None and rail.dim_params:
+            return self._by_name(rail, lambda sub: _elem_read(
+                self.var_name, self.name_to_rail, rail.group_base, kind, sub))
         member = _c_member(rail, self.params) if rail is not None else internal_sig(name)
         return f"{self.var_name}.{member}.{kind}.condition"
+
+    def _by_name(self, rail: PowerRail, read) -> str:
+        """直接寫元素名：依它在匯出大小下的 row／col 讀取，超出目前大小為 0。read(下標串) 回傳讀法。"""
+        index = [i for i in unflatten(rail.bit_index, rail.dim_params, self.params) if i is not None]
+        return self._guarded(rail.dim_params, read(_subscript(*index)), [(str(i), None) for i in index])
 
     def invert(self, operand: str) -> str:
         return f"!{operand}"
@@ -284,10 +287,10 @@ class _CCond(CondVisitor):
         return f"({' && '.join(guards)} && {expr})" if guards else expr
 
     def _element(self, node: TakeRef, terms: list[tuple[str, str | None]]) -> str:
-        """單一元素讀取。只有讀腳位需要保護：struct 內超出目前大小的元素沒被寫過，本來就是 0。"""
+        """單一元素讀取（腳位或 struct 成員），超出目前大小為 0。"""
         read = _elem_read(self.var_name, self.name_to_rail, node.base, node.use,
                           _subscript(*(idx for idx, _ in terms)))
-        return self._guarded(self._limits(node), read, terms) if read.startswith("oemgpio_") else read
+        return self._guarded(self._limits(node), read, terms)
 
     def take_ref(self, node: TakeRef) -> str:
         """維度 vector 的 take 引用葉：單一元素直接索引，All 歸約走輔助函式（連續區間／矩形視窗）。"""
@@ -458,6 +461,53 @@ def _c_banner_doc_block(title: str, body_lines: list[str]) -> list[str]:
     return out
 
 
+def _c_vector_init(head: PowerRail) -> str:
+    """帶維度參數的 pwrcell vector 初始值；整組共用 head 的 cycle／polar。"""
+    values = f"{head.cycle_hi}, {head.cycle_lo}, {getattr(head, 'force_val', 0)}"
+    if len(head.dim_params) < 2:
+        return f"{{ PWRSEQ_CELLS({head.dim_params[0]}, {values}) }}"
+    rows, cols = head.dim_params
+    return f"{{ PWRSEQ_REPEAT({rows}, PWRSEQ_CELLS({cols}, {values})) }}"
+
+
+def _c_resize_notes(node_order: list[PowerRail], include_file: str) -> list[str]:
+    """改小維度前要知道的事；沒有維度向量就不輸出。"""
+    vectors = [r for r in node_order if r.group_base is not None and r.dim_params]
+    if not vectors:
+        return []
+    lines = [
+        "// A dimension above may be lowered (plain number, 1 up to the exported value).",
+        "// Reads beyond the current size return 0: check [r+1] references and active-low signals.",
+    ]
+    if any(len(r.dim_params) > 1 and r.seq_type in ("output", "input") for r in vectors):
+        lines.append("// Lowering the 2nd dimension renumbers the 2-D pin names (NAME_0, NAME_1, ...):"
+                     f" update {include_file}.")
+    lines.append("")
+    return lines
+
+
+def _c_size_macro_block(node_order: list[PowerRail], params) -> list[str]:
+    """依各 vector 匯出時的大小，輸出初始化與 GPIO 表要用的展開巨集。"""
+    cells = repeat = pins = grid_rows = grid_cols = 0
+    for r in node_order:
+        if r.group_base is None or r.bit_index != 0 or not r.dim_params:
+            continue
+        sizes = [eval_width(d, params) for d in r.dim_params]
+        if r.has_pseqcell:
+            cells = max(cells, sizes[-1])
+            if len(sizes) > 1:
+                repeat = max(repeat, sizes[0])
+        if r.seq_type in ("output", "input"):
+            pins = max(pins, sizes[-1])
+            if len(sizes) > 1:
+                grid_rows, grid_cols = max(grid_rows, sizes[0]), max(grid_cols, sizes[1])
+    body = size_macro_lines(cells=cells, repeat=repeat, pins=pins,
+                            grid_rows=grid_rows, grid_cols=grid_cols)
+    if not body:
+        return []
+    return [*_c_banner_title_block(" Array Size Helpers"), *body, ""]
+
+
 def generate_c(
     config: PowerSeqConfig,
     output_filename: str | None = None,
@@ -505,23 +555,12 @@ def generate_c(
     params = getattr(config, "parameters", None) or []
     if params:
         lines.extend(_c_banner_title_block(" Parameter Define"))
-        used = {d for r in node_order if r.group_base is not None for d in r.dim_params}
-        sized = [p.name for p in params if p.name in used]
-        defines = [(f"{p.name}_MAX", p.value) for p in params if p.name in used]
-        defines += [(p.name, p.value) for p in params]
-        w_pname = max(len(name) for name, _ in defines)
-        for name, value in defines:
-            lines.append(f"#define {name.ljust(w_pname)} {value}")
+        w_pname = max(len(p.name) for p in params)
+        for p in params:
+            lines.append(f"#define {p.name.ljust(w_pname)} {p.value}")
         lines.append("")
-        if sized:
-            lines.append("// Lower a dimension above (1..*_MAX); arrays stay at the exported size.")
-            lines.append("// Pin reads beyond the current size return 0: check [r+1] references "
-                         "and active-low signals.")
-            for name in sized:
-                lines.append(f"#if {name} < 1 || {name} > {name}_MAX")
-                lines.append(f'#error "{name} must be 1..{name}_MAX"')
-                lines.append("#endif")
-            lines.append("")
+        lines.extend(_c_resize_notes(node_order, include_file))
+    lines.extend(_c_size_macro_block(node_order, params))
     lines.extend(_c_banner_title_block(" Global Veriables Declare"))
     lines.append("typedef struct")
     lines.append("{")
@@ -555,22 +594,30 @@ def generate_c(
     lines.append(f"}}{type_name};")
     lines.append("")
 
-    # Static initializer
-    lines.append(f"{type_name} {var_name} = {{")
-    w_init = max((len(_c_member(r, config.parameters)) for r in sequenced), default=0)
+    # Static initializer：帶維度參數的 vector 整組一行，個數由巨集依參數展開
+    entries: list[tuple[str, str]] = []
     w_chi = max((len(str(r.cycle_hi)) for r in sequenced), default=1)
     w_clo = max((len(str(r.cycle_lo)) for r in sequenced), default=1)
     w_polar = max((len(str(getattr(r, "force_val", 0))) for r in sequenced), default=1)
-    for i, r in enumerate(sequenced):
-        m = _c_member(r, config.parameters)
-        comma = "," if i < len(sequenced) - 1 else ""
+    initialized: set[str] = set()
+    for r in sequenced:
+        if r.group_base is not None and r.dim_params:
+            if r.group_base not in initialized:
+                initialized.add(r.group_base)
+                entries.append((internal_sig(r.group_base), _c_vector_init(r)))
+            continue
         hi_c = str(r.cycle_hi).rjust(w_chi)
         lo_c = str(r.cycle_lo).rjust(w_clo)
         polar = str(getattr(r, "force_val", 0)).rjust(w_polar)
-        lines.append(
-            f"    .{m.ljust(w_init)} = {{ .hi = {{.cycle = {hi_c}}}, "
-            f".lo = {{.cycle = {lo_c}}}, .force = {{.polar = {polar}}} }}{comma}"
-        )
+        entries.append((
+            _c_member(r, config.parameters),
+            f"{{ .hi = {{.cycle = {hi_c}}}, .lo = {{.cycle = {lo_c}}}, .force = {{.polar = {polar}}} }}",
+        ))
+    lines.append(f"{type_name} {var_name} = {{")
+    w_init = max((len(m) for m, _ in entries), default=0)
+    for i, (m, value) in enumerate(entries):
+        comma = "," if i < len(entries) - 1 else ""
+        lines.append(f"    .{m.ljust(w_init)} = {value}{comma}")
     lines.append("};")
     lines.append("")
 
@@ -639,7 +686,12 @@ def generate_c(
         for base, bits in vector_groups:
             tbl = f"{internal_sig(base)}_gpio"
             dims = _dims(bits[0], config.parameters)
-            decl = _subscript(*_decl_dims(bits[0], config.parameters))
+            decl = _subscript(*dims)
+            if bits[0].dim_params:
+                family = "PWRSEQ_GRID" if len(dims) > 1 else "PWRSEQ_PINS"
+                lines.append(f"static const pwrseq_gpio_ref_t {tbl}{decl} = "
+                             f"{{ {family}({', '.join(dims)}, {_gpio_macro(base)}) }};")
+                continue
             entries = [f"{{ {_gpio_macro(b.name)}_PORT, {_gpio_macro(b.name)}_BIT }}" for b in bits]
             if len(dims) < 2:
                 lines.append(f"static const pwrseq_gpio_ref_t {tbl}{decl} = "

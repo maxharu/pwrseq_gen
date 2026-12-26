@@ -1056,17 +1056,21 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
 
 **Step 7：改 `#define` 即可調整維度大小（已完成）**
 
-動機：static 初始化逐元素列出（Step 5 的決定），把 `#define` 改小會讓初始化超出陣列、改大則新元素沒有初值與腳位，實際上無法不重新匯出就調整。
+動機：static 初始化與 GPIO 表逐元素列出（Step 5 的決定），改 `#define` 不會跟著變，無法不重新匯出就調整。
+
+先做過一版「陣列維持匯出大小（`<參數>_MAX`）、只讓迴圈跟著 `<參數>`」，使用者認為 `_MAX` 多餘且初始化／GPIO 表仍未引用參數，push 前改為下述做法（**推翻** Step 5「static 初始化維持逐元素列出」）。
 
 已決定（grilling）：
-- 用在向量維度上的參數多輸出 `<參數>_MAX`（匯出當下的值）；陣列與 GPIO 表以 `_MAX` 宣告，迴圈、歸約用 `<參數>`。static 初始化與 `pwrcell.h` 不變（Step 5 的決定仍成立）。
-- `<參數>` 小於 1 或大於 MAX → `#error`。
-- 超出目前大小的腳位讀取為 0；範圍歸約只算目前大小（沒有元素時 OR＝0、AND＝1）；固定 row 超出時整個視窗結果為 0。
-- 只改 C 後端；沒有開關，所有帶維度參數的 C 匯出都套用。
+- 陣列宣告、static 初始化、GPIO 表、迴圈都引用維度參數；不另外做錯誤檢查。
+- 只支援調小。展開巨集只產生到匯出時的大小（`codegen/c_size_macros.py`）；同一家族的巨集由各參數共用，所以把較小的參數調大到不超過較大者時，不保證編譯失敗。
+- 2 維腳位依目前的 col 大小重新編號（`row*col_size + col`），`_user.h` 要一起改；條件直接寫元素名依匯出時的 row／col 解讀，改走 GPIO 表。
+- 超出目前大小的讀取為 0（腳位與 struct 成員）；範圍歸約只算目前大小（沒有元素時 OR＝0、AND＝1）；固定 row 超出時整個視窗結果為 0。
+- 只改 C 後端；`pwrcell.h` 不變；沒有維度參數的向量與純量輸出不變。
 
 落地結果：
-- `c_generator.py`：`_decl_dims`（宣告用 `_MAX`）；歸約 helper 迴圈加上限；`_CCond._guarded` 對可能超出大小的腳位讀取加範圍條件（固定索引、`gv_row+k`、直接寫元素名、迴圈上限與被引用陣列用不同參數）。struct 成員讀取不加：超出大小的元素沒被寫過，static 初值即 0。
+- 初始化整組一行（`PWRSEQ_CELLS`／`PWRSEQ_REPEAT`，整組共用 head 的 cycle／polar）；GPIO 表用 `PWRSEQ_PINS`／`PWRSEQ_GRID`。前置處理器不能算 `row*NC+c`，故每個 (row, col 大小) 各有一個 `PWRSEQ_ROW<r>_<nc>`。
+- `_CCond._guarded` 對可能超出大小的讀取加範圍條件（固定索引、`gv_row+k`、直接寫元素名、迴圈上限與被引用陣列用不同參數）。
 - 一併修掉既有錯誤（獨立 commit）：Step 6 的 1D 歸約 helper 迴圈已從 `row_start` 起算，下標卻寫 `[row_start + r]`，起點大於 0 時讀超出陣列；改為 `[r]`。
-- 測試：新增 `tests/test_c_generator_max.py`；`test_c_generator_2d.py`／`test_c_generator_signals.py`／`test_param_generators.py`／`test_vector_generators.py` 的宣告斷言改為 `_MAX`。
-- golden：`demo_vector.c`、`demo_vector_dim.c` 重新產生（`_MAX`／`#if` 區塊、宣告、歸約迴圈上限），逐行審查；`demo.c` 零變動。
-- 未驗證：本機沒有 C 編譯器，產出的 C 沒有編譯過；需以韌體工具鏈在 MAX 與調小後各編一次。
+- 測試：新增 `tests/test_c_generator_resize.py`，以 `pcpp`（新增開發相依）展開產出的 `.c`，檢查各種大小的初值個數與腳位名。
+- golden：`demo_vector.c`、`demo_vector_dim.c` 重新產生（巨集區塊、初始化、GPIO 表、歸約迴圈上限），逐行審查；`demo.c` 零變動。
+- 未驗證：本機沒有 C 編譯器，`pcpp` 只驗證巨集展開；型別與語法需以韌體工具鏈在原大小與調小後各編一次。
