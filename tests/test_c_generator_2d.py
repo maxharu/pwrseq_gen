@@ -1,7 +1,7 @@
 """C generator Step 4：2 維向量輸出成 `[row][col]`，陣列大小與迴圈上限使用參數名。
 
 對應 ROADMAP「進行中（C generator 補齊）」Step 4：
-- 2 維：結構成員、static 初始化、`pwrcell_Init`、`pwrcell_handle`、GPIO 表、條件迴圈、no-cell 驅動、
+- 2 維：結構成員、`pwrcell_Init`、`pwrcell_handle`、GPIO 表、條件迴圈、no-cell 驅動、
   take 讀取、slice 述詞全部以 `[row][col]` 表示；迴圈為巢狀 `for (r…) for (c…)`。
 - 陣列大小與迴圈上限取 `dim_params` 的參數名（`[NR][NC]`、`r < N`），不展開成數字。
 - 腳位巨集名帶 row／col（`o_VV_0_1`），表依 row-major 排成二維。
@@ -49,28 +49,13 @@ class TestTwoDimDeclarations:
         assert "pwrcell_t vv[NR][NC];" in out
         assert "vv[6]" not in out
 
-    def test_static_initializer_uses_row_col(self):
-        out = _gen(_vv())
-        assert "{ PWRSEQ_REPEAT(NR, PWRSEQ_CELLS(NC, " in out
-        assert ".vv[0][0]" not in out  # 不再逐元素列出（展開內容見 test_c_generator_resize.py）
-
     def test_init_uses_nested_for_loop(self):
         init = _init_body(_gen(_vv()))
         assert ("    for (UINT8 r = 0; r < NR; r++)\n"
                 "        for (UINT8 c = 0; c < NC; c++)\n"
-                f"            pwrcell_Init(&{VAR}.vv[r][c]);") in init
+                f"            pwrcell_Init(&{VAR}.vv[r][c], 8, 4, 0);") in init
         assert "vv[0][0]" not in init
         assert "vv[1][2]" not in init
-
-    def test_init_keeps_rails_order_and_aligns_scalars_independently(self):
-        # 純量 A、向量 VV、純量 B：迴圈位於向量第一個元素原本的位置；
-        # 純量行只依純量成員名對齊（不被 vv[1][2] 這類向量元素名撐寬）。
-        rails = [PowerRail("A", "output")] + _vv() + [PowerRail("B", "output")]
-        init = _init_body(_gen(rails))
-        a_line = _line_index(init, f"pwrcell_Init(&{VAR}.a);")
-        loop_line = _line_index(init, "for (UINT8 r = 0; r < NR; r++)")
-        b_line = _line_index(init, f"pwrcell_Init(&{VAR}.b);")
-        assert a_line < loop_line < b_line
 
     def test_gpio_table_is_two_dimensional_one_row_per_line(self):
         out = _gen(_vv())

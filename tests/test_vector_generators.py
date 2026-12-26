@@ -108,7 +108,7 @@ class TestCVectorArray:
     def test_init_uses_for_loop_for_vector(self):
         out = generate_c(_vector_config())
         init = out.split("void power_Init(void)")[1].split("\n}\n")[0]
-        assert "    for (UINT8 r = 0; r < N; r++)\n        pwrcell_Init(&power_var.vout[r]);" in init
+        assert "    for (UINT8 r = 0; r < N; r++)\n        pwrcell_Init(&power_var.vout[r], 8, 4, 0);" in init
         # 逐元素的 Init 呼叫消失（static 初始化區塊仍逐元素列出，不在 Init 內）
         assert "pwrcell_Init(&power_var.vout[0]" not in out
         assert "pwrcell_Init(&power_var.vout[1]" not in out

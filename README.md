@@ -186,7 +186,10 @@ templates/               Excel／Draw.io／時序圖範本與資產
   （`[k-1:0]` 或公式 `[(EXPR)-1:0]` + 單一 `PSEQCELL WIDTH`），但 condition assign 逐 bit 索引展開
   （`assign base_hi[i] = …`，每 bit 渲染自己的條件）；C 收合成陣列 `pwrcell_t base[N]`（2 維為 `base[NR][NC]`，大小一律用維度參數名，不展開成數字）
   並以索引 `base[r]`（2 維 `base[r][c]`）引用；`pwrcell_handle` 收成「腳位指標表（`volatile uint32_t* const base_gpio[N]`，2 維 `[NR][NC]`）+ `for`
-  迴圈」；條件賦值與 `xxx_Init()` 內的 `pwrcell_Init` 收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`；static 初始化區塊與 GPIO 表以巨集依參數展開），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+  迴圈」；條件賦值收成 `for (UINT8 r …)` 迴圈（2 維為巢狀 `for (r…) for (c…)`），以 head（bit0）條件為準、整組共用（非 head bit 的條件不生效）。
+- **C 的初始化**：結構變數宣告不帶初值；`cycle_hi`／`cycle_lo`／`polar` 由 `xxx_Init()` 呼叫
+  `pwrcell_Init(&cell, cycle_hi, cycle_lo, polar)` 傳入（`src/reference/pwrcell.h` 的 `cycle`、`polar` 因此不是 `const`），
+  所以 `xxx_Init()` 必須在 `xxx_mainLoop()` 之前呼叫。純量逐行；vector 依第一維併成一個迴圈，2 維在內層跑第二維。
 - **C 的腳位寫法**：output 腳位叫 `o_NAME`、input 叫 `i_NAME`（名稱轉大寫；已帶同樣前綴就不重複；1 維向量元素
   `o_NAME_i`、2 維 `o_NAME_row_col`），定義成
   腳位資料暫存器（Nuvoton M2354：`#define o_VAUX_EN PB9`）。產出的 C 直接讀寫（`i_X`、`o_X = 1;`），`pwrcell_handle` 傳
@@ -200,7 +203,7 @@ templates/               Excel／Draw.io／時序圖範本與資產
 - **Parameter**：`PowerSeqConfig.parameters` 是有序的 `Parameter(name, value)` 清單；vector 寬度公式可引用
   （Verilog 產生 `#(parameter NAME = VAL, ...)`、C 產生 `#define`）。`width_expr` 一律存字串（整數期 `"2"`、
   公式期如 `"NUM_CPU*2"`）。
-  **C 調整維度**：陣列宣告、static 初始化、GPIO 表與迴圈都引用維度參數，所以不重新匯出、直接把 `#define <參數>`
+  **C 調整維度**：陣列宣告、GPIO 表與迴圈（含 `_Init`）都引用維度參數，所以不重新匯出、直接把 `#define <參數>`
   改小即可重新編譯（只能寫純數字，1 到匯出時的值；展開巨集只產生到匯出時的大小，要加大請重新匯出）。
   腳位名帶下標（2 維 `o_BASE_row_col`），調小任一維都不用改腳位定義。
   超出目前大小的讀取固定為 0（腳位與條件欄位），範圍歸約只算到目前大小（範圍內沒有元素時 OR＝0、AND＝1）。
