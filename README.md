@@ -79,6 +79,8 @@
 
 主程式與 `run.bat` 使用 PySide6 介面。工作區包含節點搜尋、選取、多選刪除（多選時 Delete 按鈕改為 Delete selected）與重排（向量節點顯示形狀，如 `[2×4]`）、全域維度和脈衝編輯、Hi／Lo／Force 條件、Input 時序及向量 Take（編輯器標題顯示目前節點名稱）、Undo/Redo、驗證導覽、最近專案、預覽與主題設定，以及選單列右上角的視窗置頂（Always on top）圖示鈕。可開啟及儲存 JSON、XLSX、XLSM 專案，並匯出 Verilog、C、Draw.io、Schemdraw 與 Excel。
 
+外觀有 System／Light／Dark 三種主題，System 會跟著 Windows 的深淺色設定即時切換。節點清單以名稱前的圓點顏色表示類型：藍＝Output、紫＝Input、橘＝Internal。
+
 ### 手動
 
 需要 Python 3.10 以上。
@@ -148,7 +150,7 @@ src/
     cond_ir.py               條件語意唯一來源：resolve_condition → CondTree
     cond_edit.py             條件編輯器的純資料模型（新增／刪除／拖放重排）
     config_edit.py           節點清單編輯：命名、批次刪除、重排後索引換算
-    paths.py                 templates/ reference/ 路徑單一來源（含打包後）
+    paths.py                 templates/ reference/ gui/assets/ 路徑單一來源（含打包後）
     validator.py             設定驗證
     group_logic.py           群組 intra-op AND/OR/XOR
     version.py               版本／作者等單一來源
@@ -166,7 +168,8 @@ src/
   pipeline/                匯出應用服務層：validate → 產生 → 寫檔
     export.py                export() / ExportResult（verilog / c / drawio / schemdraw）
   gui/                     PySide6 GUI
-    qt/                      主視窗、節點／條件／時序／脈衝編輯與預覽
+    qt/                      主視窗、節點／條件／時序／脈衝編輯與預覽；外觀在 theme.py（配色、字型）與 stylesheet.py
+    assets/                  內附字型（Fira Sans／Fira Code，含 OFL 授權）與圖示
     settings.py              最近專案與 GUI 設定
     app_project_io.py        JSON／Excel 專案寫入
   tools/                   json2drawio.py / build.py / build_onedir.py
@@ -244,3 +247,5 @@ templates/               Excel／Draw.io／時序圖範本與資產
 ## 授權
 
 Copyright © 2026 Haru. All rights reserved.
+
+內附的 Fira Sans 與 Fira Code 字型採 SIL Open Font License 1.1，授權全文在 `src/gui/assets/fonts/`，打包的程式也會一併附上。

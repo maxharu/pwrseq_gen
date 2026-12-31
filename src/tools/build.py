@@ -40,6 +40,8 @@ def build_command(*, onefile: bool) -> list[str]:
         OUTPUT_NAME,
         "--add-data",
         f"{reference_dir}{os.pathsep}reference",
+        "--add-data",
+        f"{os.path.join(SRC_DIR, 'gui', 'assets')}{os.pathsep}gui_assets",
         # Excel 匯出需要的資源。templates/ 含未追蹤的客戶檔案，只能逐一指名，不可整包帶入。
         "--add-data",
         f"{os.path.join(templates_dir, EXCEL_TEMPLATE)}{os.pathsep}templates",

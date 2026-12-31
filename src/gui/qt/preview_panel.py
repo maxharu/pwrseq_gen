@@ -16,7 +16,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QFont, QImage, QMouseEvent, QPainter, QPixmap, QTextCursor
+from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPixmap, QTextCursor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -44,6 +44,7 @@ from core.timing_models import norm_hscale
 from core.validator import validate
 from core.vector_lower import elem_label
 from gui.preferences import PREVIEW_FONT_SIZE_DEFAULT, PREVIEW_FONT_SIZES
+from gui.qt.theme import mono_font, set_role
 from timing import (
     TIMING_EDGE_BOTH,
     TIMING_EDGE_HI_ONLY,
@@ -55,7 +56,6 @@ from timing import (
     schemdraw_selection_rows,
 )
 
-PREVIEW_FONT_FAMILY = "Consolas"
 PreviewGlobalsEdit = Callable[[int, int], None]
 PreviewFontEdit = Callable[[int], None]
 
@@ -615,6 +615,7 @@ class PreviewPanel(QWidget):
         self.image_scroll.setWidgetResizable(False)
         self.image_scroll.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.image_label = QLabel(self.image_scroll)
+        self.image_label.setObjectName("previewImage")
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.image_scroll.setWidget(self.image_label)
         layout.addWidget(self.image_scroll, stretch=1)
@@ -666,7 +667,7 @@ class PreviewPanel(QWidget):
         if self._config is None:
             return
         self._generation += 1
-        self.status_label.setStyleSheet("")
+        set_role(self.status_label, "idle")
         self.status_label.setText("waiting...")
         self._timer.start(600 if self.language_selector.currentText() == "Schemdraw" else 300)
 
@@ -695,10 +696,7 @@ class PreviewPanel(QWidget):
     def _set_font_size(self, size: int, *, persist: bool = True) -> None:
         if size not in PREVIEW_FONT_SIZES:
             size = PREVIEW_FONT_SIZE_DEFAULT
-        font = QFont(PREVIEW_FONT_FAMILY)
-        font.setStyleHint(QFont.StyleHint.Monospace)
-        font.setPointSize(size)
-        self.code_view.setFont(font)
+        self.code_view.setFont(mono_font(size))
         if persist:
             self._on_font_size_changed(size)
 
@@ -855,14 +853,14 @@ class PreviewPanel(QWidget):
             self._refresh_image()
         else:
             self._replace_code_text(str(payload))
-        self.status_label.setStyleSheet("")
+        set_role(self.status_label, "live" if status.startswith("live") else "error")
         self.status_label.setText(status)
         self.renderCompleted.emit(language, status)
 
     def _render_failed(self, generation: int, language: str, message: str) -> None:
         if generation != self._generation or language != self.language_selector.currentText():
             return
-        self.status_label.setStyleSheet("color: #cf222e;")
+        set_role(self.status_label, "error")
         self.status_label.setText("error")
         if language == "Schemdraw":
             self._source_image = QPixmap()

@@ -718,6 +718,16 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   `tests/test_qt_shell.py::test_input_conditions_have_no_outer_frame_and_cond_tabs`（3 支參數化，紅→綠）。
   （後續：input 分頁標題再由 `Hi Cond`／`Lo Cond` 簡化為 `Hi`／`Lo`，見下一項。）
 - **內層條件分頁改為資料夾式（已完成）**：output 與 input 的 Hi／Lo／Force 分頁原本只靠 Qt 預設樣式與 palette，選中與未選中只差一點點，加上文字同為語意色，看不出目前在哪一頁。現在 `condition_tab_stylesheet(dark)`（`theme.py`）以 QSS 套用資料夾式：選中分頁底色與面板相同（`palette(window)`）、底部無線、與面板接成一體；未選中分頁較矮 5 px（`margin-top`）、底色 `#e8e8e8`（淺色）／`#1a1a1a`（深色，比面板暗；深色的按鈕色 `#303030` 比面板亮，不能直接用 palette）；邊框用 `palette(mid)`。文字仍為語意色（Hi 綠、Lo 紅、Force 琥珀），`color_condition_tabs` 照常設定 `tabTextColor`。樣式在建立分頁與切換主題時套用（與語意色同一處）。外層 `nodeEditorTabs`（`Properties`／`Conditions`）同樣套用（`apply_semantic_colors`，無語意色）。`tests/test_qt_shell.py`：`test_condition_tabs_use_folder_style_per_theme`、`test_input_condition_tabs_use_folder_style_per_theme`、`test_outer_node_tabs_use_folder_style_per_theme`（紅→綠）；既有語意色測試維持綠色。離屏截圖確認淺色與深色的選中接縫與文字顏色。
+  （後續：分頁外形改放在整個 app 共用的樣式表，配色換成新色盤，見下一項；測試改為檢查實際畫面的 `test_tabs_use_folder_style_per_theme`。）
+- **GUI 外觀改版（已完成，分支 `feat/gui-restyle`）**：只換外觀，元件位置、文字、順序、快捷鍵與對話框流程不變；匯出檔與 `tests/golden/` 零變動。
+  - 決定（grilling）：石板灰底＋藍色強調，深淺色各一套；標籤與按鈕用 Fira Sans，標題、節點清單與程式碼預覽用 Fira Code，中文退回微軟正黑體；字型隨程式附上（SIL OFL，約 1.7 MB）。
+  - 放棄 Windows 原生樣式，改用 Fusion＋整個 app 共用的一份樣式表（`gui/qt/stylesheet.py`，顏色取自 `theme.py` 的 `LIGHT`／`DARK`）。原生樣式會自己畫顏色，深色主題下選單列與輸入框讀不到字。
+  - Fusion 的下拉清單預設蓋在欄位上，以 `combobox-popup: 0` 維持原本往下展開。
+  - 程式碼預覽關閉連字，`<=` 不會畫成 ≤。節點類型改以名稱前的圓點表示；節點 Add 為藍底、所有 Delete 為紅字；預覽狀態為圓角標籤（驗證有誤或失敗時為紅色）。
+  - System 主題依 Windows 深淺色選同一套配色，執行中切換也會跟著變；標題列同步。
+  - 時序圖預覽墊白底（圖是黑線、透明底，深色主題下原本就看不到波形）；圖本身與匯出檔不變。
+  - 依賴列底色只由主題切換重算，移除 `ConditionSectionWidget.changeEvent` 與對應的舊測試 `test_row_stripes_follow_theme_palette`。
+  - `tests/test_qt_theme.py`（紅→綠）：文字對比 ≥ 4.5:1、字型與授權檔、連字關閉、圓點顏色、列高、按鈕與狀態標籤顏色、System 即時切換、下拉展開方式；`tests/test_packaging.py` 確認字型與圖示有打包。
 - **Condition 分頁保持選擇（已完成）**：切換 Edit group 會讓 Hi／Lo／Force 分頁跳回 `Hi`（input 亦同）。現 output（`ScalarConditionEditor`）與 input（`InputWaveEditor`）各自以 _current_kind／_current_side 連續記錄使用者選的分頁，於 Edit group 切換、row 重新指派、Slice 軸變更與節點切換時還原；
   目標沒有該分頁（internal／未啟用 cell 只有 `Hi`）時暫顯第一個分頁但不覆寫記憶。input 分頁標題同時改為 `Hi`／`Lo`（與 output 一致；Excel 的 `|Hi Cond` 後綴與 use 下拉不受影響）。
   `tests/test_qt_shell.py::test_output_slice_keeps_condition_tab_when_editing_group、`test_output_vector_nodes_share_remembered_condition_tab`、`test_input_slice_keeps_side_tab_when_editing_group`、`test_input_nodes_share_remembered_side_tab`、`test_output_and_input_remember_condition_tabs_independently`（紅→綠）。

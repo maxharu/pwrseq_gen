@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config_models import DEFAULT_PULSE, normalize_pulse_name
+from gui.qt.theme import UI_FONT_POINT_SIZE, mono_font, set_role
 
 _VISIBLE_ROWS = 3
 
@@ -30,6 +31,7 @@ class PulseEditor(QGroupBox):
         layout = QVBoxLayout(self)
         self.signal_list = QListWidget(self)
         self.signal_list.setObjectName("pulseList")
+        self.signal_list.setFont(mono_font(UI_FONT_POINT_SIZE))
         layout.addWidget(self.signal_list)
         self.name_edit = QLineEdit(self)
         self.name_edit.setObjectName("pulseName")
@@ -41,6 +43,7 @@ class PulseEditor(QGroupBox):
         add_button.clicked.connect(self._add)
         buttons.addWidget(add_button)
         self.delete_button = QPushButton("Delete", self)
+        set_role(self.delete_button, "danger")
         self.delete_button.clicked.connect(self._delete)
         buttons.addWidget(self.delete_button)
         layout.addLayout(buttons)

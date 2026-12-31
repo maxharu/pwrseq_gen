@@ -11,7 +11,6 @@ import pytest
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, Qt
 from PySide6.QtGui import (
     QAction,
-    QColor,
     QFont,
     QIcon,
     QMouseEvent,
@@ -63,6 +62,7 @@ from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.main_window import QtMainWindow
 from gui.qt.preview_panel import _NodeSelectionDialog
+from gui.qt.theme import DARK, LIGHT, install_app_style
 from gui.settings import GuiSettings, RecentFiles
 from tests.vector_fixtures import dim_config, dim_group, dim_vector
 from timing import TIMING_EDGE_BOTH, TIMING_EDGE_HI_ONLY, TimingExportOptions
@@ -71,6 +71,7 @@ from timing import TIMING_EDGE_BOTH, TIMING_EDGE_HI_ONLY, TimingExportOptions
 @pytest.fixture(scope="session")
 def qapp():
     app = QApplication.instance() or QApplication([])
+    install_app_style(app)
     yield app
 
 
@@ -83,6 +84,8 @@ def window(qapp, tmp_path):
     widget._session.set_saved_point(widget.config)
     widget.close()
     widget.deleteLater()
+    # 沒有事件迴圈時 deleteLater 不會執行；殘留的視窗會跟著重套樣式表，拖慢後面每個測試。
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def _wait_for_preview(preview, check, timeout_ms=10000):
@@ -120,25 +123,16 @@ def test_semantic_colors_follow_node_type_and_theme(window):
         ]
     )
     window._refresh_nodes(0)
-    window.theme_selector.setCurrentText("Light")
-
-    assert window.node_list.item(0).foreground().color().name() == "#1e3a8a"
-    assert window.node_list.item(1).foreground().color().name() == "#581c87"
-    assert window.node_list.item(2).foreground().color().name() == "#7c2d12"
+    # 節點類型圓點的顏色見 tests/test_qt_theme.py。
     tabs = window.node_tabs.findChild(QTabWidget, "conditionSegments")
-    assert tabs is not None
-    assert tabs.tabBar().tabTextColor(0).name() == "#1a7f37"
-    assert tabs.tabBar().tabTextColor(1).name() == "#cf222e"
-    assert tabs.tabBar().tabTextColor(2).name() == "#9a6700"
-
-    window.theme_selector.setCurrentText("Dark")
-    assert window.node_list.item(0).foreground().color().name() == "#dbeafe"
-    assert tabs.tabBar().tabTextColor(0).name() == "#3fb950"
+    for theme in ("Light", "Dark"):
+        window.theme_selector.setCurrentText(theme)
+        _assert_condition_tab_colors(tabs, theme)
 
 
 _CONDITION_TAB_COLORS = {
-    "Light": {"Hi": "#1a7f37", "Lo": "#cf222e", "Force": "#9a6700"},
-    "Dark": {"Hi": "#3fb950", "Lo": "#ff7b72", "Force": "#e3b341"},
+    "Light": {"Hi": "#166534", "Lo": "#b91c1c", "Force": "#92400e"},
+    "Dark": {"Hi": "#4ade80", "Lo": "#ff8a80", "Force": "#fbbf24"},
 }
 
 
@@ -3750,25 +3744,6 @@ def test_dependency_blocks_touch_without_gap(window, tmp_path):
     assert tops[0] > operation_bottom
 
 
-def test_row_stripes_follow_theme_palette(window, tmp_path):
-    app = QApplication.instance()
-    original = QPalette(app.palette())
-    themed = QPalette(original)
-    themed.setColor(QPalette.ColorRole.Base, QColor("#181818"))
-    themed.setColor(QPalette.ColorRole.AlternateBase, QColor("#303030"))
-    section = _open_mixed_take_owner(window, tmp_path, "row-stripes-theme.json")
-    try:
-        app.setPalette(themed)
-        _settle_layout()
-        row0 = section.findChild(QWidget, "conditionRow-0-0")
-        row1 = section.findChild(QWidget, "conditionRow-0-1")
-        assert row0.palette().color(QPalette.ColorRole.Window) == QColor("#181818")
-        assert row1.palette().color(QPalette.ColorRole.Window) == QColor("#303030")
-    finally:
-        app.setPalette(original)
-        _settle_layout()
-
-
 def test_row_stripes_follow_the_theme_selector(window, tmp_path):
     """切換主題後條件列立刻換底色，不必重新選取節點。"""
     window.theme_selector.setCurrentText("Dark")
@@ -3793,48 +3768,31 @@ def test_checkbox_sits_right_next_to_its_name(window):
     dialog.close()
 
 
-def test_condition_tabs_use_folder_style_per_theme(window):
-    """資料夾式分頁：選中分頁與面板接成一體，未選中分頁較矮、底色依主題指定（深色比面板暗）。"""
-    window._session.config = PowerSeqConfig(rails=[PowerRail("OUT", seq_type="output")])
+def _tab_pixel(tabs, index):
+    """分頁左側留白處的底色（避開文字與邊框）。"""
+    rect = tabs.tabBar().tabRect(index)
+    image = tabs.grab().toImage()
+    point = tabs.tabBar().mapTo(tabs, QPoint(rect.left() + 6, rect.bottom() - 4))
+    ratio = image.devicePixelRatio()
+    return image.pixelColor(round(point.x() * ratio), round(point.y() * ratio)).name()
+
+
+@pytest.mark.parametrize("theme", ["Light", "Dark"])
+@pytest.mark.parametrize("which", ["outer", "output", "input"])
+def test_tabs_use_folder_style_per_theme(window, theme, which):
+    """資料夾式分頁：選中分頁與面板同色、接成一體，未選中分頁用較暗的底色。"""
+    window._session.config = PowerSeqConfig(rails=[PowerRail("OUT", seq_type="input" if which == "input" else "output")])
     window._refresh_nodes(0)
-    tabs = window.node_tabs.findChild(QTabWidget, "conditionSegments")
-    assert tabs is not None
-
-    window.theme_selector.setCurrentText("Light")
-    light = tabs.styleSheet()
-    assert "QTabBar::tab:selected" in light
-    assert "#e8e8e8" in light
-
-    window.theme_selector.setCurrentText("Dark")
-    dark = tabs.styleSheet()
-    assert "QTabBar::tab:selected" in dark
-    assert "#1a1a1a" in dark
-    assert "#e8e8e8" not in dark
-    window.theme_selector.setCurrentText("System")
-
-
-def test_input_condition_tabs_use_folder_style_per_theme(window):
-    window._session.config = PowerSeqConfig(rails=[PowerRail("IN", seq_type="input")])
-    window._refresh_nodes(0)
-    window.node_list.setCurrentRow(0)
-    window.node_tabs.setCurrentIndex(1)
+    window.theme_selector.setCurrentText(theme)
+    window.show()
+    if which != "outer":
+        window.node_tabs.setCurrentIndex(1)
     _settle_layout()
-    tabs = window.input_wave_editor.wave_tabs
-
-    window.theme_selector.setCurrentText("Dark")
-    assert "QTabBar::tab:selected" in tabs.styleSheet()
-    assert "#1a1a1a" in tabs.styleSheet()
-    window.theme_selector.setCurrentText("System")
-
-
-def test_outer_node_tabs_use_folder_style_per_theme(window):
-    window._session.config = PowerSeqConfig(rails=[PowerRail("OUT", seq_type="output")])
-    window._refresh_nodes(0)
-    window.theme_selector.setCurrentText("Light")
-    assert "QTabBar::tab:selected" in window.node_tabs.styleSheet()
-    assert "#e8e8e8" in window.node_tabs.styleSheet()
-
-    window.theme_selector.setCurrentText("Dark")
-    assert "#1a1a1a" in window.node_tabs.styleSheet()
-    assert "#e8e8e8" not in window.node_tabs.styleSheet()
-    window.theme_selector.setCurrentText("System")
+    tabs = {
+        "outer": lambda: window.node_tabs,
+        "output": lambda: window.node_tabs.findChild(QTabWidget, "conditionSegments"),
+        "input": lambda: window.input_wave_editor.wave_tabs,
+    }[which]()
+    tokens = DARK if theme == "Dark" else LIGHT
+    assert _tab_pixel(tabs, 0) == tokens.bg.lower()
+    assert _tab_pixel(tabs, 1) == tokens.tab.lower()

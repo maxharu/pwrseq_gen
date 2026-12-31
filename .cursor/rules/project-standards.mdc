@@ -39,8 +39,9 @@ alwaysApply: false
 3. **`__all__` 是契約**：改動對外介面必須同步 `tests/test_package_api.py` 的 `EXPECTED_API`；新增套件要加鍵（少一個鍵不會失敗，只會沒人守）。
 4. **條件語意只有一份**：`core/cond_ir.py` 的 `resolve_condition(rail, kind, name_to_rail) -> CondTree`。節點為 `Const` / `Level` / `Cond` / `Not` / `Group` / `AnyGroup`，刻意對齊 F-DEP-08 的兩層結構。五個下游（`verilog_generator`、`c_generator`、`timing_sim`、`drawio_cell_export`、`timing_export`）各只寫一個 `CondVisitor`。**語意擴充改 IR，不要在後端加判斷。**
 5. **匯出前置檢查只有一個閘**：`pipeline/export.py` 的 `export(cfg, kind, path, *, opts=None)`。GUI 與 `tools/json2drawio.py` 都走它，驗證沒過一律不寫檔。新格式註冊進 `_WRITERS` 並補 `tests/test_export_pipeline.py` 的參數化。
-6. **`templates/` 不可整包打包**（含未追蹤的客戶檔案），只能在 `src/tools/build.py` 逐一指名；路徑一律取自 `core/paths.py`（含打包後的 `sys._MEIPASS` 分支）。
-7. **時序模擬是邏輯預覽，不是 RTL**：轉態語意、self 依賴、兩段式評估與 DEB INIT 的規則見 `.cursor/rules/timing-sim-behavior.mdc`，不要重新引入 cycle 計數。
+6. **GUI 顏色只有一份**：一律取自 `gui/qt/theme.py` 的 `LIGHT`／`DARK`，外形寫在 `gui/qt/stylesheet.py`；不要在個別元件寫死顏色。
+7. **`templates/` 不可整包打包**（含未追蹤的客戶檔案），只能在 `src/tools/build.py` 逐一指名；路徑一律取自 `core/paths.py`（含打包後的 `sys._MEIPASS` 分支）。
+8. **時序模擬是邏輯預覽，不是 RTL**：轉態語意、self 依賴、兩段式評估與 DEB INIT 的規則見 `.cursor/rules/timing-sim-behavior.mdc`，不要重新引入 cycle 計數。
 
 ## 命名與風格
 

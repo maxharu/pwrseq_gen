@@ -8,8 +8,8 @@ from collections.abc import Callable
 from zipfile import BadZipFile
 
 from openpyxl.utils.exceptions import InvalidFileException
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QKeyEvent, QKeySequence, QPalette
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, Signal
+from PySide6.QtGui import QAction, QKeyEvent, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -63,7 +63,15 @@ from gui.qt.pin_button import PinButton, set_native_topmost
 from gui.qt.preview_panel import PreviewPanel
 from gui.qt.pulse_editor import PulseEditor
 from gui.qt.slice_assignment import SliceAssignmentEditor
-from gui.qt.theme import apply_semantic_colors
+from gui.qt.theme import (
+    TYPE_DOT_SIZE,
+    UI_FONT_POINT_SIZE,
+    apply_semantic_colors,
+    apply_theme,
+    install_app_style,
+    mono_font,
+    set_role,
+)
 from gui.settings import GuiSettings, RecentFiles
 from pipeline import export as run_export
 
@@ -126,6 +134,7 @@ class QtMainWindow(QMainWindow):
         self._build_actions()
         self._refresh_nodes()
         self._apply_theme(self.theme_selector.currentText())
+        QApplication.styleHints().colorSchemeChanged.connect(self._on_system_scheme_changed)
         self._update_title()
 
     @property
@@ -201,6 +210,8 @@ class QtMainWindow(QMainWindow):
         node_layout = QVBoxLayout(node_group)
         self.node_list = ReorderableNodeList()
         self.node_list.setObjectName("nodeList")
+        self.node_list.setFont(mono_font(UI_FONT_POINT_SIZE))
+        self.node_list.setIconSize(QSize(TYPE_DOT_SIZE, TYPE_DOT_SIZE))
         self.node_list.setSelectionMode(
             QAbstractItemView.SelectionMode.ExtendedSelection
         )
@@ -212,8 +223,10 @@ class QtMainWindow(QMainWindow):
 
         buttons = QHBoxLayout()
         self.add_node_button = QPushButton("Add")
+        set_role(self.add_node_button, "primary")
         self.add_node_button.clicked.connect(self.add_node)
         self.delete_node_button = QPushButton("Delete")
+        set_role(self.delete_node_button, "danger")
         self.delete_node_button.clicked.connect(self.delete_selected_node)
         buttons.addWidget(self.add_node_button)
         buttons.addWidget(self.delete_node_button)
@@ -622,7 +635,7 @@ class QtMainWindow(QMainWindow):
         self._selected_node = index
         nodes = group_rails_into_nodes(self.config.rails)
         self._show_node_editor(nodes[index] if 0 <= index < len(nodes) else None)
-        apply_semantic_colors(self, self.theme_selector.currentText())
+        apply_semantic_colors(self)
 
     def _show_node_editor(self, node: list[PowerRail] | None) -> None:
         if not node:
@@ -1190,46 +1203,23 @@ class QtMainWindow(QMainWindow):
 
     def _apply_theme(self, theme: str) -> None:
         self._gui_settings.set_theme(theme)
-        app = QApplication.instance()
-        if app is None:
-            return
-        if theme == "System":
-            app.setPalette(QApplication.style().standardPalette())
-            self._recolor(theme)
-            return
-        palette = QPalette()
-        if theme == "Dark":
-            palette.setColor(QPalette.ColorRole.Window, QColor("#242424"))
-            palette.setColor(QPalette.ColorRole.WindowText, QColor("#f0f0f0"))
-            palette.setColor(QPalette.ColorRole.Base, QColor("#181818"))
-            palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#303030"))
-            palette.setColor(QPalette.ColorRole.Text, QColor("#f0f0f0"))
-            palette.setColor(QPalette.ColorRole.Button, QColor("#303030"))
-            palette.setColor(QPalette.ColorRole.ButtonText, QColor("#f0f0f0"))
-            palette.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
-            palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
-        else:
-            palette.setColor(QPalette.ColorRole.Window, QColor("#f5f5f5"))
-            palette.setColor(QPalette.ColorRole.WindowText, QColor("#202020"))
-            palette.setColor(QPalette.ColorRole.Base, QColor("#ffffff"))
-            palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#eeeeee"))
-            palette.setColor(QPalette.ColorRole.Text, QColor("#202020"))
-            palette.setColor(QPalette.ColorRole.Button, QColor("#e8e8e8"))
-            palette.setColor(QPalette.ColorRole.ButtonText, QColor("#202020"))
-            palette.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
-            palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
-        app.setPalette(palette)
-        self._recolor(theme)
+        self._recolor()
 
-    def _recolor(self, theme: str) -> None:
-        apply_semantic_colors(self, theme)
-        # 重設分頁樣式表時 Qt 會還原條件列原本的 palette，所以交替底色要在最後重算。
+    def _on_system_scheme_changed(self) -> None:
+        if self.theme_selector.currentText() == "System":
+            self._recolor()
+
+    def _recolor(self) -> None:
+        apply_theme(QApplication.instance(), self.theme_selector.currentText())
+        apply_semantic_colors(self)
+        # 重設樣式表時 Qt 會還原條件列原本的 palette，所以交替底色要在最後重算。
         for section in self.findChildren(ConditionSectionWidget):
             section.apply_row_stripes()
 
 
 def run_qt_gui() -> int:
     app = QApplication.instance() or QApplication(sys.argv)
+    install_app_style(app)
     from core.app_expiry import EXPIRY_LAST_VALID, is_expired
 
     if is_expired():
