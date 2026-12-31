@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QEvent, QSignalBlocker, Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QFontMetrics, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -48,7 +48,7 @@ from core.take_rules import (
 from gui.qt.dual_range_slider import DualRangeSlider
 from gui.qt.row_reorder import RowReorder
 from gui.qt.spin_width import two_digit_spin_width
-from gui.qt.theme import color_condition_tabs
+from gui.qt.theme import color_condition_tabs, set_role
 
 # Take 列內所有區段與控件之間的統一間距（px）。
 TAKE_GAP = 6
@@ -428,12 +428,7 @@ class ConditionSectionWidget(QWidget):
         self._group_reorder = RowReorder(self.group_host, self._move_group)
         self._render_groups()
 
-    def changeEvent(self, event: QEvent) -> None:
-        super().changeEvent(event)
-        if event.type() == QEvent.Type.PaletteChange:
-            self._apply_row_stripes()
-
-    def _apply_row_stripes(self) -> None:
+    def apply_row_stripes(self) -> None:
         """依賴列交替底色：每個群組卡片內從第一列重新計算（偶數列 Base、奇數列 AlternateBase）。"""
         for row in self.findChildren(QWidget):
             name = row.objectName()
@@ -531,6 +526,7 @@ class ConditionSectionWidget(QWidget):
             controls.addStretch(1)
 
             remove_group = QPushButton("Delete Group", card)
+            set_role(remove_group, "danger")
             remove_group.clicked.connect(
                 lambda _, group_index=gi: self._remove_group(group_index)
             )
@@ -566,7 +562,7 @@ class ConditionSectionWidget(QWidget):
             )
         self._group_reorder.set_rows(cards)
         self.group_layout.addStretch(1)
-        self._apply_row_stripes()
+        self.apply_row_stripes()
 
     def _update_picker_state(
         self,
@@ -623,6 +619,7 @@ class ConditionSectionWidget(QWidget):
             controls.addWidget(invert)
 
         remove = QPushButton("Delete", row)
+        set_role(remove, "danger")
         remove.clicked.connect(
             lambda _, group_index=gi, item_index=ii:
             self._remove_dependency(group_index, item_index)

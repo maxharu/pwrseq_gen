@@ -29,6 +29,7 @@ class TestFrozenPaths:
         try:
             assert paths.TEMPLATES_DIR == tmp_path / "templates"
             assert paths.reference_dir() == tmp_path / "reference"
+            assert paths.gui_assets_dir() == tmp_path / "gui_assets"
         finally:
             importlib.reload(core.paths)
 
@@ -36,6 +37,7 @@ class TestFrozenPaths:
         paths = importlib.reload(core.paths)
         assert paths.TEMPLATES_DIR == paths.PROJECT_ROOT / "templates"
         assert paths.reference_dir() == paths.SRC_DIR / "reference"
+        assert paths.gui_assets_dir() == paths.SRC_DIR / "gui" / "assets"
 
     def test_excel_export_template_candidates_follow_frozen_layout(self, monkeypatch, tmp_path):
         """excel_export caches template paths at import, so it must reload with paths."""
@@ -75,6 +77,11 @@ class TestBuildBundlesExcelAssets:
         vba = [s for s in specs if s.split(os.pathsep)[0].endswith("vbaProject.bin")]
         assert vba, specs
         assert vba[0].split(os.pathsep)[1].replace("\\", "/") == "templates/vba"
+
+    def test_gui_fonts_and_icons_are_bundled_where_the_app_looks(self):
+        target = os.path.join(PROJECT_ROOT, "src", "gui", "assets")
+        assert f"{target}{os.pathsep}gui_assets" in self._add_data()
+        assert os.path.isfile(os.path.join(target, "fonts", "FiraSans-OFL.txt"))
 
     def test_templates_dir_is_never_bundled_wholesale(self):
         """templates/ contains gitignored customer workbooks — named files only."""
