@@ -3769,6 +3769,20 @@ def test_row_stripes_follow_theme_palette(window, tmp_path):
         _settle_layout()
 
 
+def test_row_stripes_follow_the_theme_selector(window, tmp_path):
+    """切換主題後條件列立刻換底色，不必重新選取節點。"""
+    window.theme_selector.setCurrentText("Dark")
+    section = _open_mixed_take_owner(window, tmp_path, "row-stripes-selector.json")
+    for theme in ("Light", "Dark", "System", "Light"):
+        window.theme_selector.setCurrentText(theme)
+        _settle_layout()
+        palette = QApplication.instance().palette()
+        for ii, role in enumerate((QPalette.ColorRole.Base, QPalette.ColorRole.AlternateBase)):
+            row = section.findChild(QWidget, f"conditionRow-0-{ii}")
+            assert row.palette().color(QPalette.ColorRole.Window) == palette.color(role), (theme, ii)
+    window.theme_selector.setCurrentText("System")
+
+
 def test_checkbox_sits_right_next_to_its_name(window):
     rails = dim_vector("VOUT", "output", n=3) + [PowerRail("EN", seq_type="input")]
     dialog = _dialog_with_rails(window, rails, dim_config(rails, {"N": 3}).parameters)

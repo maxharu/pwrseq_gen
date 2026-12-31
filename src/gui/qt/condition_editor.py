@@ -431,9 +431,9 @@ class ConditionSectionWidget(QWidget):
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.PaletteChange:
-            self._apply_row_stripes()
+            self.apply_row_stripes()
 
-    def _apply_row_stripes(self) -> None:
+    def apply_row_stripes(self) -> None:
         """依賴列交替底色：每個群組卡片內從第一列重新計算（偶數列 Base、奇數列 AlternateBase）。"""
         for row in self.findChildren(QWidget):
             name = row.objectName()
@@ -566,7 +566,7 @@ class ConditionSectionWidget(QWidget):
             )
         self._group_reorder.set_rows(cards)
         self.group_layout.addStretch(1)
-        self._apply_row_stripes()
+        self.apply_row_stripes()
 
     def _update_picker_state(
         self,

@@ -55,7 +55,7 @@ from core.project_session import ProjectSession
 from core.validator import validate
 from core.version import APP_AUTHOR, APP_NAME, APP_VERSION
 from gui.app_project_io import _write_config_file
-from gui.qt.condition_editor import ScalarConditionEditor
+from gui.qt.condition_editor import ConditionSectionWidget, ScalarConditionEditor
 from gui.qt.dimension_editor import DimensionEditor
 from gui.qt.elided_label import ElidedLabel
 from gui.qt.input_timing_editor import InputTimingEditor, InputWaveEditor
@@ -1195,7 +1195,7 @@ class QtMainWindow(QMainWindow):
             return
         if theme == "System":
             app.setPalette(QApplication.style().standardPalette())
-            apply_semantic_colors(self, theme)
+            self._recolor(theme)
             return
         palette = QPalette()
         if theme == "Dark":
@@ -1219,7 +1219,13 @@ class QtMainWindow(QMainWindow):
             palette.setColor(QPalette.ColorRole.Highlight, QColor("#2563eb"))
             palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
         app.setPalette(palette)
+        self._recolor(theme)
+
+    def _recolor(self, theme: str) -> None:
         apply_semantic_colors(self, theme)
+        # 重設分頁樣式表時 Qt 會還原條件列原本的 palette，所以交替底色要在最後重算。
+        for section in self.findChildren(ConditionSectionWidget):
+            section.apply_row_stripes()
 
 
 def run_qt_gui() -> int:
