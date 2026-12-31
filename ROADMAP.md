@@ -721,6 +721,7 @@ condition wire（`wire [k-1:0] base_hi, …`）、單一 `PSEQCELL`/`DEB` WIDTH=
   （後續：分頁外形改放在整個 app 共用的樣式表，配色換成新色盤，見下一項；測試改為檢查實際畫面的 `test_tabs_use_folder_style_per_theme`。）
 - **GUI 外觀改版（已完成，分支 `feat/gui-restyle`）**：只換外觀，元件位置、文字、順序、快捷鍵與對話框流程不變；匯出檔與 `tests/golden/` 零變動。
   - 決定（grilling）：石板灰底＋藍色強調，深淺色各一套；標籤與按鈕用 Fira Sans，標題、節點清單與程式碼預覽用 Fira Code，中文退回微軟正黑體；字型隨程式附上（SIL OFL，約 1.7 MB）。
+    後續：使用者看過實際畫面比較（Consolas／Cascadia Mono／JetBrains Mono／IBM Plex Mono／Fira Code）後，等寬字型全部改用 IBM Plex Mono，移除 Fira Code。
   - 放棄 Windows 原生樣式，改用 Fusion＋整個 app 共用的一份樣式表（`gui/qt/stylesheet.py`，顏色取自 `theme.py` 的 `LIGHT`／`DARK`）。原生樣式會自己畫顏色，深色主題下選單列與輸入框讀不到字。
   - Fusion 的下拉清單預設蓋在欄位上，以 `combobox-popup: 0` 維持原本往下展開。
   - 程式碼預覽關閉連字，`<=` 不會畫成 ≤。節點類型改以名稱前的圓點表示；節點 Add 為藍底、所有 Delete 為紅字；預覽狀態為圓角標籤（驗證有誤或失敗時為紅色）。

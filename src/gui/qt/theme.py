@@ -15,8 +15,8 @@ from core.paths import gui_assets_dir
 from gui.qt.stylesheet import build_stylesheet
 
 UI_FONT_FAMILY = "Fira Sans"
-MONO_FONT_FAMILY = "Fira Code"
-# Fira 沒有中文字，中文改用這個字型。
+MONO_FONT_FAMILY = "IBM Plex Mono"
+# 上面兩個字型都沒有中文字，中文改用這個字型。
 CJK_FONT_FAMILY = "Microsoft JhengHei UI"
 UI_FONT_POINT_SIZE = 9.5
 

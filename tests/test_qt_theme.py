@@ -5,7 +5,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QColor, QFont, QFontInfo, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontInfo, QFontMetricsF, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -101,8 +101,8 @@ def test_graphics_contrast_is_at_least_three(tokens):
 
 def test_bundled_fonts_are_loaded_and_used(window):
     assert QFontInfo(QApplication.font()).family() == "Fira Sans"
-    assert QFontInfo(window.node_list.font()).family() == "Fira Code"
-    assert QFontInfo(window.preview.code_view.font()).family() == "Fira Code"
+    assert QFontInfo(window.node_list.font()).family() == "IBM Plex Mono"
+    assert QFontInfo(window.preview.code_view.font()).family() == "IBM Plex Mono"
 
 
 def test_menus_and_dialogs_use_the_same_font(window):
@@ -138,17 +138,21 @@ def test_preview_never_draws_ligatures(window, size):
     font = window.preview.code_view.font()
     assert font.isFeatureSet(QFont.Tag("calt"))
     assert font.featureValue(QFont.Tag("calt")) == 0
+    metrics = QFontMetricsF(font)
+    for text in ("<=", "fi", "fl", "!="):
+        assert metrics.horizontalAdvance(text) == pytest.approx(2 * metrics.horizontalAdvance("x")), text
 
 
 def test_every_font_ships_with_its_licence():
     fonts = gui_assets_dir() / "fonts"
     assert {path.name for path in fonts.glob("*.ttf")} == {
-        "FiraCode.ttf",
+        "IBMPlexMono-Regular.ttf",
+        "IBMPlexMono-SemiBold.ttf",
         "FiraSans-Regular.ttf",
         "FiraSans-Medium.ttf",
         "FiraSans-SemiBold.ttf",
     }
-    for name in ("FiraCode-OFL.txt", "FiraSans-OFL.txt"):
+    for name in ("IBMPlexMono-OFL.txt", "FiraSans-OFL.txt"):
         assert "SIL OPEN FONT LICENSE" in (fonts / name).read_text(encoding="utf-8")
 
 

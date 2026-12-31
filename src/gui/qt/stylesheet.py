@@ -43,7 +43,7 @@ QMenu::indicator {{ width: 14px; height: 14px; left: 8px; }}
 QMenu::indicator:checked {{ image: {menu_check}; }}
 QToolTip {{ background: {t.card}; color: {t.text}; border: 1px solid {t.border}; padding: 4px 6px; }}
 
-QLabel#panelHeading {{ font-family: "Fira Code", "Microsoft JhengHei UI"; font-size: 12pt; font-weight: 600; }}
+QLabel#panelHeading {{ font-family: "IBM Plex Mono", "Microsoft JhengHei UI"; font-size: 12pt; font-weight: 600; }}
 QGroupBox {{
     background: {t.card}; border: 1px solid {t.border}; border-radius: 8px;
     margin-top: 22px; font-weight: 600;

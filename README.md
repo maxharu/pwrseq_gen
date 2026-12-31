@@ -169,7 +169,7 @@ src/
     export.py                export() / ExportResult（verilog / c / drawio / schemdraw）
   gui/                     PySide6 GUI
     qt/                      主視窗、節點／條件／時序／脈衝編輯與預覽；外觀在 theme.py（配色、字型）與 stylesheet.py
-    assets/                  內附字型（Fira Sans／Fira Code，含 OFL 授權）與圖示
+    assets/                  內附字型（Fira Sans／IBM Plex Mono，含 OFL 授權）與圖示
     settings.py              最近專案與 GUI 設定
     app_project_io.py        JSON／Excel 專案寫入
   tools/                   json2drawio.py / build.py / build_onedir.py
@@ -248,4 +248,4 @@ templates/               Excel／Draw.io／時序圖範本與資產
 
 Copyright © 2026 Haru. All rights reserved.
 
-內附的 Fira Sans 與 Fira Code 字型採 SIL Open Font License 1.1，授權全文在 `src/gui/assets/fonts/`，打包的程式也會一併附上。
+內附的 Fira Sans 與 IBM Plex Mono 字型採 SIL Open Font License 1.1，授權全文在 `src/gui/assets/fonts/`，打包的程式也會一併附上。
